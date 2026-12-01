@@ -153,6 +153,7 @@ public class Trakt {
     }
 
     public static void resetProviderSession(Context context) {
+        initApiKeys(context);
         Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
         editor.remove(KEY_TRAKT_ACCESS_TOKEN).remove(KEY_TRAKT_REFRESH_TOKEN);
         clearTraktSyncState(editor);
@@ -614,7 +615,6 @@ public class Trakt {
 
     public static void setRefreshToken(SharedPreferences sharedPreferences, String refreshToken) {
         Editor editor = sharedPreferences.edit();
-        if (log.isDebugEnabled()) log.debug("setRefreshToken: refreshToken={}", refreshToken);
         if (refreshToken != null) {
             editor.putString(KEY_TRAKT_REFRESH_TOKEN, refreshToken);
         } else {

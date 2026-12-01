@@ -669,6 +669,7 @@ public class FloatingPlayerService extends Service implements PlayerService.Play
 
     @Override
     public void onSeekComplete() {
+        if (mSubtitleManager != null) mSubtitleManager.onSeekComplete();
         setProgress();
     }
 

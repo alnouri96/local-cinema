@@ -10,8 +10,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.meedx.providers.ApiKeyStore;
 import com.meedx.providers.SubtitleMatch;
+import com.meedx.providers.UnifiedSubtitleConfig;
 
 final class TvHubSubtitlesController {
     final TvHubActivity host;
@@ -324,6 +326,132 @@ final class TvHubSubtitlesController {
         attachPhoneSubtitleAppearanceCard(page, true);
     }
 
+    private Runnable refreshSubtitleAppearance;
+
+    void refreshSubtitleAppearance() {
+        if (refreshSubtitleAppearance != null) refreshSubtitleAppearance.run();
+    }
+
+    private String secondarySourceLabel(UnifiedSubtitleConfig.SecondarySource source) {
+        return switch (source) {
+            case AUTO -> host.l("اختيار تلقائي (أولوية الاختيار التلقائي)", "Auto select (Auto-selection priority)");
+            case EMBEDDED -> host.l("المسارات المدمجة", "Embedded tracks");
+            case MOVIE_FOLDER -> host.l("مجلد الفيلم", "Movie folder");
+            case ONLINE -> host.l("الإنترنت", "Online");
+        };
+    }
+
+    private String secondarySourceSummary() {
+        var source = UnifiedSubtitleConfig.secondarySource(host);
+        String value = source == UnifiedSubtitleConfig.SecondarySource.AUTO
+                ? UnifiedSubtitleConfig.secondaryPriorityOrderLabel(host, isArabicUi())
+                : secondarySourceLabel(source);
+        return host.l("مصدر الثانوية · ", "Secondary source · ") + value;
+    }
+
+    private void chooseSecondarySource() {
+        var sources = UnifiedSubtitleConfig.SecondarySource.values();
+        String[] labels = java.util.Arrays.stream(sources).map(this::secondarySourceLabel).toArray(String[]::new);
+        new MaterialAlertDialogBuilder(host)
+                .setTitle(host.l("مصدر الترجمة الثانوية الافتراضي", "Default secondary subtitle source"))
+                .setSingleChoiceItems(labels, UnifiedSubtitleConfig.secondarySource(host).ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    var source = sources[index];
+                    UnifiedSubtitleConfig.setSecondarySource(host, source);
+                    syncSubtitleAppearance(this::refreshSubtitleAppearance);
+                    if (source == UnifiedSubtitleConfig.SecondarySource.AUTO) {
+                        editSecondaryOrder(new java.util.ArrayList<>(UnifiedSubtitleConfig.secondaryAutoPriorityOrder(host)));
+                    }
+                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
+    }
+
+    private void editSecondaryOrder(java.util.List<String> order) {
+        String[] rows = new String[order.size()];
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = (i + 1) + ". " + UnifiedSubtitleConfig.priorityItemLabel(order.get(i), isArabicUi());
+        }
+        new MaterialAlertDialogBuilder(host)
+                .setTitle(host.l("أولوية الثانوية · اضغط لتحريك المصدر", "Secondary priority · Tap to move a source"))
+                .setItems(rows, (d, index) -> {
+                    java.util.Collections.swap(order, index, index == 0 ? 1 : index - 1);
+                    editSecondaryOrder(order);
+                }).setPositiveButton(host.l("حفظ", "Save"), (d, which) -> {
+                    UnifiedSubtitleConfig.setSecondaryAutoPriorityOrder(host, order);
+                    syncSubtitleAppearance(this::refreshSubtitleAppearance);
+                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
+    }
+
+    private void showSecondaryStyleEditor(Runnable refresh) {
+        boolean ar = isArabicUi();
+        var style = UnifiedSubtitleConfig.appearance(host, true);
+        String[] controls = {
+                "A−", "A+ (" + style.size() + ")",
+                host.l("↑ رفع", "↑ Raise") + " (" + style.vpos() + ")", host.l("↓ خفض", "↓ Lower"),
+                host.l("لون النص", "Text Color"),
+                host.l("شفافية الخلفية", "Background Opacity") + " · " + (style.opaqueBg() ? style.bgOpacity() : 0) + "%",
+                host.l("الإطار", "Outline") + " · " + UnifiedSubtitleConfig.outlineLevelLabel(style.outline(), ar),
+                host.l("لون الإطار", "Outline Color"),
+                host.l("الأنماط", "Presets"), host.l("تصفير مظهر الثانوية", "Reset Secondary Appearance")
+        };
+        String[] actions = {"size", "size", "position", "position", "color", "bg_opacity", "outline", "outline_color"};
+        new MaterialAlertDialogBuilder(host)
+                .setTitle(host.l("مظهر الترجمة الثانوية", "Secondary Subtitle Appearance"))
+                .setItems(controls, (dialog, index) -> {
+                    if (index < 4) {
+                        int[] deltas = {-2, 2, 5, -5};
+                        UnifiedSubtitleConfig.changeSecondaryAppearance(host, actions[index], deltas[index]);
+                        syncSubtitleAppearance(refresh);
+                        showSecondaryStyleEditor(refresh);
+                    } else if (index < 8) {
+                        showSecondaryStyleValues(actions[index], controls[index], refresh);
+                    } else if (index == 8) {
+                        showSubtitlePresets(true, refresh);
+                    } else {
+                        UnifiedSubtitleConfig.saveAppearance(host, true, UnifiedSubtitleConfig.appearancePreset(-1, true));
+                        syncSubtitleAppearance(refresh);
+                    }
+                })
+                .setNegativeButton(host.l("تم", "Done"), null).show();
+    }
+
+    private void showSecondaryStyleValues(String action, String title, Runnable refresh) {
+        boolean ar = isArabicUi();
+        int[] values = switch (action) {
+            case "color" -> UnifiedSubtitleConfig.TEXT_COLORS;
+            case "outline_color" -> UnifiedSubtitleConfig.OUTLINE_COLORS;
+            case "outline" -> new int[]{0, 1, 2, 3};
+            default -> new int[]{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+        };
+        String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            int value = values[i];
+            labels[i] = switch (action) {
+                case "color" -> UnifiedSubtitleConfig.textColorLabel(value, ar);
+                case "outline_color" -> UnifiedSubtitleConfig.outlineColorLabel(value, ar);
+                case "outline" -> UnifiedSubtitleConfig.outlineLevelLabel(value, ar);
+                default -> value + "%";
+            };
+        }
+        new MaterialAlertDialogBuilder(host).setTitle(title).setItems(labels, (dialog, index) -> {
+            UnifiedSubtitleConfig.changeSecondaryAppearance(host, action, values[index]);
+            syncSubtitleAppearance(refresh);
+            showSecondaryStyleEditor(refresh);
+        }).setNegativeButton(host.l("رجوع", "Back"), (d, w) -> showSecondaryStyleEditor(refresh)).show();
+    }
+
+    private void showSubtitlePresets(boolean secondary, Runnable refresh) {
+        new MaterialAlertDialogBuilder(host).setTitle(host.l("أنماط الترجمة", "Subtitle Presets"))
+                .setItems(UnifiedSubtitleConfig.appearancePresetLabels(isArabicUi()), (d, index) -> {
+                    UnifiedSubtitleConfig.saveAppearance(host, secondary, UnifiedSubtitleConfig.appearancePreset(index, secondary));
+                    syncSubtitleAppearance(refresh);
+                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
+    }
+
+    private void syncSubtitleAppearance(Runnable refresh) {
+        if (host.connection != null) host.connection.sendSubtitleConfigToTv();
+        if (refresh != null) refresh.run();
+    }
+
     /** Renders the organized Subtitle Appearance & Sync card on Phone matching TV's UnifiedSubtitleConfig. */
     private void attachPhoneSubtitleAppearanceCard(LinearLayout parent, boolean includeLiveTimingAndVisibility) {
         boolean ar = isArabicUi();
@@ -483,9 +611,7 @@ final class TvHubSubtitlesController {
         var dualToggleBtn = host.button("", () -> {
             boolean next = !com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(host);
             setDualEnabled(host, next);
-            com.meedx.providers.UnifiedSubtitleConfig.setDualSubtitlesEnabled(host, next);
-            if (host.connection != null) host.connection.sendSubtitleConfigToTv();
-            if (!next) sendSubtitleStyle("sub_clear_secondary", 0);
+            if (!next && !includeLiveTimingAndVisibility) sendSubtitleStyle("sub_clear_secondary", 0);
             refreshActiveStreamSubCard();
             if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
         }, false);
@@ -507,6 +633,44 @@ final class TvHubSubtitlesController {
         dualPosBtn.setTextSize(12);
         dualPosBtn.setPadding(0, 0, 0, 0);
         dualRow.addView(dualPosBtn, new LinearLayout.LayoutParams(0, host.dp(46), 1f));
+
+        if (includeLiveTimingAndVisibility) {
+            var language = host.button("", () -> {
+                var languages = new java.util.ArrayList<>(UnifiedSubtitleConfig.SUPPORTED_LANGUAGES);
+                languages.add(0, "");
+                String[] names = languages.stream().map(lang -> lang.isEmpty()
+                        ? host.l("بلا لغة ثانوية", "No Secondary Language")
+                        : UnifiedSubtitleConfig.languageDisplay(lang, ar)).toArray(String[]::new);
+                new MaterialAlertDialogBuilder(host)
+                        .setTitle(host.l("اللغة الثانوية", "Secondary Language"))
+                        .setSingleChoiceItems(names, languages.indexOf(UnifiedSubtitleConfig.secondaryLanguage(host)),
+                                (dialog, index) -> {
+                                    dialog.dismiss();
+                                    UnifiedSubtitleConfig.setSecondaryLanguage(host, languages.get(index));
+                                    syncSubtitleAppearance(TvHubSubtitlesController.this::refreshSubtitleAppearance);
+                                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
+            }, false);
+            style.addView(language);
+            var secondarySource = host.button(secondarySourceSummary(), this::chooseSecondarySource, false);
+            secondarySource.setTextColor(UnifiedSubtitleConfig.SECONDARY_ACCENT);
+            secondarySource.setContentDescription(host.l("مصدر الترجمة الثانوية الافتراضي", "Default secondary subtitle source"));
+            style.addView(secondarySource);
+            var secondaryAppearance = host.button(host.l("مظهر الترجمة الثانوية", "Secondary Subtitle Appearance"),
+                    () -> showSecondaryStyleEditor(refreshAppearanceUi[0]), false);
+            secondaryAppearance.setTextColor(UnifiedSubtitleConfig.SECONDARY_ACCENT);
+            style.addView(secondaryAppearance);
+            style.addView(host.button(host.l("أنماط الترجمة الأساسية", "Primary Subtitle Presets"),
+                    () -> showSubtitlePresets(false, refreshAppearanceUi[0]), false));
+            refreshSubtitleAppearance = () -> {
+                if (!style.isAttachedToWindow()) return;
+                language.setText(host.l("اللغة الثانوية · ", "Secondary Language · ")
+                        + UnifiedSubtitleConfig.languageDisplay(UnifiedSubtitleConfig.secondaryLanguage(host), ar));
+                secondarySource.setText(secondarySourceSummary());
+                refreshAppearanceUi[0].run();
+            };
+            language.setText(host.l("اللغة الثانوية · ", "Secondary Language · ")
+                    + UnifiedSubtitleConfig.languageDisplay(UnifiedSubtitleConfig.secondaryLanguage(host), ar));
+        }
 
         // 5. Timing & Reset
         if (includeLiveTimingAndVisibility) {

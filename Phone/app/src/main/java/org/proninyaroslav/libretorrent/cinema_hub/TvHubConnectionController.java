@@ -42,6 +42,7 @@ final class TvHubConnectionController {
 
     LinearLayout clipboardBannerCard;
     LinearLayout pairingCardRef;
+    private View welcomeCard;
     TextView clipboardBannerUrlView;
     String detectedClipboardUrl;
     String dismissedClipboardUrl;
@@ -92,6 +93,10 @@ final class TvHubConnectionController {
     }
 
     void onConnectedChanged(boolean value) {
+        if (value) {
+            TvHubWelcomeCard.recordConnection(host);
+            if (welcomeCard != null) welcomeCard.setVisibility(View.GONE);
+        }
         if (pairingCardRef != null && pairingCardRef.getBackground() instanceof CinemaGlassUi.GlowingGlassDrawable gd) {
             gd.setAccent(value ? CinemaGlassUi.Accent.CONNECTION_ONLINE : CinemaGlassUi.Accent.CONNECTION_OFFLINE);
         }
@@ -207,6 +212,7 @@ final class TvHubConnectionController {
     }
 
     void buildStream(LinearLayout page) {
+        welcomeCard = TvHubWelcomeCard.addIfNeeded(host, page);
         // Smart Clipboard Addon Banner (hidden until an addon manifest URL is copied)
         clipboardBannerCard = host.card(page, host.l("تم اكتشاف رابط إضافة في الحافظة", "Addon URL Detected in Clipboard"));
         clipboardBannerCard.setVisibility(View.GONE);
@@ -291,9 +297,12 @@ final class TvHubConnectionController {
         traktActionsRow.addView(traktSyncBtn, new LinearLayout.LayoutParams(0, -2, 1));
         traktDisconnectBtn = host.button(
                 host.getString(org.proninyaroslav.libretorrent.R.string.cinema_trakt_disconnect), () -> {
+            String tv = pairedTvIp();
+            if (!tv.isBlank()) host.getSharedPreferences("cinema_link", 0).edit()
+                    .putLong("trakt_unlink:" + tv, System.currentTimeMillis()).commit();
             com.meedx.providers.TraktSyncClient.signOut(host);
             sendTraktTokenToTv(false);
-            setTraktLiveStatus(host.l("تم فصل حساب Trakt وإبلاغ الشاشة ✓", "Trakt disconnected & sent to TV ✓"), false);
+            setTraktLiveStatus(host.l("تم فصل الحساب من الهاتف", "Trakt disconnected from this phone"), false);
             refreshAddonsAndTraktCard();
         }, false);
         var discLp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -400,36 +409,43 @@ final class TvHubConnectionController {
 
     /** Sends only the Trakt OAuth token / sign-out state directly to the connected TV (zero Trakt list calls on Phone). */
     boolean sendTraktTokenBlocking() {
+        return sendTraktTokenBlocking(false);
+    }
+
+    private boolean sendTraktTokenBlocking(boolean explicit) {
         try {
             var ws = (host.socket != null && host.socket.isOpen()) ? host.socket : CinemaRemoteBridge.getConnectedSocket();
-            if (ws == null || !ws.isOpen()) {
-                markFullSyncDirty(true);
-                return false;
-            }
+            if (ws == null || !ws.isOpen()) return false;
             Context app = host.getApplicationContext();
-            com.meedx.providers.TraktSyncClient.migrateAndCleanCredentials(app);
-            boolean linked = com.meedx.providers.TraktSyncClient.isConnected(app);
-            var pkt = new org.json.JSONObject()
-                    .put("type", "API_KEYS_SYNC")
-                    .put("trakt_id", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_ID))
-                    .put("trakt_secret", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_SECRET))
-                    .put("trakt_access_token", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_ACCESS_TOKEN))
-                    .put("trakt_refresh_token", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_REFRESH_TOKEN))
-                    .put("trakt_expires_at", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_EXPIRES_AT))
-                    .put("trakt_username", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_USERNAME))
-                    .put("trakt_slug", com.meedx.providers.ProviderKeys.get(app, com.meedx.providers.ProviderKeys.TRAKT_SLUG))
-                    .put("trakt_signout", !linked);
+            long unlink = host.getSharedPreferences("cinema_link", 0).getLong("trakt_unlink:" + pairedTvIp(), 0L);
+            var session = com.meedx.providers.TraktSyncClient.exportSession(app);
+            var pkt = new org.json.JSONObject().put("type", "TRAKT_SESSION_SYNC");
+            if (unlink > 0L && session.optLong("trakt_created_at", 0L) <= unlink / 1000L) {
+                pkt.put("unlink_at", unlink);
+            } else {
+                if (session.optString("trakt_access_token").isBlank()) return false;
+                pkt.put("session", session).put("explicit", explicit);
+            }
             ws.send(pkt.toString());
             return true;
         } catch (Exception ignored) {
-            markFullSyncDirty(true);
             return false;
         }
     }
 
+    void onTraktSessionAck(org.json.JSONObject response) {
+        long unlink = response.optLong("unlink_at", 0L);
+        String key = "trakt_unlink:" + pairedTvIp();
+        var prefs = host.getSharedPreferences("cinema_link", 0);
+        if (unlink > 0 && unlink == prefs.getLong(key, 0L) && !response.optBoolean("trakt_connected", true)) {
+            prefs.edit().remove(key).apply();
+        }
+        refreshAddonsAndTraktCard();
+    }
+
     void sendTraktTokenToTv(boolean userTriggered) {
         host.watchSyncIo.execute(() -> {
-            boolean sent = sendTraktTokenBlocking();
+            boolean sent = sendTraktTokenBlocking(userTriggered);
             host.main.post(() -> {
                 if (host.isDestroyed()) return;
                 refreshAddonsAndTraktCard();
@@ -748,11 +764,16 @@ final class TvHubConnectionController {
         var cfg = msg.optJSONObject("subtitle_config");
         if (cfg == null) return;
         host.watchSyncIo.execute(() -> {
-            if (com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(host, cfg, true)) {
+            if ("CONNECTED".equals(msg.optString("type"))
+                    && com.meedx.providers.UnifiedSubtitleConfig.updatedAt(host) > cfg.optLong("updated_at", 0L)) {
+                sendSubtitleConfigToTv();
+            }
+            if (com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(host, cfg, false)) {
                 mirrorUnifiedSubtitleToPhonePrefs();
                 host.main.post(() -> {
                     if (!host.isDestroyed() && host.subtitles != null) {
                         host.subtitles.refreshActiveStreamSubCard();
+                        host.subtitles.refreshSubtitleAppearance();
                     }
                 });
             }
@@ -949,50 +970,6 @@ final class TvHubConnectionController {
         if (msg == null) return;
         host.watchSyncIo.execute(() -> {
             boolean changed = false;
-            boolean traktChanged = false;
-            com.meedx.providers.TraktSyncClient.migrateAndCleanCredentials(host);
-            String tvTid = com.meedx.providers.TraktSyncClient.normalizeClientId(msg.optString("trakt_id", ""));
-            String localTid = com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.TRAKT_ID);
-            if (!tvTid.isEmpty() && localTid.isBlank()) {
-                com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_ID, tvTid);
-                localTid = tvTid;
-                changed = true;
-                traktChanged = true;
-            }
-            String tvTsec = msg.optString("trakt_secret", "").trim();
-            if (!tvTsec.isEmpty()
-                    && !com.meedx.providers.TraktSyncClient.DEFAULT_PUBLIC_CLIENT_ID.equals(localTid)
-                    && com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.TRAKT_SECRET).isBlank()) {
-                com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_SECRET, tvTsec);
-                changed = true;
-                traktChanged = true;
-            }
-            String tvAcc = msg.optString("trakt_access_token", "").trim();
-            String localAcc = com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.TRAKT_ACCESS_TOKEN);
-            if (!tvAcc.isEmpty() && localAcc.isBlank() && (tvTid.isEmpty() || tvTid.equals(localTid) || localTid.isBlank())) {
-                com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_ACCESS_TOKEN, tvAcc);
-                String tvRef = msg.optString("trakt_refresh_token", "").trim();
-                if (!tvRef.isEmpty()) {
-                    com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_REFRESH_TOKEN, tvRef);
-                }
-                String tvExp = msg.optString("trakt_expires_at", "").trim();
-                if (!tvExp.isEmpty()) {
-                    com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_EXPIRES_AT, tvExp);
-                }
-                changed = true;
-                traktChanged = true;
-            }
-            String tvUser = msg.optString("trakt_username", "").trim();
-            if (!tvUser.isEmpty() && com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.TRAKT_USERNAME).isBlank()) {
-                com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_USERNAME, tvUser);
-                changed = true;
-                traktChanged = true;
-            }
-            String tvSlug = msg.optString("trakt_slug", "").trim();
-            if (!tvSlug.isEmpty() && com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.TRAKT_SLUG).isBlank()) {
-                com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.TRAKT_SLUG, tvSlug);
-                changed = true;
-            }
             String tvSub = msg.optString("subsource_key", "").trim();
             if (!tvSub.isEmpty() && com.meedx.providers.ProviderKeys.get(host, com.meedx.providers.ProviderKeys.SUBSOURCE).isBlank()) {
                 com.meedx.providers.ProviderKeys.save(host, com.meedx.providers.ProviderKeys.SUBSOURCE, tvSub);
@@ -1020,13 +997,9 @@ final class TvHubConnectionController {
             }
             com.meedx.providers.TraktSyncClient.migrateAndCleanCredentials(host);
             if (changed) {
-                boolean notifyTrakt = traktChanged;
                 host.main.post(() -> {
                     if (host.isDestroyed()) return;
                     refreshAddonsAndTraktCard();
-                    if (notifyTrakt) {
-                        setTraktLiveStatus(host.getString(org.proninyaroslav.libretorrent.R.string.cinema_trakt_status_connected), false);
-                    }
                 });
             }
         });

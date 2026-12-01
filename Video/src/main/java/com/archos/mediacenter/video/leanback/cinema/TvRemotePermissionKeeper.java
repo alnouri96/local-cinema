@@ -6,7 +6,6 @@ import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -21,7 +20,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.Toast;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
@@ -112,7 +111,24 @@ public final class TvRemotePermissionKeeper {
         };
     }
 
-    public static void showRemoteManagerDialog(Activity activity, Runnable onStatusChanged) {
+    static void connectLocalAdb(Activity activity, Runnable onStatusChanged) {
+        Toast.makeText(activity, label(activity,
+                "جارٍ الاتصال بـ ADB المحلي. وافق على تصحيح أخطاء USB إن ظهر الطلب.",
+                "Connecting to Local ADB. Approve USB debugging if prompted."), Toast.LENGTH_LONG).show();
+        TvLocalAdbBridge.connectInteractiveAsync(activity, result -> activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            String status = result.success()
+                    ? label(activity, "تم تفعيل ADB المحلي والاستعادة التلقائية للصلاحيات.",
+                            "Local ADB connected and permission restore enabled.")
+                    : label(activity, "تعذّر الاتصال بـ ADB المحلي. تحقّق من خيارات المطوّر.",
+                            "Local ADB could not connect. Check Developer Options.")
+                            + " (" + result.message() + ")";
+            Toast.makeText(activity, status, Toast.LENGTH_LONG).show();
+            onStatusChanged.run();
+        }));
+    }
+
+    static void showRemoteManagerDialog(Activity activity, Runnable onStatusChanged) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Dialog dlg = new Dialog(activity);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -126,13 +142,13 @@ public final class TvRemotePermissionKeeper {
         outer.setPadding(dp(activity, 24), dp(activity, 20), dp(activity, 24), dp(activity, 20));
         outer.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         GradientDrawable rootBg = new GradientDrawable();
-        rootBg.setColor(0xff141517);
+        rootBg.setColor(0xff171717);
         rootBg.setStroke(dp(activity, 2), CinemaTokens.GOLD);
         rootBg.setCornerRadius(dp(activity, 16));
         outer.setBackground(rootBg);
 
         TextView titleTv = new TextView(activity);
-        titleTv.setText(label(activity, "إدارة الريموت الهجين", "Hybrid Remote Manager"));
+        titleTv.setText(label(activity, "حالة الريموت الهجين", "Hybrid Remote Status"));
         titleTv.setTextColor(Color.WHITE);
         titleTv.setTextSize(20);
         titleTv.setTypeface(null, Typeface.BOLD);
@@ -187,53 +203,7 @@ public final class TvRemotePermissionKeeper {
         trLp.topMargin = dp(activity, 6);
         outer.addView(testResultTv, trLp);
 
-        // Scrollable 3-Color Legend Card
-        ScrollView scroll = new ScrollView(activity);
-        LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout legendCard = new LinearLayout(activity);
-        legendCard.setOrientation(LinearLayout.VERTICAL);
-        legendCard.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xff1b1d22);
-        cardBg.setCornerRadius(dp(activity, 12));
-        legendCard.setBackground(cardBg);
-
-        TextView legendTitle = new TextView(activity);
-        legendTitle.setText(label(activity, "دلالة ألوان نقطة الحالة (LED):", "Status Dot Color Guide:"));
-        legendTitle.setTextColor(CinemaTokens.GOLD);
-        legendTitle.setTextSize(14);
-        legendTitle.setTypeface(null, Typeface.BOLD);
-        legendCard.addView(legendTitle);
-
-        legendCard.addView(legendRow(activity, 0xff22c55e,
-                label(activity, "نقطة خضراء — تحكم هجين كامل", "Green — Full Hybrid Control"),
-                label(activity,
-                        "كلا المسارين مفعّلان (ADB المحلي + الويب/سهولة الوصول): يعمل داخل التطبيق وخارجه في SmartTube واللانشر، مع بقاء الصلاحيات مفعّلة بعد التحديثات.",
-                        "Both ADB Bridge & Accessibility/Web active: full external app & launcher control plus auto-restore after updates.")));
-
-        legendCard.addView(legendRow(activity, 0xff3b82f6,
-                label(activity, "نقطة زرقاء — وضع الويب فقط", "Blue — Web Only Mode"),
-                label(activity,
-                        "وضع الويب فقط — الصلاحيات محدودة خارج التطبيق (الريموت يعمل داخل التطبيق؛ فعّل ADB المحلي أو سهولة الوصول للتحكم الكامل).",
-                        "Web Only Mode — permissions limited outside app (in-app control works; enable Local ADB or Accessibility for external apps).")));
-
-        legendCard.addView(legendRow(activity, 0xffef4444,
-                label(activity, "نقطة حمراء — غير مفعّل", "Red — Inactive"),
-                label(activity,
-                        "خادم الريموت غير نشط أو الشبكة مفصولة ولا يوجد مسار اتصال متاح.",
-                        "Remote server is stopped or disconnected with no active control path.")));
-
-        body.addView(legendCard, new LinearLayout.LayoutParams(-1, -2));
-
-        // Action Buttons Row(s)
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.VERTICAL);
-        actions.setPadding(0, dp(activity, 12), 0, 0);
-
         Runnable refreshUi = () -> {
-            ensureAccessibilityEnabled(activity);
             RemoteLed led = evaluateRemoteLed(activity);
             ledBg.setColor(remoteLedColor(led));
             ledView.invalidate();
@@ -266,37 +236,11 @@ public final class TvRemotePermissionKeeper {
                     + label(activity, "٣. خدمة سهولة الوصول (Accessibility): ", "3. Accessibility Service: ") + (accOk ? ok : off) + "\n"
                     + label(activity, "• الإبقاء التلقائي بعد التحديثات (WRITE_SECURE_SETTINGS): ",
                             "• Auto-restore after updates (WRITE_SECURE_SETTINGS): ") + (secureOk ? ok : off));
-            if (onStatusChanged != null) onStatusChanged.run();
         };
 
-        TextView enableAdbBtn = tvActionBtn(activity,
-                label(activity, "تفعيل / ربط جسر ADB المحلي (127.0.0.1:5555)", "Enable / Connect Local ADB (127.0.0.1:5555)"),
-                true);
-        enableAdbBtn.setOnClickListener(v -> {
-            testResultTv.setVisibility(View.VISIBLE);
-            testResultTv.setText(label(activity,
-                    "جارٍ الاتصال بـ 127.0.0.1:5555... إذا ظهرت نافذة السماح على الشاشة اختر السماح دائماً ✓",
-                    "Connecting to 127.0.0.1:5555... Approve USB Debugging prompt if shown."));
-            TvLocalAdbBridge.connectInteractiveAsync(activity, res -> main.post(() -> {
-                if (res.success()) {
-                    testResultTv.setTextColor(0xff4ade80);
-                    testResultTv.setText(label(activity,
-                            "تم تفعيل ADB المحلي ومنح صلاحية الاستعادة التلقائية بنجاح ✓",
-                            "Local ADB connected & auto-restore enabled ✓"));
-                } else {
-                    testResultTv.setTextColor(0xfff87171);
-                    testResultTv.setText(label(activity,
-                            "تعذر اتصال ADB المحلي (" + res.message() + "). تأكد من تفعيل USB/Wireless Debugging في خيارات المطور.",
-                            "Local ADB failed (" + res.message() + "). Check Developer Options -> USB/Wireless Debugging."));
-                }
-                refreshUi.run();
-            }));
-        });
-        actions.addView(enableAdbBtn, btnLp(activity));
-
         TextView testBtn = tvActionBtn(activity,
-                label(activity, "اختبار مسارات الريموت الآن", "Test Remote Paths Now"),
-                false);
+                label(activity, "اختبار مسارات الريموت", "Test Remote Paths"),
+                true);
         testBtn.setOnClickListener(v -> {
             testResultTv.setVisibility(View.VISIBLE);
             testResultTv.setTextColor(CinemaTokens.GOLD);
@@ -318,23 +262,9 @@ public final class TvRemotePermissionKeeper {
                 });
             }).start();
         });
-        actions.addView(testBtn, btnLp(activity));
-
-        TextView accBtn = tvActionBtn(activity,
-                label(activity, "فتح إعدادات سهولة الوصول (Accessibility)", "Open Accessibility Settings"),
-                false);
-        accBtn.setOnClickListener(v -> {
-            try {
-                activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (Exception ignored) {}
-        });
-        actions.addView(accBtn, btnLp(activity));
-
-        body.addView(actions);
-        scroll.addView(body);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        scrollLp.topMargin = dp(activity, 10);
-        outer.addView(scroll, scrollLp);
+        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(-1, -2);
+        testLp.topMargin = dp(activity, 10);
+        outer.addView(testBtn, testLp);
 
         TextView closeBtn = tvActionBtn(activity, label(activity, "إغلاق", "Close"), false);
         closeBtn.setOnClickListener(v -> dlg.dismiss());
@@ -344,54 +274,18 @@ public final class TvRemotePermissionKeeper {
 
         refreshUi.run();
         dlg.setContentView(outer);
-        if (dlg.getWindow() != null) {
-            int maxW = Math.min((int) (activity.getResources().getDisplayMetrics().widthPixels * 0.72f), dp(activity, 680));
-            int maxH = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.86f);
-            dlg.getWindow().setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            if (outer.getLayoutParams() != null) outer.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
-        }
         dlg.setOnDismissListener(d -> {
             if (onStatusChanged != null) onStatusChanged.run();
         });
         dlg.show();
-        enableAdbBtn.requestFocus();
-    }
-
-    private static View legendRow(Activity a, int dotColor, String title, String desc) {
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.TOP);
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(-1, -2);
-        rLp.topMargin = dp(a, 10);
-        row.setLayoutParams(rLp);
-
-        View dot = new View(a);
-        GradientDrawable dBg = new GradientDrawable();
-        dBg.setShape(GradientDrawable.OVAL);
-        dBg.setColor(dotColor);
-        dot.setBackground(dBg);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(a, 11), dp(a, 11));
-        dLp.topMargin = dp(a, 5);
-        dLp.setMarginEnd(dp(a, 10));
-        row.addView(dot, dLp);
-
-        LinearLayout txtCol = new LinearLayout(a);
-        txtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(a);
-        t.setText(title);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(13);
-        t.setTypeface(null, Typeface.BOLD);
-        txtCol.addView(t);
-
-        TextView d = new TextView(a);
-        d.setText(desc);
-        d.setTextColor(0xff94a3b8);
-        d.setTextSize(12);
-        txtCol.addView(d);
-        row.addView(txtCol, new LinearLayout.LayoutParams(0, -2, 1f));
-        return row;
+        Window window = dlg.getWindow();
+        if (window != null) {
+            int width = Math.min((int) (activity.getResources().getDisplayMetrics().widthPixels * .72f),
+                    dp(activity, 680));
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        testBtn.requestFocus();
     }
 
     private static TextView tvActionBtn(Activity a, String text, boolean primary) {
@@ -423,9 +317,5 @@ public final class TvRemotePermissionKeeper {
         return btn;
     }
 
-    private static LinearLayout.LayoutParams btnLp(Activity a) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(a, 8);
-        return lp;
-    }
+
 }

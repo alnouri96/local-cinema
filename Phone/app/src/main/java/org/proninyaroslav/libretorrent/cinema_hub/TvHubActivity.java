@@ -1590,7 +1590,7 @@ public final class TvHubActivity extends AppCompatActivity {
         parent.addView(volumeCard, placement);
         var controls = row(volumeCard);
         muteButton = playbackIcon("", getString(org.proninyaroslav.libretorrent.R.string.cinema_mute), org.proninyaroslav.libretorrent.R.drawable.cinema_control_volume,
-                () -> setVolume(volumeMuted && volumePercent == 0 ? lastAudibleVolume : volumePercent, !volumeMuted), false);
+                () -> sendRelativeVolumeKey(KeyEvent.KEYCODE_VOLUME_MUTE), false);
         controls.addView(muteButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         volumeSlider = new android.widget.SeekBar(this);
         volumeSlider.setMax(100);
@@ -1793,12 +1793,18 @@ public final class TvHubActivity extends AppCompatActivity {
         }
     }
 
-    private void adjustTvVolume(int direction) {
-        if (!volumeAvailable) {
-            command("PLAYBACK", "ms", 0);
-            return;
+    private void sendRelativeVolumeKey(int key) {
+        if (connected) {
+            main.removeCallbacks(sendVolume);
+            volumeRequestedAt = 0L;
+            command("KEY", "key", key);
+        } else {
+            CinemaRemoteBridge.sendRelativeVolumeKey(this, key);
         }
-        setVolume(Math.max(0, Math.min(100, (volumeMuted ? 0 : volumePercent) + direction * 5)), false);
+    }
+
+    private void adjustTvVolume(int direction) {
+        sendRelativeVolumeKey(direction > 0 ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN);
         if (playbackOpened) {
             boolean revealed = volumeCard.getVisibility() != android.view.View.VISIBLE;
             if (revealed) showPlaybackVolume();
@@ -2693,8 +2699,10 @@ public final class TvHubActivity extends AppCompatActivity {
                                         connection.markFullSyncDirty(true); // new/different TV needs the full state once
                                     }
                                     linkPrefs.edit().putString("pairing", pairingPayload).apply();
+                                    connection.sendTraktTokenToTv(false);
                                     if (!lightweightReconnect) library.syncPublishedFolders();
                                     else library.resumePublishedFolders();
+                                    connection.handleSubtitleConfigSyncFromTv(response);
                                     LocalCinemaBackupManager.onTvHandshakeConnected(
                                             TvHubActivity.this,
                                             this,
@@ -2720,17 +2728,19 @@ public final class TvHubActivity extends AppCompatActivity {
                                         response.optInt("file_index", -1), response.optString("title"),
                                         response.optString("imdb_id"), response.optInt("season"), response.optInt("episode"));
                                 case "API_KEYS_SYNC" -> connection.handleApiKeysSyncFromTv(response);
+                                case "TRAKT_SESSION_ACK" -> connection.onTraktSessionAck(response);
                                 case "SUBTITLE_CONFIG_SYNC" -> connection.handleSubtitleConfigSyncFromTv(response);
                                 case "FULL_SYNC_ACK" -> connection.onFullSyncAck(response);
                                 case com.meedx.providers.LiveChannelFavorites.PACKET ->
                                         connection.onFavoriteChannels(response.optJSONObject(com.meedx.providers.LiveChannelFavorites.FIELD));
                                 case com.meedx.providers.LiveTvPreferences.PREFS_PACKET ->
                                         connection.onLiveTvPreferencesSynced(response);
-                                case "TV_SETTINGS_CHANGED" -> LocalCinemaBackupManager.onTvSettingsChangedNotification(
-                                        TvHubActivity.this,
-                                        this,
-                                        response.optLong("tv_settings_updated_at", 0L),
-                                        response.optString("tv_settings_hash", ""));
+                                case "TV_SETTINGS_CHANGED" -> {
+                                    connection.handleSubtitleConfigSyncFromTv(response);
+                                    LocalCinemaBackupManager.onTvSettingsChangedNotification(TvHubActivity.this, this,
+                                            response.optLong("tv_settings_updated_at", 0L),
+                                            response.optString("tv_settings_hash", ""));
+                                }
                                 case "TV_BACKUP_DATA" -> connection.onTvBackupData(this, response);
                                 case "TV_BACKUP_RESTORED" -> connection.onTvBackupRestored(response);
                                 case "REMOTE_STATUS" -> CinemaRemoteBridge.updateRemoteCapabilities(

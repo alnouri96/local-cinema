@@ -64,7 +64,6 @@ public final class CinemaRemoteBridge {
     private static volatile int volumePercent = 30;
     private static volatile boolean volumeMuted = false;
     private static volatile boolean volumeAvailable = false;
-    private static volatile long volumeRequestedAt = 0L;
 
     private static volatile boolean castActive = false;
     private static boolean backgroundSawVideo;
@@ -139,7 +138,7 @@ public final class CinemaRemoteBridge {
 
     public static void updateVolumeState(int percent, boolean muted, boolean available) {
         volumeAvailable = available;
-        if (percent >= 0 && SystemClock.elapsedRealtime() - volumeRequestedAt > 300) {
+        if (percent >= 0) {
             volumePercent = Math.max(0, Math.min(100, percent));
             volumeMuted = muted;
         }
@@ -232,28 +231,18 @@ public final class CinemaRemoteBridge {
             }
             return;
         }
-        volumePercent = Math.max(0, Math.min(100, (volumeMuted ? 0 : volumePercent) + Integer.signum(direction) * 5));
-        volumeMuted = volumePercent == 0;
-        volumeRequestedAt = SystemClock.elapsedRealtime();
-
-        WebSocketClient ws = activeSocket(context);
-            if (ws != null && ws.isOpen()) {
-                try {
-                    if (volumeAvailable) {
-                        ws.send(new JSONObject().put("type", "SET_VOLUME")
-                                .put("percentage", volumePercent)
-                                .put("muted", volumeMuted).toString());
-                    } else {
-                        ws.send(new JSONObject().put("type", "KEY")
-                                .put("key", direction > 0 ? 24 : 25).toString());
-                    }
-                    ws.send(new JSONObject().put("type", "PLAYBACK").put("ms", 0).toString());
-                } catch (Exception ignored) {}
-            }
+        sendRelativeVolumeKey(context, direction > 0 ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN);
         if (hudActivity != null) {
             showVolumeOverlay(hudActivity, volumePercent);
         }
         MediaPlaybackNotificationService.syncFromBridge(context);
+    }
+
+    static void sendRelativeVolumeKey(Context context, int key) {
+        sendJson(context, new JSONObject(), payload -> {
+            payload.put("type", "KEY");
+            payload.put("key", key);
+        });
     }
 
     public static void sendSeek(Context context, long positionMs) {

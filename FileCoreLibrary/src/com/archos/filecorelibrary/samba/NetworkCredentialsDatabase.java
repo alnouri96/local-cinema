@@ -31,7 +31,7 @@ import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 
 import javax.crypto.Cipher;
@@ -50,7 +50,7 @@ public class NetworkCredentialsDatabase {
 
     private static NetworkCredentialsDatabase networkDatabase;
     //useful to keep both temporary and saved credentials
-    private HashMap<String,Credential> mCredentials;
+    private final ConcurrentHashMap<String,Credential> mCredentials;
     private DatabaseHelper mDBHelper;
     private SQLiteDatabase mDB;
     private static final String DATABASE_NAME = "credentials_db";
@@ -130,7 +130,7 @@ public class NetworkCredentialsDatabase {
 
 
     public NetworkCredentialsDatabase(){
-        mCredentials = new HashMap<String, NetworkCredentialsDatabase.Credential>();
+        mCredentials = new ConcurrentHashMap<>();
     }
     /**
      * Will add a credential to temporary credential list, 
@@ -229,7 +229,7 @@ public class NetworkCredentialsDatabase {
             mDBHelper.close();
         }
     }
-    public static NetworkCredentialsDatabase getInstance(){
+    public static synchronized NetworkCredentialsDatabase getInstance(){
         if(networkDatabase==null){
             networkDatabase = new NetworkCredentialsDatabase();
         }
@@ -243,6 +243,44 @@ public class NetworkCredentialsDatabase {
         mDB.delete(CREDENTIALS_TABLE, KEY_PATH+"= ?",args);
         close();
         mCredentials.remove(uriString);
+    }
+
+    /** Resolve the saved SMB account for the URI's host, port and most specific folder. */
+    public Credential getSmbCredential(android.net.Uri uri) {
+        String host = uri.getHost();
+        if (host == null) return null;
+        String address = SambaDiscovery.getIpFromShareName(host);
+        if (address == null && android.util.Patterns.IP_ADDRESS.matcher(host).matches()) address = host;
+        return getSmbCredential(uri, address);
+    }
+
+    /** Search SMB aliases at the same port, preserving each saved credential's folder scope. */
+    public Credential getSmbCredential(android.net.Uri uri, String address) {
+        String host = uri.getHost();
+        if (host == null) return null;
+        int port = uri.getPort() < 0 ? 445 : uri.getPort();
+        String decodedPath = com.archos.filecorelibrary.FileUtils.smbPathUri(uri).getPath();
+        String path = decodedPath == null ? "/" : decodedPath + "/";
+        Credential best = null;
+        int bestScore = -1;
+        for (Credential candidate : mCredentials.values()) {
+            android.net.Uri saved = android.net.Uri.parse(candidate.getUriString());
+            if (!"smb".equalsIgnoreCase(saved.getScheme()) && !"smbj".equalsIgnoreCase(saved.getScheme())) continue;
+            if (saved.getHost() == null || port != (saved.getPort() < 0 ? 445 : saved.getPort())) continue;
+            boolean sameName = host.equalsIgnoreCase(saved.getHost());
+            if (!sameName && (address == null || !(address.equals(saved.getHost())
+                    || address.equals(SambaDiscovery.getIpFromShareName(saved.getHost()))))) continue;
+            String savedPath = com.archos.filecorelibrary.FileUtils.smbPathUri(saved).getPath();
+            String prefix = savedPath == null ? "/" : savedPath;
+            if (!prefix.endsWith("/")) prefix += "/";
+            if (!path.regionMatches(true, 0, prefix, 0, prefix.length())) continue;
+            int score = 2 * prefix.length() + (sameName ? 1 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     public Credential getCredential(String uriString){

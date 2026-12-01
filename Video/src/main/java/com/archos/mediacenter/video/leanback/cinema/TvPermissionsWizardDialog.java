@@ -125,7 +125,7 @@ public final class TvPermissionsWizardDialog {
         outer.addView(scroll, scrollLp);
 
         // 1. Storage / Media Read Access
-        addPermissionCard(activity, list, refreshers,
+        TextView firstAction = addPermissionCard(activity, list, refreshers,
                 label(activity, "الوصول إلى الملفات والتخزين", "Storage & Media Files Access"),
                 label(activity,
                         "لقراءة الأفلام والمسلسلات والترجمات المحفوظة على ذاكرة الشاشة الداخلية أو الفلاشة والهارد الخارجي.",
@@ -178,9 +178,7 @@ public final class TvPermissionsWizardDialog {
                         "للتحكم الكامل بالنظام والتطبيقات الخارجية مثل SmartTube واللانشر، وضمان بقاء الصلاحيات مفعّلة تلقائياً بعد تثبيت التحديثات.",
                         "Enables full control in external apps like SmartTube and custom launchers, and keeps remote permissions active across updates."),
                 TvLocalAdbBridge::isReady,
-                () -> TvRemotePermissionKeeper.showRemoteManagerDialog(activity, () -> {
-                    for (Runnable r : refreshers) r.run();
-                }));
+                () -> CinemaSettingsActivity.openRemoteSettings(activity));
 
         // 4. TCL Safety Guard (auto-shown on TCL TVs)
         if (hasPackage(activity, "com.tcl.guard")) {
@@ -237,23 +235,26 @@ public final class TvPermissionsWizardDialog {
         framed.addView(artScrim, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
         outer.setBackground(null);
-        framed.addView(outer, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        framed.addView(outer, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
         dlg.setContentView(framed);
         dlg.setOnDismissListener(d -> prefs.edit().putBoolean(PREF_SHOWN, true).apply());
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawableResource(android.R.color.transparent);
-            int width = Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.78f);
-            int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.84f);
-            w.setLayout(width, Math.min(ViewGroup.LayoutParams.WRAP_CONTENT, maxHeight));
-        }
         for (Runnable r : refreshers) r.run();
         dlg.show();
-        doneBtn.requestFocus();
+        Window window = dlg.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            var metrics = activity.getResources().getDisplayMetrics();
+            window.setLayout(Math.round(metrics.widthPixels * .78f), Math.round(metrics.heightPixels * .84f));
+        }
+        scroll.scrollTo(0, 0);
+        firstAction.requestFocus();
+        scroll.post(() -> {
+            if (firstAction.hasFocus()) scroll.scrollTo(0, 0);
+        });
     }
 
-    private static void addPermissionCard(Activity activity, LinearLayout parent, List<Runnable> refreshers,
+    private static TextView addPermissionCard(Activity activity, LinearLayout parent, List<Runnable> refreshers,
                                           String title, String explanation,
                                           java.util.function.BooleanSupplier isGranted,
                                           Runnable onEnable) {
@@ -330,6 +331,7 @@ public final class TvPermissionsWizardDialog {
             statusBadge.setBackground(badgeBg);
         };
         refreshers.add(refresh);
+        return actionBtn;
     }
 
     private static TextView buildDialogButton(Activity activity, String text, boolean primary, Runnable click) {

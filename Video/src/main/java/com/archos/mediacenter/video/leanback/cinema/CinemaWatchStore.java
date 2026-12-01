@@ -28,11 +28,30 @@ import java.util.Locale;
 /** Persistent SQLite store for Zero-Config global IDs, HLS/torrent stream progress, Up Next, and LAN WATCH_SYNC. */
 public final class CinemaWatchStore extends SQLiteOpenHelper {
     private static final String DB_NAME = "cinema_watch_store.db";
-    private static final int DB_VERSION = 8;
+    private static final int DB_VERSION = 9;
     private static final String PREF_TRAKT_WATCHLIST_PATHS = "cinema_trakt_watchlist_paths";
     private static volatile CinemaWatchStore instance;
     private static final java.util.concurrent.atomic.AtomicLong STATE_EPOCH =
             new java.util.concurrent.atomic.AtomicLong(1L);
+    static final String ACTION_TRAKT_STATUS = "com.meedx.localcinema.TRAKT_SYNC_STATUS";
+    private static final java.util.concurrent.atomic.AtomicBoolean SYNC_QUEUED = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.Set<String> COLLECTIONS_QUEUED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static volatile boolean traktSyncRunning;
+    private static long lastAutoSync;
+
+    static boolean traktSyncRunning() { return traktSyncRunning; }
+
+    static long lastTraktSync(Context context) {
+        return context.getSharedPreferences("trakt_sync_prefs", Context.MODE_PRIVATE).getLong("last_collection_sync_at", 0L);
+    }
+
+    static synchronized void syncTraktOnReturn(Context context) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!com.meedx.providers.TraktSyncClient.isConnected(context)) return;
+        if (lastAutoSync > 0 && now - lastAutoSync < 1000L) return;
+        lastAutoSync = now;
+        syncWithTraktAsync(context);
+    }
 
     public static long stateEpoch() {
         return STATE_EPOCH.get();
@@ -103,8 +122,16 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
             double progressPct,
             long positionMs,
             long durationMs,
-            long updatedAt
-    ) {}
+            long updatedAt,
+            long traktId
+    ) {
+        public TraktItem(String listType, String itemKey, String mediaType, String title, String imdbId,
+                         long tmdbId, int season, int episode, int year, double progressPct, long positionMs,
+                         long durationMs, long updatedAt) {
+            this(listType, itemKey, mediaType, title, imdbId, tmdbId, season, episode, year, progressPct,
+                    positionMs, durationMs, updatedAt, 0L);
+        }
+    }
 
     private CinemaWatchStore(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
@@ -189,6 +216,7 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                 + "media_type TEXT, "
                 + "title TEXT, "
                 + "imdb_id TEXT, "
+                + "trakt_id INTEGER DEFAULT 0, "
                 + "tmdb_id INTEGER DEFAULT 0, "
                 + "season INTEGER DEFAULT 0, "
                 + "episode INTEGER DEFAULT 0, "
@@ -198,6 +226,7 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                 + "duration_ms INTEGER DEFAULT 0, "
                 + "updated_at INTEGER DEFAULT 0, "
                 + "PRIMARY KEY(list_type, item_key))");
+        CinemaCollections.createTables(db);
 
         db.execSQL("CREATE TABLE IF NOT EXISTS continue_tombstones ("
                 + "tombstone_key TEXT PRIMARY KEY, "
@@ -218,6 +247,13 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
             try { db.execSQL("CREATE INDEX IF NOT EXISTS idx_stream_canonical ON stream_progress(canonical_key)"); } catch (Exception ignored) {}
         }
         onCreate(db);
+        if (oldVersion < 9) {
+            boolean hasTraktId = false;
+            try (Cursor columns = db.rawQuery("PRAGMA table_info(trakt_items)", null)) {
+                while (columns.moveToNext()) hasTraktId |= "trakt_id".equals(columns.getString(1));
+            }
+            if (!hasTraktId) db.execSQL("ALTER TABLE trakt_items ADD COLUMN trakt_id INTEGER DEFAULT 0");
+        }
         if (oldVersion < 7) {
             db.execSQL("DROP TABLE IF EXISTS up_next_episodes");
             db.delete("trakt_items", "list_type='continue' AND (position_ms<=1 OR media_type IN ('episode','show') OR episode>0)", null);
@@ -611,8 +647,8 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                                           int season, int episode, long positionMs, long durationMs) {
         if (context == null || streamKey == null || streamKey.isBlank()) return;
         if (durationMs <= 0 || positionMs <= 1) return;
-        if (isNonLibraryOrPhoneCast(streamKey, streamUri, format, title, mediaType, imdbId, tmdbId)
-                || isEphemeralLiveCast(streamUri, title, mediaType, imdbId, tmdbId)) return;
+        if (!CinemaLibraryPlayback.FORMAT.equals(format) && (isNonLibraryOrPhoneCast(streamKey, streamUri,
+                format, title, mediaType, imdbId, tmdbId) || isEphemeralLiveCast(streamUri, title, mediaType, imdbId, tmdbId))) return;
         StreamEntry prev = getStream(context, streamKey);
         boolean newlyCompleted = positionMs * 100L >= durationMs * 85L;
         boolean watched = newlyCompleted || (prev != null && prev.watched());
@@ -746,7 +782,7 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
         } catch (Exception ignored) {}
         try (Cursor c = get(context).getReadableDatabase().rawQuery(
                 "SELECT stream_key,stream_uri,format,title,media_type,imdb_id,tmdb_id,season,episode,position_ms,duration_ms,watched,removed_from_continue,pending_trakt_sync,updated_at "
-                        + "FROM stream_progress WHERE removed_from_continue=0 AND duration_ms>0 "
+                        + "FROM stream_progress WHERE format != 'library_file' AND removed_from_continue=0 AND duration_ms>0 "
                         + "AND position_ms>1 AND (position_ms*100 < duration_ms*85) "
                         + (includeAddonContinue(context)
                            ? "AND (stream_key NOT LIKE 'addon:%' OR position_ms >= 1500) "
@@ -771,7 +807,7 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
         if (context == null) return out;
         try (Cursor c = get(context).getReadableDatabase().rawQuery(
                 "SELECT stream_key,stream_uri,format,title,media_type,imdb_id,tmdb_id,season,episode,position_ms,duration_ms,watched,removed_from_continue,pending_trakt_sync,updated_at "
-                        + "FROM stream_progress WHERE watched=1 ORDER BY updated_at DESC LIMIT 40", null)) {
+                        + "FROM stream_progress WHERE format != 'library_file' AND watched=1 ORDER BY updated_at DESC LIMIT 40", null)) {
             while (c.moveToNext()) out.add(readStream(c));
         } catch (Exception ignored) {}
         return out;
@@ -1118,6 +1154,11 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
 
         // 2. Update any matching indexed VideoStore rows (files table) if remoteUpdatedAt is newer
         List<Long> matchedVideoIds = findMatchingIndexedVideoIds(context, streamKey, mediaType, imdbId, tmdbId, season, episode, canonical);
+        if (matchedVideoIds.isEmpty() && isTraktSource) {
+            Video local = CinemaCollections.findLocal(context, new CinemaCollections.Media(mediaType, title,
+                    rec.optInt("year"), imdbId, tmdbId, rec.optLong("trakt_id"), season, episode));
+            if (local != null) matchedVideoIds.add(local.getId());
+        }
         for (long vid : matchedVideoIds) {
             long[] localInfo = getVideoPlaybackInfo(context, vid); // [lastPlayedMs, bookmarkMs, durationMs]
             long localTs = localInfo[0];
@@ -1315,6 +1356,11 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
         return new long[]{0L, 0L, 0L};
     }
 
+    static void saveLibraryBookmark(Context context, long videoId, long position, boolean completed) {
+        applyWatchStateToIndexedVideo(context, videoId, completed ? 0L : position,
+                completed, false, System.currentTimeMillis());
+    }
+
     private static boolean applyWatchStateToIndexedVideo(Context context, long videoId, long posMs,
                                                          boolean watched, boolean removed, long updatedAtMs) {
         try {
@@ -1396,6 +1442,10 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
     }
 
     public static void clearPendingTraktSync(Context context, List<String> keys) {
+        clearPendingTraktSync(context, keys, java.util.Map.of());
+    }
+
+    private static void clearPendingTraktSync(Context context, List<String> keys, java.util.Map<String, Long> timestamps) {
         if (context == null || keys == null || keys.isEmpty()) return;
         try {
             SQLiteDatabase db = get(context).getWritableDatabase();
@@ -1405,10 +1455,13 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                 cv.put("pending_trakt_sync", 0);
                 for (String k : keys) {
                     if (k == null || k.isBlank()) continue;
+                    Long timestamp = timestamps.get(k);
+                    String suffix = timestamp == null ? "" : " AND updated_at=?";
+                    String[] args = timestamp == null ? new String[]{k} : new String[]{k, Long.toString(timestamp)};
                     if (k.startsWith("trakt:")) {
-                        db.delete("trakt_outbox", "local_key=?", new String[]{k});
+                        db.delete("trakt_outbox", "local_key=?" + suffix, args);
                     } else {
-                        db.update("stream_progress", cv, "stream_key=?", new String[]{k});
+                        db.update("stream_progress", cv, "stream_key=?" + suffix, args);
                     }
                 }
                 db.setTransactionSuccessful();
@@ -1419,13 +1472,78 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
     }
 
     /** Push pending watch changes and pull Trakt watched/playback/watchlist state into local store + LAN peers. */
+    private static final Object TRAKT_SYNC_LOCK = new Object();
+
     public static int syncWithTrakt(Context context) throws Exception {
+        if (context == null) return 0;
+        Context app = context.getApplicationContext();
+        synchronized (TRAKT_SYNC_LOCK) {
+            if (!com.meedx.providers.TraktSyncClient.isConnected(app)) return 0;
+            publishTraktSyncStatus(app, true);
+            try {
+                return syncTraktState(app);
+            } finally {
+                publishTraktSyncStatus(app, false);
+            }
+        }
+    }
+
+    private static void publishTraktSyncStatus(Context context, boolean running) {
+        traktSyncRunning = running;
+        context.sendBroadcast(new android.content.Intent(ACTION_TRAKT_STATUS).setPackage(context.getPackageName()));
+    }
+
+    static void syncCollectionAsync(Context context, String list) {
+        if (!com.meedx.providers.TraktSyncClient.isConnected(context) || !COLLECTIONS_QUEUED.add(list)) return;
+        Context app = context.getApplicationContext();
+        TRAKT_PUSH_IO.execute(() -> {
+            COLLECTIONS_QUEUED.remove(list);
+            synchronized (TRAKT_SYNC_LOCK) {
+                if (!com.meedx.providers.TraktSyncClient.isConnected(app)) return;
+                publishTraktSyncStatus(app, true);
+                try {
+                    CinemaCollections.sync(app, list);
+                    recordSuccessfulTraktSync(app);
+                    CinemaLinkServer.broadcastWatchSync(app);
+                } catch (Exception ignored) {
+                    // Edits remain queued for the next request.
+                } finally {
+                    CinemaCollections.invalidate(app);
+                    publishTraktSyncStatus(app, false);
+                }
+            }
+        });
+    }
+
+    private static void recordSuccessfulTraktSync(Context context) {
+        context.getSharedPreferences("trakt_sync_prefs", Context.MODE_PRIVATE).edit()
+                .putLong("last_collection_sync_at", System.currentTimeMillis()).apply();
+    }
+
+    private static int syncTraktState(Context context) throws Exception {
         if (context == null || !com.meedx.providers.TraktSyncClient.isConnected(context)) return 0;
         Context app = context.getApplicationContext();
+        long session = com.meedx.providers.TraktSyncClient.sessionRevision();
+        int collectionCount = 0;
+        Exception collectionFailure = null;
+        for (String list : List.of(CinemaCollections.WATCHLIST, CinemaCollections.FAVORITES)) {
+            if (session != com.meedx.providers.TraktSyncClient.sessionRevision()) return 0;
+            try {
+                collectionCount += CinemaCollections.sync(app, list);
+            } catch (Exception error) {
+                if (collectionFailure == null) collectionFailure = error;
+            }
+        }
+        if (session != com.meedx.providers.TraktSyncClient.sessionRevision()) return 0;
         List<com.meedx.providers.TraktSyncClient.SyncItem> pending = listPendingTraktItems(app);
         List<String> pushed = com.meedx.providers.TraktSyncClient.pushPending(app, pending);
-        clearPendingTraktSync(app, pushed);
+        if (session != com.meedx.providers.TraktSyncClient.sessionRevision()) return 0;
+        java.util.Map<String, Long> sentTimestamps = new java.util.HashMap<>();
+        for (var item : pending) sentTimestamps.put(item.localKey, item.updatedAtMs);
+        clearPendingTraktSync(app, pushed, sentTimestamps);
         JSONArray pulled = com.meedx.providers.TraktSyncClient.pullRecords(app);
+        if (session != com.meedx.providers.TraktSyncClient.sessionRevision()) return 0;
+        com.meedx.providers.TraktSyncClient.fetchAndSaveUsername(app);
         int applied = 0;
         SQLiteDatabase db = get(app).getWritableDatabase();
         db.beginTransaction();
@@ -1443,7 +1561,9 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                 String title = rec.optString("title", "");
                 if ("continue".equals(lt) && (rec.optLong("position_ms") <= 1
                         || ep > 0 || "episode".equalsIgnoreCase(mt) || "show".equalsIgnoreCase(mt))) continue;
-                String key = canonicalKey(mt, imdb, tmdb, season, ep, "", title);
+                long traktId = rec.optLong("trakt_id", 0L);
+                String key = "continue".equals(lt) ? canonicalKey(mt, imdb, tmdb, season, ep, "", title)
+                        : new CinemaCollections.Media(mt, title, rec.optInt("year"), imdb, tmdb, traktId, season, ep).key();
                 long recTs = rec.optLong("updated_at", System.currentTimeMillis());
                 if ("continue".equals(lt) && isContinueTombstoned(app, key, "", "", title, imdb, tmdb, season, ep, recTs)) {
                     final String fImdb = imdb;
@@ -1463,6 +1583,7 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                     cv.put("title", title);
                     cv.put("imdb_id", imdb);
                     cv.put("tmdb_id", tmdb);
+                    cv.put("trakt_id", traktId);
                     cv.put("season", season);
                     cv.put("episode", ep);
                     cv.put("year", rec.optInt("year", 0));
@@ -1483,11 +1604,11 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
                 applied++;
             }
         }
-        int wlCount = syncTraktWatchlist(app);
+        if (collectionFailure == null) recordSuccessfulTraktSync(app);
         CinemaLinkServer.broadcastWatchSync(app);
-        app.sendBroadcast(new android.content.Intent(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED)
-                .setPackage(app.getPackageName()));
-        return pushed.size() + Math.max(applied, pulled.length()) + wlCount;
+        CinemaCollections.invalidate(app);
+        if (collectionFailure != null) throw collectionFailure;
+        return pushed.size() + Math.max(applied, pulled.length()) + collectionCount;
     }
 
     public static void applyTraktItemsFromSyncRecords(Context context, JSONArray watchRecords) {
@@ -1551,25 +1672,8 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
     }
 
     public static boolean isInTraktWatchlist(Context context, Video video) {
-        if (context == null || video == null) return false;
-        String rawTitle = video instanceof Episode ep && !isEmpty(ep.getShowName()) ? ep.getShowName() : video.getName();
-        String normTitle = normalizeTitle(rawTitle);
-        String fileUri = video.getFileUri() != null ? video.getFileUri().toString() : video.getFilePath();
-        Identity id = video.getId() > 0 ? getIdentity(context, "v:" + video.getId()) : getIdentityByUri(context, fileUri);
-        String imdb = id != null ? id.imdbId() : "";
-        long tmdb = id != null ? id.tmdbId() : (video instanceof Movie m ? m.getOnlineId() : 0L);
-        try (Cursor c = get(context).getReadableDatabase().rawQuery(
-                "SELECT imdb_id,tmdb_id,title FROM trakt_watchlist", null)) {
-            while (c.moveToNext()) {
-                String wImdb = c.getString(0);
-                long wTmdb = c.getLong(1);
-                String wTitle = c.getString(2);
-                if (!isEmpty(imdb) && imdb.equalsIgnoreCase(wImdb)) return true;
-                if (tmdb > 0 && tmdb == wTmdb) return true;
-                if (!normTitle.isEmpty() && normTitle.equals(normalizeTitle(wTitle))) return true;
-            }
-        } catch (Exception ignored) {}
-        return false;
+        return context != null && video != null
+                && CinemaCollections.contains(context, CinemaCollections.WATCHLIST, CinemaCollections.from(context, video));
     }
 
     public static void updateLocalTraktWatchlistRow(Context context, boolean isShow, String title,
@@ -1629,32 +1733,17 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
     }
 
     public static JSONArray exportWatchlistJson(Context context) {
-        JSONArray arr = new JSONArray();
-        if (context == null) return arr;
-        try (Cursor c = get(context).getReadableDatabase().rawQuery(
-                "SELECT item_key,media_type,title,imdb_id,tmdb_id,year,updated_at FROM trakt_watchlist ORDER BY updated_at DESC LIMIT 80", null)) {
-            while (c.moveToNext()) {
-                JSONObject o = new JSONObject();
-                o.put("item_key", c.getString(0));
-                o.put("media_type", c.getString(1));
-                o.put("title", c.getString(2));
-                o.put("imdb_id", c.getString(3));
-                o.put("tmdb_id", c.getLong(4));
-                o.put("year", c.getInt(5));
-                o.put("updated_at", c.getLong(6));
-                arr.put(o);
-            }
-        } catch (Exception ignored) {}
-        return arr;
-    }
-
-    private static int syncTraktWatchlist(Context context) {
-        try {
-            JSONArray wl = com.meedx.providers.TraktSyncClient.pullWatchlist(context);
-            return applySyncedWatchlistFromPhone(context, wl);
-        } catch (Exception ignored) {
-            return 0;
+        JSONArray result = new JSONArray();
+        if (context == null) return result;
+        for (TraktItem item : CinemaCollections.rows(context, CinemaCollections.WATCHLIST)) {
+            try {
+                result.put(new JSONObject()
+                        .put("item_key", item.itemKey()).put("media_type", item.mediaType())
+                        .put("title", item.title()).put("imdb_id", item.imdbId()).put("tmdb_id", item.tmdbId())
+                        .put("trakt_id", item.traktId()).put("year", item.year()).put("updated_at", item.updatedAt()));
+            } catch (org.json.JSONException ignored) {}
         }
+        return result;
     }
 
     public static int applySyncedWatchlistFromPhone(Context context, JSONArray wl) {
@@ -1811,13 +1900,13 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
         if (context == null || listType == null) return out;
         boolean filterTombstones = "continue".equals(listType);
         try (Cursor c = get(context).getReadableDatabase().rawQuery(
-                "SELECT list_type,item_key,media_type,title,imdb_id,tmdb_id,season,episode,year,progress_pct,position_ms,duration_ms,updated_at "
-                        + "FROM trakt_items WHERE list_type=? ORDER BY updated_at DESC LIMIT 80",
+                "SELECT list_type,item_key,media_type,title,imdb_id,tmdb_id,season,episode,year,progress_pct,position_ms,duration_ms,updated_at,trakt_id "
+                        + "FROM trakt_items WHERE list_type=? ORDER BY updated_at DESC" + (filterTombstones ? " LIMIT 80" : ""),
                 new String[]{listType})) {
             while (c.moveToNext()) {
                 TraktItem ti = new TraktItem(c.getString(0), c.getString(1), c.getString(2), c.getString(3),
                         c.getString(4), c.getLong(5), c.getInt(6), c.getInt(7), c.getInt(8),
-                        c.getDouble(9), c.getLong(10), c.getLong(11), c.getLong(12));
+                        c.getDouble(9), c.getLong(10), c.getLong(11), c.getLong(12), c.getLong(13));
                 if (filterTombstones && isContinueTombstoned(context, ti.itemKey(), "", "", ti.title(),
                         ti.imdbId(), ti.tmdbId(), ti.season(), ti.episode(), ti.updatedAt())) {
                     continue;
@@ -1923,8 +2012,10 @@ public final class CinemaWatchStore extends SQLiteOpenHelper {
 
     public static void syncWithTraktAsync(Context context) {
         if (context == null || !com.meedx.providers.TraktSyncClient.isConnected(context)) return;
+        if (!SYNC_QUEUED.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
         TRAKT_PUSH_IO.execute(() -> {
+            SYNC_QUEUED.set(false);
             try { syncWithTrakt(app); } catch (Exception ignored) {}
         });
     }

@@ -35,6 +35,18 @@ public final class CinemaEngineBoundary {
     public static final int ASPECT_ZOOM_FULL = SurfaceController.VideoFormat.FULL_SCREEN;
     public static final int ASPECT_AUTO = SurfaceController.VideoFormat.AUTO;
 
+    static final String KEY_PLAYBACK_ENGINE = "cinema_playback_engine";
+
+    static boolean usesMedia3(Context context) {
+        return !"legacy".equals(PreferenceManager.getDefaultSharedPreferences(context)
+                .getString(KEY_PLAYBACK_ENGINE, "media3"));
+    }
+
+    static void setPlaybackEngine(Context context, boolean modern) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putString(KEY_PLAYBACK_ENGINE, modern ? "media3" : "legacy").apply();
+    }
+
     private CinemaEngineBoundary() {}
 
     public record HardwareSummary(

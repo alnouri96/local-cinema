@@ -10,14 +10,14 @@ final class AudioReactiveCanvasView extends View {
     private static final int BARS = 96;
     private static final int GOLD = 0xffe5b84b;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-    private final Path emblem = new Path();
+    private final Bitmap logo;
+    private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF logoBounds = new RectF(-100, -100, 100, 100);
     private final Path wave = new Path();
     private final float[] levels = new float[BARS];
     private final float[] cos = new float[BARS], sin = new float[BARS];
     private final float[] wx = new float[BARS], wy = new float[BARS];
     private final float[] ripples = {-10, -10, -10, -10};
-    private final Shader metal = new LinearGradient(-75, -85, 80, 85,
-            new int[]{0xfff7d774, GOLD, 0xffb88924}, null, Shader.TileMode.CLAMP);
     private final Shader aura = new RadialGradient(0, 0, 1,
             new int[]{0x38e5b84b, 0x1ae5b84b, 0x00e5b84b},
             new float[]{0, .42f, 1}, Shader.TileMode.CLAMP);
@@ -37,10 +37,8 @@ final class AudioReactiveCanvasView extends View {
             cos[i] = (float) Math.cos(angle);
             sin[i] = (float) Math.sin(angle);
         }
-        emblem.moveTo(74, 1);
-        emblem.lineTo(-6, -49);
-        emblem.cubicTo(23, -22, 25, 11, 4, 42);
-        emblem.close();
+        logo = BitmapFactory.decodeResource(getResources(),
+                com.archos.mediacenter.video.R.drawable.cinema_original_logo);
     }
 
     void attach(ExoPlayer player) {
@@ -170,31 +168,13 @@ final class AudioReactiveCanvasView extends View {
     private void drawLogo(Canvas canvas) {
         canvas.save();
         canvas.scale(1 + .16f * energy, 1 + .16f * energy);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff0c0c0e);
-        canvas.drawCircle(0, 0, 100, paint);
+        paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(0xffe5b84b);
-        paint.setAlpha((int)(22 + energy * 56));
+        paint.setColor(GOLD);
+        paint.setAlpha((int) (22 + energy * 56));
         paint.setStrokeWidth(9);
         canvas.drawCircle(0, 0, 101, paint);
-        paint.setColor(GOLD);
-        paint.setShader(metal);
-        paint.setStrokeWidth(3.2f);
-        canvas.drawCircle(0, 0, 100, paint);
-        paint.setStrokeWidth(4.8f);
-        for (int i = 0; i < 4; i++) {
-            float step = i * 9f;
-            wave.rewind();
-            wave.moveTo(-54, -55 + step);
-            wave.cubicTo(-26, -55 + step, -7 - step * .45f, -39 + step * .65f, 13 - step * .82f, -19 + step * .58f);
-            wave.moveTo(-48 + step, 58 - step * .42f);
-            wave.cubicTo(-46 + step, 17 - step * .34f, -23 + step * .56f, -3 + step * .31f, 24, -17 + step * .35f);
-            canvas.drawPath(wave, paint);
-        }
-        paint.setStyle(Paint.Style.FILL);
-        canvas.drawPath(emblem, paint);
-        paint.setShader(null);
+        canvas.drawBitmap(logo, null, logoBounds, logoPaint);
         canvas.restore();
     }
 

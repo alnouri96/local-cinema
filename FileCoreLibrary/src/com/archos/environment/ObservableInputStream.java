@@ -14,16 +14,15 @@
 
 package com.archos.environment;
 
-import java.io.Closeable;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-public class ObservableInputStream extends InputStream implements Closeable {
-    private final InputStream inputStream;
+public class ObservableInputStream extends FilterInputStream {
     private Runnable onClose;
 
     public ObservableInputStream(InputStream inputStream) {
-        this.inputStream = inputStream;
+        super(inputStream);
     }
 
     public void onClose(Runnable onClose) {
@@ -31,15 +30,11 @@ public class ObservableInputStream extends InputStream implements Closeable {
     }
 
     @Override
-    public int read() throws IOException {
-        return inputStream.read();
-    }
-
-    @Override
     public void close() throws IOException {
-        inputStream.close();
-        if (onClose != null) {
-            onClose.run();
+        try {
+            super.close();
+        } finally {
+            if (onClose != null) onClose.run();
         }
     }
 }

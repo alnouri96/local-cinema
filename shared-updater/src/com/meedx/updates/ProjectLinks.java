@@ -8,7 +8,10 @@ import android.widget.Toast;
 
 public final class ProjectLinks {
     public static final String SOURCE = "https://github.com/alnouri96/local-cinema";
-    public static final String LICENSES = SOURCE + "/blob/upgrade-6.6.4/docs/THIRD_PARTY.md";
+    public static final String WEBSITE = "https://meedx.pages.dev/";
+    public static final String TV_DOWNLOADS = WEBSITE + "downloads";
+    public static final String TV_DOWNLOADER_CODE = "3213660";
+    public static final String LICENSES = SOURCE + "/blob/main/docs/THIRD_PARTY.md";
 
     private ProjectLinks() {}
 

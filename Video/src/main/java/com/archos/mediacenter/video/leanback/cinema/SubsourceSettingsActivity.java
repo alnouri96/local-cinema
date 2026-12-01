@@ -1,23 +1,28 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
+import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.InputType;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
@@ -25,10 +30,10 @@ import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.leanback.LeanbackActivity;
 import com.meedx.providers.ApiKeyStore;
 import com.meedx.providers.ProviderKeys;
-import com.meedx.providers.StremioAddons;
 import com.meedx.providers.UnifiedSubtitleConfig;
 import com.meedx.providers.UnifiedSubtitleEngine;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -39,21 +44,25 @@ import java.util.concurrent.Executors;
 
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
 
-/**
- * Single Central Unified Subtitle Settings screen on TV:
- * - Clean collapsed dropdown for ALL built-in open-source & optional-key subtitle sources + Stremio add-ons.
- * - Live per-source testing & optional API key entry (auto-synced to Phone).
- * - Dedicated Subtitle Language Priority (Endonyms only — Audio language lives exclusively in Audio settings).
- * - Dual Subtitles & Secondary Subtitle Language controls cleanly grouped together.
- * - Flicker-free default Appearance & Timing dialog with localized RTL/LTR units & live bilingual preview.
- * - Bidirectional TV <-> Phone sync status & instant sync action.
- */
+/** Full-screen Download & Preferences Center and provider management. */
 public class SubsourceSettingsActivity extends LeanbackActivity {
+    private static final String EXTRA_MANAGE_PROVIDERS = "cinema_manage_subtitle_providers";
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout content;
     private ScrollView scrollView;
+    private CinemaSubtitleHubDialog.Center center;
+    private boolean openProvidersOnResume;
+    private final CinemaSubtitleHubDialog.FontDocumentPicker subtitleFontPicker =
+            new CinemaSubtitleHubDialog.FontDocumentPicker(this);
     private final Map<String, String> liveTestResults = new HashMap<>();
+    private final ActivityResultLauncher<String[]> searchVideo =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::openSmartSearch);
+
+    static void openProviderManagement(Activity activity) {
+        activity.startActivity(new Intent(activity, SubsourceSettingsActivity.class)
+                .putExtra(EXTRA_MANAGE_PROVIDERS, true));
+    }
 
     private final BroadcastReceiver syncReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context ctx, Intent intent) {
@@ -68,13 +77,17 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         ContextCompat.registerReceiver(this, syncReceiver,
                 new IntentFilter(CinemaLinkServer.ACTION_API_SYNC_UPDATED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
-        render();
+        openProvidersOnResume = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_MANAGE_PROVIDERS, false);
     }
 
     @Override
     public void onResume() {
         super.onResume();
         render();
+        if (openProvidersOnResume) {
+            openProvidersOnResume = false;
+            content.post(() -> openAllSourcesDropdownDialog(0));
+        }
     }
 
     @Override
@@ -85,24 +98,32 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         super.onDestroy();
     }
 
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        subtitleFontPicker.onActivityResult(requestCode, resultCode, data);
+    }
+
     private String l(String ar, String en) { return label(this, ar, en); }
 
     private void render() {
-        int focusIdx = -1;
-        if (content != null) {
-            View focused = getCurrentFocus();
-            if (focused != null && focused.getParent() == content) {
-                focusIdx = content.indexOfChild(focused);
-            }
+        if (center != null && center.isAppearanceDialogOpen()) return;
+        boolean secondary = center != null && center.isSecondary();
+        var focusPath = new ArrayList<Integer>();
+        View focused = getCurrentFocus();
+        while (focused != null && focused != content && focused.getParent() instanceof android.view.ViewGroup group) {
+            focusPath.add(0, group.indexOfChild(focused));
+            focused = group;
         }
+        if (focused != content) focusPath.clear();
         int scrollY = scrollView != null ? scrollView.getScrollY() : 0;
         boolean rtl = arabic(this);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackground(surface());
+        scroll.setBackgroundColor(0xff171717);
         scroll.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
         scrollView = scroll;
 
         content = new LinearLayout(this);
@@ -116,192 +137,83 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         setContentView(scroll);
 
         TextView header = text(this, CinemaTokens.PAGE_TITLE, true);
-        header.setText(l("إعدادات الترجمة الموحّدة", "Unified Subtitle Settings"));
-        header.setPadding(0, 0, 0, dp(this, 6));
+        header.setText(CinemaSubtitleHubDialog.centerTitle(this));
+        header.setTextColor(Color.WHITE);
+        header.setPadding(0, 0, 0, dp(this, 12));
         content.addView(header);
 
-        TextView desc = text(this, CinemaTokens.LABEL, false);
-        desc.setTextColor(0xffb8b8b8);
-        desc.setText(l(
-                "إدارة مصادر وإضافات الترجمة المفتوحة والاحترافية، أولوية اللغات، الترجمة المزدوجة، المظهر، والمزامنة الثنائية مع الهاتف.",
-                "Manage open-source & API subtitle providers, language priority, dual subs, appearance, and TV ↔ Phone sync."));
-        desc.setPadding(0, 0, 0, dp(this, 12));
-        content.addView(desc);
-
-        // ---- SECTION 1: Collapsed Dropdown for All Subtitle Sources & Add-ons ----
-        sectionHeader(l("1. مصادر وإضافات الترجمة المدمجة والمفتوحة", "1. Built-in, Open-Source & Add-on Subtitle Sources"));
-        int activeCount = UnifiedSubtitleConfig.runnableSources(this, UnifiedSubtitleConfig.enabledSources(this)).size();
-        List<String> addonNames = UnifiedSubtitleConfig.activeAddonSourceNames(this);
-        String addonHint = addonNames.isEmpty()
-                ? getString(R.string.cinema_sub_sources_dropdown_hint, countInstalledSubtitleAddons())
-                : l("إضافات الترجمة المفعّلة: ", "Active subtitle add-ons: ") + String.join(" · ", addonNames);
-        sourcesDropdownCard(
-                getString(R.string.cinema_sub_sources_dropdown_title, activeCount),
-                addonHint,
-                () -> openAllSourcesDropdownDialog(0));
-
-        // ---- SECTION 2: Preferred Subtitle Language, Auto-Select Behavior & Dual Subtitles ----
-        sectionHeader(l("2. لغة الترجمة وسلوك الاختيار التلقائي والترجمة المزدوجة",
-                "2. Subtitle Language, Auto-Select & Dual Subtitles"));
-
-        settingsCard(this, content, R.drawable.cinema_globe,
-                getString(R.string.cinema_pref_subtitle_lang_title),
-                CinemaLanguagePreferences.localizedSubtitleLabel(this, CinemaLanguagePreferences.primarySubtitleLanguage(this)),
-                null, null, () -> CinemaLanguagePreferences.choosePreferredSubtitleLanguage(this, this::render));
-
-        int prefMode = UnifiedSubtitleConfig.preferredSubtitleMode(this);
-        settingsCard(this, content, R.drawable.cinema_subtitles,
-                getString(R.string.cinema_sub_default_mode_title),
-                UnifiedSubtitleConfig.preferredSubtitleModeLabel(prefMode, rtl),
-                null, null, () -> CinemaLanguagePreferences.choosePreferredSubtitleMode(this, this::render));
-
-        int autoPriority = UnifiedSubtitleConfig.autoSelectPriority(this);
-        settingsCard(this, content, R.drawable.cinema_subtitles,
-                getString(R.string.cinema_sub_auto_priority_title),
-                UnifiedSubtitleConfig.autoSelectPriorityLabel(autoPriority, rtl),
-                null, null, this::openAutoPriorityDialog);
-
-        boolean autoOn = UnifiedSubtitleConfig.autoSubtitlesEnabled(this);
-        settingsCard(this, content, R.drawable.cinema_globe,
-                getString(R.string.cinema_sub_auto_online_fallback_title),
-                getString(autoOn ? R.string.cinema_sub_auto_online_fallback_on : R.string.cinema_sub_auto_online_fallback_off),
-                autoOn, null, () -> {
-                    UnifiedSubtitleConfig.setAutoSubtitlesEnabled(this, !autoOn);
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-                    render();
+        var controls = CinemaSubtitleHubDialog.create(this).onSearchOnline(this::chooseVideoForSearch)
+                .fontDocuments(subtitleFontPicker);
+        center = new CinemaSubtitleHubDialog.Center(controls, content, null, secondary,
+                anchor -> openAllSourcesDropdownDialog(0), () -> {
+                    if (!isFinishing() && !isDestroyed()) render();
                 });
 
-        boolean dualOn = UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
-        int dualPos = UnifiedSubtitleConfig.dualSubPosition(this);
-        String dualPosLabel = switch (dualPos) {
-            case 0 -> l("الموضع: كلاهما بالأسفل", "Position: Both at Bottom");
-            case 2 -> l("الموضع: الأساسية أعلى · الثانوية أسفل", "Position: Primary Top · Secondary Bottom");
-            default -> l("الموضع: الأساسية أسفل · الثانوية أعلى", "Position: Primary Bottom · Secondary Top");
-        };
-        settingsCard(this, content, R.drawable.cinema_subtitles,
-                l("الترجمة المزدوجة الافتراضية", "Default Dual Subtitles"),
-                dualPosLabel + l(" · اضغط للتحكم بالتفعيل والموضع", " · Tap to toggle or change position"),
-                dualOn, null, this::openDualSettingsDialog);
 
-        String secLangLabel = CinemaLanguagePreferences.localizedSubtitleLabel(
-                this, CinemaLanguagePreferences.secondarySubtitleLanguage(this));
-        settingsCard(this, content, R.drawable.cinema_globe,
-                getString(R.string.cinema_pref_secondary_sub_lang),
-                secLangLabel,
-                null, null, () -> CinemaLanguagePreferences.chooseSecondaryLanguage(this, chosen -> {
-                    CinemaLanguagePreferences.setSecondarySubtitleLanguage(this, chosen);
-                    render();
-                }));
-
-        // ---- SECTION 3: Default Appearance & Timing ----
-        sectionHeader(l("3. المظهر والخط والموضع الافتراضي", "3. Default Appearance & Timing"));
-        settingsCard(this, content, R.drawable.cinema_ic_appearance,
-                l("مظهر وموضع وتوقيت الترجمة", "Subtitle Appearance, Position & Timing"),
-                appearanceSummary(),
-                null, null, this::openAppearanceDialog);
-
-        // ---- SECTION 4: Bidirectional TV <-> Phone Sync ----
-        sectionHeader(l("4. المزامنة الثنائية مع الهاتف", "4. Bidirectional TV ↔ Phone Sync"));
-        boolean phoneOnline = CinemaLinkServer.hasConnectedPhone();
-        settingsCard(this, content, R.drawable.cinema_ic_shield,
-                l("مزامنة إعدادات ومصادر الترجمة مع الهاتف الآن", "Sync Subtitle Settings & Sources with Phone Now"),
-                phoneOnline
-                        ? l("الهاتف متصل ✓ · أي تعديل هنا أو في الهاتف يتزامن تلقائياً", "Phone connected ✓ · Changes auto-sync both ways")
-                        : l("الهاتف غير متصل حالياً — سيتزامن تلقائياً فور فتح تطبيق الهاتف", "Phone offline — will sync automatically upon connection"),
-                null, null, () -> {
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-                    boolean pulled = CinemaLinkServer.requestPhoneFullSync();
-                    Toast.makeText(this, pulled
-                            ? l("تمت مزامنة إعدادات ومفاتيح الترجمة مع الهاتف ✓", "Synced subtitle settings & keys with Phone ✓")
-                            : l("تم الحفظ محلياً · افتح تطبيق الهاتف لإتمام المزامنة", "Saved locally · Open Phone app to complete sync"),
-                            Toast.LENGTH_LONG).show();
-                    if (pulled) main.postDelayed(() -> { if (!isFinishing()) render(); }, 1200);
-                });
-
-        final int restoreIdx = focusIdx;
         content.post(() -> {
             if (isFinishing() || content == null) return;
+            View target = content;
+            for (int index : focusPath) {
+                if (!(target instanceof android.view.ViewGroup group) || index < 0 || index >= group.getChildCount()) break;
+                target = group.getChildAt(index);
+            }
+            if (target.isFocusable()) target.requestFocus();
+            else {
+                var focusable = content.getFocusables(View.FOCUS_FORWARD);
+                if (!focusable.isEmpty()) focusable.get(0).requestFocus();
+            }
             if (scrollY > 0) scroll.scrollTo(0, scrollY);
-            if (restoreIdx >= 0 && restoreIdx < content.getChildCount() && content.getChildAt(restoreIdx).isFocusable()) {
-                content.getChildAt(restoreIdx).requestFocus();
-            } else {
-                for (int i = 0; i < content.getChildCount(); i++) {
-                    if (content.getChildAt(i).isFocusable()) {
-                        content.getChildAt(i).requestFocus();
-                        break;
+        });
+    }
+
+    private void chooseVideoForSearch() {
+        try {
+            searchVideo.launch(new String[]{"video/*"});
+        } catch (android.content.ActivityNotFoundException ignored) {
+            Toast.makeText(this, l("منتقي الفيديو غير متاح على هذا الجهاز", "Video picker unavailable on this device"),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openSmartSearch(Uri media) {
+        if (media == null) return;
+        String fileName = media.getLastPathSegment();
+        try (var cursor = getContentResolver().query(media, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) fileName = cursor.getString(0);
+        } catch (RuntimeException ignored) {
+            // Some providers expose the name only in the URI.
+        }
+        Intent search = new Intent(this, SubsourceSearchActivity.class).setData(searchTarget(media));
+        if (fileName != null && !fileName.isBlank()) {
+            search.putExtra("video_filename", fileName);
+            search.putExtra("title", UnifiedSubtitleEngine.cleanRawTitle(fileName));
+        }
+        startActivity(search);
+    }
+
+    private Uri searchTarget(Uri document) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                Uri media = MediaStore.getMediaUri(this, document);
+                if (media != null) {
+                    try (var cursor = getContentResolver().query(media,
+                            new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            String path = cursor.getString(0);
+                            if (path != null) {
+                                File video = new File(path);
+                                if (video.isFile()) return Uri.fromFile(video);
+                            }
+                        }
                     }
                 }
+            } catch (RuntimeException ignored) {
+                // The existing search storage can bind results to the original document URI.
             }
-        });
+        }
+        return document;
     }
 
-    private void sourcesDropdownCard(String title, String subtitle, Runnable action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setPadding(dp(this, 18), dp(this, 14), dp(this, 18), dp(this, 14));
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.cinema_globe);
-        icon.setColorFilter(CinemaTokens.GOLD);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(this, 24), dp(this, 24));
-        iconLp.setMarginEnd(dp(this, 14));
-        row.addView(icon, iconLp);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView titleTv = text(this, CinemaTokens.BODY, true);
-        titleTv.setText(title);
-        titleTv.setMaxLines(2);
-        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        textCol.addView(titleTv);
-
-        TextView subTv = text(this, CinemaTokens.CAPTION, false);
-        subTv.setText(subtitle);
-        subTv.setMaxLines(2);
-        subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        subTv.setPadding(0, dp(this, 3), 0, 0);
-        textCol.addView(subTv);
-        row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        TextView arrowBadge = text(this, 16, true);
-        arrowBadge.setText("▾");
-        arrowBadge.setGravity(Gravity.CENTER);
-        arrowBadge.setPadding(dp(this, 11), dp(this, 5), dp(this, 11), dp(this, 5));
-        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(-2, -2);
-        arrowLp.setMarginStart(dp(this, 10));
-        row.addView(arrowBadge, arrowLp);
-
-        Runnable styleRest = () -> {
-            row.setBackground(rounded(0xff201e18, dp(this, 10), 0x88E5A93B));
-            titleTv.setTextColor(CinemaTokens.TEXT);
-            subTv.setTextColor(0xffd4b55b);
-            icon.setColorFilter(CinemaTokens.GOLD);
-            arrowBadge.setTextColor(CinemaTokens.GOLD);
-            arrowBadge.setBackground(rounded(0xff29261d, dp(this, 8), 0x66E5A93B));
-        };
-        styleRest.run();
-
-        row.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) {
-                row.setBackground(rounded(CinemaTokens.FOCUS, dp(this, 10), CinemaTokens.FOCUS));
-                titleTv.setTextColor(0xff141517);
-                subTv.setTextColor(0xff2c240d);
-                icon.setColorFilter(0xff141517);
-                arrowBadge.setTextColor(0xff141517);
-                arrowBadge.setBackground(rounded(0x33141517, dp(this, 8), 0));
-            } else {
-                styleRest.run();
-            }
-        });
-        row.setOnClickListener(v -> { if (action != null) action.run(); });
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(this, 10);
-        content.addView(row, lp);
-    }
 
     /** Clean scrollable dropdown dialog listing all built-in, API-key, and Stremio subtitle sources. */
     private void openAllSourcesDropdownDialog(int focusProviderIdx) {
@@ -324,6 +236,17 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         final AlertDialog[] dlgRef = {null};
         final List<UnifiedSubtitleConfig.ProviderInfo> providers = UnifiedSubtitleConfig.allProviders(this);
         final View[] initialFocus = {null};
+
+        boolean online = UnifiedSubtitleConfig.autoSubtitlesEnabled(this);
+        settingsCard(this, listBody, R.drawable.cinema_globe,
+                getString(R.string.cinema_sub_auto_online_fallback_title),
+                l(online ? "مفعّل" : "متوقف", online ? "On" : "Off"), online, null, () -> {
+                    UnifiedSubtitleConfig.setAutoSubtitlesEnabled(this, !online);
+                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
+                    dlgRef[0].dismiss();
+                    openAllSourcesDropdownDialog(-1);
+                });
+        if (focusProviderIdx < 0) initialFocus[0] = listBody.getChildAt(0);
 
         for (int i = 0; i < providers.size(); i++) {
             final int idx = i;
@@ -370,16 +293,6 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
             }
         });
         dlg.show();
-    }
-
-    private int countInstalledSubtitleAddons() {
-        int c = 0;
-        try {
-            for (StremioAddons.Addon a : StremioAddons.list(this)) {
-                if (a != null && a.enabled && StremioAddons.isDedicatedSubtitleAddon(a)) c++;
-            }
-        } catch (Exception ignored) {}
-        return c;
     }
 
     private void openProviderMenu(UnifiedSubtitleConfig.ProviderInfo info, Runnable reopenDropdown) {
@@ -442,12 +355,14 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
 
     private void promptApiKeyDialog(UnifiedSubtitleConfig.ProviderInfo info, Runnable reopenDropdown) {
         EditText input = new EditText(this);
+        boolean subsource = UnifiedSubtitleConfig.SRC_SUBSOURCE.equals(info.id);
         input.setHint(l("ألصق مفتاح API هنا (اتركه فارغاً للمسح)", "Paste API Key here (leave blank to clear)"));
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(0xff99a3ad);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        String existing = ProviderKeys.get(this, info.apiKeyName);
+        String existing = subsource ? UnifiedSubtitleConfig.resolveSubsourceKey(this)
+                : ProviderKeys.get(this, info.apiKeyName);
         if (!existing.isBlank()) input.setText(existing);
 
         LinearLayout box = new LinearLayout(this);
@@ -462,7 +377,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
                 .setPositiveButton(l("حفظ ومزامنة", "Save & Sync"), (d, w) -> {
                     String val = input.getText().toString().trim();
                     ProviderKeys.save(this, info.apiKeyName, val);
-                    if (UnifiedSubtitleConfig.SRC_SUBSOURCE.equals(info.id)) {
+                    if (subsource) {
                         try {
                             ApiKeyStore store = new ApiKeyStore(this, "subsource");
                             store.save(val.isEmpty() ? Collections.emptyList() : List.of(val));
@@ -480,74 +395,6 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
                 .show();
     }
 
-    private void openAutoPriorityDialog() {
-        boolean rtl = arabic(this);
-        int cur = UnifiedSubtitleConfig.autoSelectPriority(this);
-        String[] choices = {
-                (cur == UnifiedSubtitleConfig.AUTO_PRIORITY_SOURCE_FIRST ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.autoSelectPriorityLabel(UnifiedSubtitleConfig.AUTO_PRIORITY_SOURCE_FIRST, rtl)
-                        + l(" (افتراضي)", " (Default)"),
-                (cur == UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.autoSelectPriorityLabel(UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST, rtl),
-                (cur == UnifiedSubtitleConfig.AUTO_PRIORITY_ONLINE_DIRECT ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.autoSelectPriorityLabel(UnifiedSubtitleConfig.AUTO_PRIORITY_ONLINE_DIRECT, rtl)
-        };
-        dialog(this)
-                .setTitle(R.string.cinema_sub_auto_priority_title)
-                .setItems(choices, (d, which) -> {
-                    UnifiedSubtitleConfig.setAutoSelectPriority(this, which);
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-                    render();
-                })
-                .setNegativeButton(R.string.addon_back, null)
-                .show();
-    }
 
-    private void openDualSettingsDialog() {
-        boolean dualOn = UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
-        int pos = UnifiedSubtitleConfig.dualSubPosition(this);
-        String[] choices = {
-                (dualOn ? "✓ " : "○ ") + l("تبديل تفعيل الترجمة المزدوجة: ", "Toggle Dual Subtitles: ")
-                        + (dualOn ? l("مفعّلة", "ON") : l("متوقفة", "OFF")),
-                (pos == 1 ? "✓ " : "  ") + l("الموضع: الأساسية أسفل · الثانوية أعلى (افتراضي)", "Split: Primary Bottom · Secondary Top"),
-                (pos == 2 ? "✓ " : "  ") + l("الموضع: الأساسية أعلى · الثانوية أسفل", "Split: Primary Top · Secondary Bottom"),
-                (pos == 0 ? "✓ " : "  ") + l("الموضع: كلاهما بالأسفل فوق بعضهما", "Stacked: Both at Bottom")
-        };
-        dialog(this)
-                .setTitle(l("إعدادات الترجمة المزدوجة", "Dual Subtitle Settings"))
-                .setItems(choices, (d, w) -> {
-                    switch (w) {
-                        case 0 -> UnifiedSubtitleConfig.setDualSubtitlesEnabled(this, !dualOn);
-                        case 1 -> UnifiedSubtitleConfig.setDualSubPosition(this, 1);
-                        case 2 -> UnifiedSubtitleConfig.setDualSubPosition(this, 2);
-                        case 3 -> UnifiedSubtitleConfig.setDualSubPosition(this, 0);
-                    }
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-                    render();
-                })
-                .setNegativeButton(R.string.addon_back, null)
-                .show();
-    }
 
-    private void sectionHeader(String title) {
-        TextView header = text(this, 14, true);
-        header.setText(title);
-        header.setTextColor(CinemaTokens.GOLD);
-        header.setFocusable(false);
-        header.setClickable(false);
-        header.setPaddingRelative(dp(this, 6), dp(this, 14), dp(this, 6), dp(this, 6));
-        content.addView(header);
-    }
-
-    private String appearanceSummary() {
-        long delay = UnifiedSubtitleConfig.defaultDelayMs(this);
-        String base = UnifiedSubtitleConfig.appearanceSummary(this, arabic(this));
-        return delay != 0L ? (base + " · " + CinemaSubtitleTimingOverlay.formatDelaySeconds(this, delay)) : base;
-    }
-
-    private void openAppearanceDialog() {
-        CinemaSubtitleAppearancePanel.showStandaloneDialog(this, () -> {
-            if (!isFinishing() && !isDestroyed()) render();
-        });
-    }
 }

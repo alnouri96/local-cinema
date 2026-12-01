@@ -224,7 +224,7 @@ public class JcifsUtils {
     }
 
     private static CIFSContext getCifsContext(Uri uri, Boolean isSmbV2) {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
+        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getSmbCredential(uri);
         CIFSContext context = null;
         if (cred != null && ! cred.getUsername().isEmpty()) {
             if (log.isDebugEnabled()) log.debug("getCifsContext using credentials for {}", uri);
@@ -238,7 +238,7 @@ public class JcifsUtils {
     }
 
     private static CIFSContext getCifsContextOnly(Uri uri, Boolean isSmbV2) {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
+        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getSmbCredential(uri);
         CIFSContext context = null;
         if (cred != null) {
             if (log.isDebugEnabled()) log.debug("getCifsContext using credentials for {}", uri);
@@ -335,7 +335,7 @@ public class JcifsUtils {
             }
         }
         CIFSContext ctx = null;
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
+        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getSmbCredential(uri);
         if (cred != null && ! cred.getUsername().isEmpty()) {
             NtlmPasswordAuthenticator auth = new NtlmPasswordAuthenticator(cred.getDomain(), cred.getUsername(), cred.getPassword());
             ctx = context.withCredentials(auth);

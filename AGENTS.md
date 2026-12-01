@@ -6,9 +6,9 @@ Local Cinema TV uses `com.meedx.localcinema.tv` (`Video/`). Local Cinema Manager
 
 - **Official Repository & Releases:** `alnouri96/local-cinema` (default branch: `main`).
 - **Official OTA Feed:** `https://meedx.pages.dev/api/v2/version.json` (allowlist strictly limited to `github.com/alnouri96/local-cinema` and `meedx.pages.dev`).
-- **Published Latest:** `v1.0.0` (`versionCode = 20`, 2026-11-27) - first stable release.
+- **Published Latest:** `v1.0.1` (`versionCode = 21`, 2026-12-01).
 - Active work and status: see [HANDOFF.md](HANDOFF.md). Build and release procedure: see [docs/RELEASE.md](docs/RELEASE.md).
-- Release history lives exclusively in [CHANGELOG-CINEMA.md](CHANGELOG-CINEMA.md) and `releases/<tag>/checksums.txt`.
+- Stable release history lives in [CHANGELOG.md](CHANGELOG.md). Earlier notes remain in [CHANGELOG-CINEMA.md](CHANGELOG-CINEMA.md). The current checksums live in `releases/<tag>/checksums.txt`.
 
 ## Module routing & functional codebase map
 
@@ -39,7 +39,9 @@ Local Cinema TV uses `com.meedx.localcinema.tv` (`Video/`). Local Cinema Manager
 - `updates/UpdateConfig.java` — Strict domain allowlist (`meedx.pages.dev`, `github.com/alnouri96/local-cinema`) and feed endpoints.
 - `updates/ReleaseSigner.java` — Signing certificate SHA-256 continuity verifier prior to package install.
 - `updates/UpdateFileProvider.java` — Dedicated `FileProvider` for staging OTA APKs safely.
-- `updates/ProjectLinks.java` — Official GitHub source and `THIRD_PARTY.md` license intents.
+- `updates/ProjectLinks.java` — Official project, TV download and GitHub links.
+- `updates/ProjectLicenses.java` — Shared TV and Phone component license dialogs with bundled TV font notices.
+- `shared-updater/res/drawable-nodpi/cinema_original_logo.webp` — Original high-resolution logo used by both apps.
 - `providers/ProviderSettings.java` — Shared API-key input dialog with TV Phone-Paste hook.
 
 ### `MediaLib/` & `FileCoreLibrary/` (TV underlying media DB, scraper & virtual FS)
@@ -51,7 +53,7 @@ Local Cinema TV uses `com.meedx.localcinema.tv` (`Video/`). Local Cinema Manager
   - `mediacenter/utils/` & `filecoreextension/upnp2/` — `ShortcutDbAdapter` (indexed library roots), `videodb/IndexHelper`, legacy `trakt`, and jUPnP/DLNA `UpnpServiceManager` + `RawListerFactoryWithUpnp`.
 - **`FileCoreLibrary/src/com/archos/`:**
   - `filecorelibrary/` — Virtual file abstraction (`MetaFile2`, `RawLister`, `FileEditor`, `ListingEngine`, `StreamOverHttp` local HTTP proxy).
-  - Protocol transports: `samba/` & `jcifs/` (JCIFS-NG SMBv1/v2, LAN `SambaDiscovery`, `NetworkCredentialsDatabase`), `smbj/`, `ftp/`, `sftp/`, `sshj/`, `webdav/`, `localstorage/` & `contentstorage/` (`ExtStorageManager` / SAF), `zip/`, and `environment/`.
+  - `smbj/SmbSigningProvider.java` selects platform SMB packet MACs with a Bouncy Castle fallback. Protocol transports: `samba/` & `jcifs/` (JCIFS-NG SMBv1/v2, LAN `SambaDiscovery`, `NetworkCredentialsDatabase`), `smbj/`, `ftp/`, `sftp/`, `sshj/`, `webdav/`, `localstorage/` & `contentstorage/` (`ExtStorageManager` / SAF), `zip/`, and `environment/`.
 
 ### `script/` & `docs/` (Build, security audit & release tooling)
 
@@ -70,7 +72,7 @@ Local Cinema TV uses `com.meedx.localcinema.tv` (`Video/`). Local Cinema Manager
 5. **Mandatory Handoff Protocol (`HANDOFF.md`):**
    - `HANDOFF.md` tracks the live unreleased patch checkpoint only (Empty = published clean; Populated = active checkpoint).
    - Update `HANDOFF.md` **in place** after every edit/stage (consolidated bullets, latest `releases/_local/` path + SHA-256 hashes, next step) without duplicating entries.
-   - Upon official release publication, move notes to `CHANGELOG-CINEMA.md` and reset `Active Unreleased Patch` to empty.
+   - Upon official release publication, move notes to `CHANGELOG.md` and reset `Active Unreleased Patch` to empty.
 
 ## Preservation & security guardrails
 

@@ -146,8 +146,6 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
 
     private void settings() {
         LinearLayout options = column();
-        action(options, getString(com.archos.mediacenter.video.R.string.link_remote), () -> startActivity(
-                new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         options.setPadding(dp(this, 24), 0, dp(this, 24), 0);
         setting(options, getString(com.archos.mediacenter.video.R.string.link_auto_connect), "auto_connect");
         setting(options, getString(com.archos.mediacenter.video.R.string.link_select_single), "select_single");

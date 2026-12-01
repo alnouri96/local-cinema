@@ -61,6 +61,8 @@ public final class CinemaSubtitleText {
     public static String displayText(CharSequence text) {
         if (text == null) return "";
         String normalized = OVERRIDE.matcher(text).replaceAll("")
+                .replace("\r\n", "\n").replace('\r', '\n')
+                .replaceAll("(?i)<br\\s*/?>", "\n")
                 .replace("\\N", "\n").replace("\\n", "\n").replace("\\h", "\u00a0");
         if (isStoryboardOrImageLine(normalized)) return "";
         if (normalized.indexOf('\n') < 0 && !XYWH_PATTERN.matcher(normalized).find()) {

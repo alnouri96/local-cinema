@@ -1,6 +1,7 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -34,7 +35,13 @@ public final class TvRemoteAccessibilityService extends AccessibilityService {
     }
 
     @Override protected void onServiceConnected() {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info != null && (info.flags & AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0) {
+            info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+            setServiceInfo(info);
+        }
         connected = this;
+        TvRemoteImeService.restoreTvKeyboard(this);
         if (CinemaLinkServer.backgroundEnabled(this)) {
             CinemaLinkServer.startFor(getApplication());
             TvLocalAdbBridge.reconnectIfEnabledAsync(this);
@@ -56,6 +63,10 @@ public final class TvRemoteAccessibilityService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
     @Override public void onInterrupt() {}
+
+    @Override protected boolean onKeyEvent(KeyEvent event) {
+        return false;
+    }
 
     static boolean dispatch(int key, boolean held) {
         var service = connected;

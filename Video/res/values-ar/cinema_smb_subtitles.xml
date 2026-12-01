@@ -1,0 +1,10 @@
+<resources>
+    <string name="cinema_sub_smb_tv_fallback">تم حفظ الترجمة على ذاكرة الشاشة وتفعيلها بعد تعذّر الكتابة على مشاركة SMB.</string>
+    <string name="cinema_sub_smb_cache_fallback">تم حفظ الترجمة في كاش الشاشة وتفعيلها بعد تعذّر الكتابة على مشاركة SMB وذاكرة الشاشة.</string>
+    <string name="cinema_sub_pack_smb">%1$d في مجلد SMB</string>
+    <string name="cinema_sub_pack_beside_video">%1$d بجانب الفيديوهات</string>
+    <string name="cinema_sub_pack_tv">%1$d على ذاكرة الشاشة</string>
+    <string name="cinema_sub_pack_cache">%1$d في كاش الشاشة</string>
+    <string name="cinema_sub_pack_saved">تم حفظ ترجمات الموسم: %1$s</string>
+    <string name="cinema_sub_pack_incomplete">تعذّر حفظ ترجمات بعض الحلقات.</string>
+</resources>

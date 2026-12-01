@@ -1,7 +1,7 @@
 # Android & Gradle build outputs
 **/build/
 **/.gradle/
-.gradle/
+**/.cxx/
 .build-cache/
 deliverables/
 local.properties
@@ -37,6 +37,11 @@ release/config.ini
 **/nova-amazon.json
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pkcs12
+*.key
+**/key.properties
 client_secret_*.json
 
 # SDK / NDK local folders
@@ -51,11 +56,11 @@ android-ndk/
 Thumbs.db
 
 # Local release and development artifacts
-/releases/
-**/.cxx/
-**/local.properties
+/releases/*
+!/releases/v[0-9]*/
+/releases/v[0-9]*/*
+!/releases/v[0-9]*/checksums.txt
 **/.coverage
 /screen/
-key.properties
 .gemini/
 .agents/workflows/

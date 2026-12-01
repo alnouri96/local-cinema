@@ -37,6 +37,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * token refresh, scrobble, and two-way sync using encrypted ProviderKeys & trakt_sync_prefs.
  */
 public final class TraktSyncClient {
+    private static final String AUTH = "https://auth.trakt.tv";
+    private static final String[] SESSION_KEYS = {ProviderKeys.TRAKT_ACCESS_TOKEN, ProviderKeys.TRAKT_REFRESH_TOKEN,
+            ProviderKeys.TRAKT_EXPIRES_AT, ProviderKeys.TRAKT_CREATED_AT, ProviderKeys.TRAKT_USERNAME, ProviderKeys.TRAKT_SLUG};
+    private static final java.util.concurrent.atomic.AtomicLong SESSION_REVISION = new java.util.concurrent.atomic.AtomicLong();
+
+    public static long sessionRevision() {
+        return SESSION_REVISION.get();
+    }
     private static final String TAG = "TraktSyncClient";
     private static final String API = "https://api.trakt.tv";
     private static final String CONFIG_URL = "https://meedx.pages.dev/api/config.json";
@@ -215,22 +223,51 @@ public final class TraktSyncClient {
     public static boolean isConnected(Context context) {
         if (context == null) return false;
         Context app = context.getApplicationContext();
-        migrateAndCleanCredentials(app);
         return hasCredentials(app)
                 && !ProviderKeys.get(app, ProviderKeys.TRAKT_ACCESS_TOKEN).isBlank();
     }
 
-    public static void signOut(Context context) {
+    public static synchronized void signOut(Context context) {
         cancelDeviceAuth();
         if (context == null) return;
         Context app = context.getApplicationContext();
-        ProviderKeys.save(app, ProviderKeys.TRAKT_ACCESS_TOKEN, "");
-        ProviderKeys.save(app, ProviderKeys.TRAKT_REFRESH_TOKEN, "");
-        ProviderKeys.save(app, ProviderKeys.TRAKT_EXPIRES_AT, "");
-        ProviderKeys.save(app, ProviderKeys.TRAKT_USERNAME, "");
-        ProviderKeys.save(app, ProviderKeys.TRAKT_SLUG, "");
+        var values = new java.util.HashMap<String, String>();
+        for (String key : SESSION_KEYS) values.put(key, "");
+        if (ProviderKeys.saveTraktSession(app, values)) SESSION_REVISION.incrementAndGet();
         ProviderKeys.save(app, ProviderKeys.TRAKT_PKCE_VERIFIER, "");
         ProviderKeys.save(app, ProviderKeys.TRAKT_PKCE_STATE, "");
+    }
+
+    public static synchronized JSONObject exportSession(Context context) throws org.json.JSONException {
+        JSONObject session = new JSONObject();
+        for (String key : SESSION_KEYS) session.put(key, ProviderKeys.get(context, key));
+        return session;
+    }
+
+    public static synchronized boolean importSession(Context context, JSONObject session) {
+        String access = session.optString(ProviderKeys.TRAKT_ACCESS_TOKEN).trim();
+        String refresh = session.optString(ProviderKeys.TRAKT_REFRESH_TOKEN).trim();
+        if (access.isBlank() || refresh.isBlank()) return false;
+        long expiry = session.optLong(ProviderKeys.TRAKT_EXPIRES_AT, 0L);
+        if (expiry > 0L && expiry < 100_000_000_000L) expiry *= 1000L;
+        long storedExpiry = parseEpoch(ProviderKeys.get(context, ProviderKeys.TRAKT_EXPIRES_AT));
+        long created = session.optLong(ProviderKeys.TRAKT_CREATED_AT, 0L);
+        if (created >= 100_000_000_000L) created /= 1000L;
+        if (expiry <= 0L) expiry = created > 0L ? (created + 7 * 86400L) * 1000L : 1L;
+        long storedCreated = parseEpoch(ProviderKeys.get(context, ProviderKeys.TRAKT_CREATED_AT));
+        if (!ProviderKeys.get(context, ProviderKeys.TRAKT_ACCESS_TOKEN).isBlank()
+                && ((created > 0 && storedCreated > 0 ? created <= storedCreated : expiry <= storedExpiry))) return false;
+        var values = new java.util.HashMap<String, String>();
+        for (String key : SESSION_KEYS) values.put(key, session.optString(key, ""));
+        values.put(ProviderKeys.TRAKT_EXPIRES_AT, Long.toString(expiry));
+        values.put(ProviderKeys.TRAKT_CREATED_AT, Long.toString(created));
+        if (!ProviderKeys.saveTraktSession(context, values)) return false;
+        SESSION_REVISION.incrementAndGet();
+        return true;
+    }
+
+    private static long parseEpoch(String value) {
+        try { return Long.parseLong(value); } catch (NumberFormatException ignored) { return 0L; }
     }
 
     private static String randomAlphanum(int len) {
@@ -265,7 +302,7 @@ public final class TraktSyncClient {
         ProviderKeys.save(app, ProviderKeys.TRAKT_PKCE_STATE, state);
         lastHandledPkceCode = "";
 
-        return "https://trakt.tv/oauth/authorize?response_type=code"
+        return AUTH + "/oauth/authorize?response_type=code"
                 + "&client_id=" + Uri.encode(DEFAULT_PUBLIC_CLIENT_ID)
                 + "&redirect_uri=" + Uri.encode(PKCE_REDIRECT_URI)
                 + "&state=" + Uri.encode(state)
@@ -351,9 +388,7 @@ public final class TraktSyncClient {
 
         Exception firstErr = null;
         String[] endpoints = {
-                API + "/oauth/token",
-                "https://auth.trakt.tv/oauth/token",
-                "https://trakt.tv/oauth/token"
+                AUTH + "/oauth/token"
         };
         for (String ep : endpoints) {
             try {
@@ -530,7 +565,7 @@ public final class TraktSyncClient {
         String clientId = resolveClientId(app);
         JSONObject req = new JSONObject().put("client_id", clientId);
         JSONObject res = parseJsonObjectStrict(
-                request("POST", API + "/oauth/device/code", clientId, null, req.toString()),
+                request("POST", AUTH + "/oauth/device/code", clientId, null, req.toString()),
                 "Trakt returned an unexpected non-JSON response");
         return new DeviceCode(
                 res.getString("device_code"),
@@ -546,7 +581,7 @@ public final class TraktSyncClient {
         JSONObject req = new JSONObject()
                 .put("code", deviceCode)
                 .put("client_id", clientId);
-        HttpURLConnection conn = open("POST", API + "/oauth/device/token", clientId, null, req.toString());
+        HttpURLConnection conn = open("POST", AUTH + "/oauth/device/token", clientId, null, req.toString());
         try {
             int status = conn.getResponseCode();
             if (status == 200) {
@@ -595,7 +630,7 @@ public final class TraktSyncClient {
                         .put("redirect_uri", PKCE_REDIRECT_URI)
                         .put("grant_type", "refresh_token");
                 JSONObject res = parseJsonObjectStrict(
-                        request("POST", API + "/oauth/token", clientId, null, req.toString()),
+                        request("POST", AUTH + "/oauth/token", clientId, null, req.toString()),
                         "Invalid refresh response from Trakt");
                 saveTokenResponse(app, clientId, res);
                 token = res.getString("access_token");
@@ -604,17 +639,20 @@ public final class TraktSyncClient {
         return token;
     }
 
-    private static void saveTokenResponse(Context context, String clientId, JSONObject res) throws Exception {
+    private static synchronized void saveTokenResponse(Context context, String clientId, JSONObject res) throws Exception {
         Context app = context.getApplicationContext();
         String access = res.getString("access_token");
         String refresh = res.optString("refresh_token", "");
         long created = res.optLong("created_at", System.currentTimeMillis() / 1000L);
-        long expiresIn = res.optLong("expires_in", 7776000L);
+        long expiresIn = res.optLong("expires_in", 7 * 86400L);
         long expiresAtMs = (created + expiresIn) * 1000L;
         ProviderKeys.save(app, ProviderKeys.TRAKT_ID, clientId);
-        ProviderKeys.save(app, ProviderKeys.TRAKT_ACCESS_TOKEN, access);
-        if (!refresh.isBlank()) ProviderKeys.save(app, ProviderKeys.TRAKT_REFRESH_TOKEN, refresh);
-        ProviderKeys.save(app, ProviderKeys.TRAKT_EXPIRES_AT, Long.toString(expiresAtMs));
+        var values = new java.util.HashMap<String, String>();
+        values.put(ProviderKeys.TRAKT_ACCESS_TOKEN, access);
+        if (!refresh.isBlank()) values.put(ProviderKeys.TRAKT_REFRESH_TOKEN, refresh);
+        values.put(ProviderKeys.TRAKT_EXPIRES_AT, Long.toString(expiresAtMs));
+        values.put(ProviderKeys.TRAKT_CREATED_AT, Long.toString(created));
+        if (!ProviderKeys.saveTraktSession(app, values)) throw new IOException("Could not save Trakt session");
         fetchAndSaveUsername(app, clientId, access);
     }
 
@@ -668,6 +706,42 @@ public final class TraktSyncClient {
     }
 
     /** Push pending watch history & playback progress items to Trakt. Returns synced local keys. */
+    private static final class PendingMedia {
+        SyncItem newest;
+        final List<SyncItem> aliases = new ArrayList<>();
+        final List<String> keys = new ArrayList<>();
+
+        void add(SyncItem item) {
+            aliases.add(item);
+            keys.add(item.localKey);
+            if (newest == null || item.updatedAtMs >= newest.updatedAtMs) newest = item;
+        }
+    }
+
+    private static List<PendingMedia> groupPendingMedia(List<SyncItem> items) {
+        List<PendingMedia> groups = new ArrayList<>();
+        for (SyncItem item : items) {
+            if ((item.imdbId == null || !item.imdbId.matches("tt[0-9]+")) && item.tmdbId <= 0) continue;
+            PendingMedia combined = new PendingMedia();
+            combined.add(item);
+            for (var iterator = groups.iterator(); iterator.hasNext();) {
+                PendingMedia group = iterator.next();
+                if (!group.aliases.stream().anyMatch(alias -> sameHistoryMedia(alias, item))) continue;
+                for (SyncItem alias : group.aliases) combined.add(alias);
+                iterator.remove();
+            }
+            groups.add(combined);
+        }
+        return groups;
+    }
+
+    private static boolean sameHistoryMedia(SyncItem left, SyncItem right) {
+        return left.season == right.season && left.episode == right.episode
+                && ("episode".equalsIgnoreCase(left.mediaType) == "episode".equalsIgnoreCase(right.mediaType))
+                && ((left.tmdbId > 0 && left.tmdbId == right.tmdbId)
+                || (left.imdbId != null && left.imdbId.matches("tt[0-9]+") && left.imdbId.equals(right.imdbId)));
+    }
+
     public static List<String> pushPending(Context context, List<SyncItem> items) throws Exception {
         List<String> synced = new ArrayList<>();
         if (items == null || items.isEmpty()) return synced;
@@ -681,7 +755,8 @@ public final class TraktSyncClient {
         List<String> historyKeys = new ArrayList<>();
         List<String> removeKeys = new ArrayList<>();
 
-        for (SyncItem item : items) {
+        for (PendingMedia group : groupPendingMedia(items)) {
+            SyncItem item = group.newest;
             boolean hasImdb = item.imdbId != null && item.imdbId.matches("tt[0-9]+");
             if (!hasImdb && item.tmdbId <= 0) continue;
             JSONObject ids = new JSONObject();
@@ -698,7 +773,7 @@ public final class TraktSyncClient {
                 } else {
                     addMovies.put(new JSONObject().put("ids", ids).put("watched_at", iso));
                 }
-                historyKeys.add(item.localKey);
+                historyKeys.addAll(group.keys);
             } else if (item.removed) {
                 if (isEp) {
                     removeShows.put(new JSONObject().put("ids", ids).put("seasons", new JSONArray()
@@ -707,7 +782,7 @@ public final class TraktSyncClient {
                 } else {
                     removeMovies.put(new JSONObject().put("ids", ids));
                 }
-                removeKeys.add(item.localKey);
+                removeKeys.addAll(group.keys);
             } else if (item.durationMs > 0 && item.positionMs > 0) {
                 double progress = Math.max(1.0, Math.min(84.9, (item.positionMs * 100.0) / item.durationMs));
                 JSONObject scrobble = new JSONObject().put("progress", progress);
@@ -719,7 +794,7 @@ public final class TraktSyncClient {
                 }
                 try {
                     request("POST", API + "/scrobble/pause", clientId, token, scrobble.toString());
-                    synced.add(item.localKey);
+                    synced.addAll(group.keys);
                 } catch (Exception ignored) {}
             }
         }
@@ -748,8 +823,8 @@ public final class TraktSyncClient {
         JSONArray out = new JSONArray();
 
         // 1. Watched movies
-        JSONArray watchedMovies = parseJsonArrayStrict(request("GET", API + "/sync/watched/movies", clientId, token, null));
-        for (int i = 0; i < watchedMovies.length() && out.length() < 120; i++) {
+        JSONArray watchedMovies = pullPages("/sync/watched/movies", clientId, token);
+        for (int i = 0; i < watchedMovies.length(); i++) {
             JSONObject row = watchedMovies.optJSONObject(i);
             JSONObject movie = row != null ? row.optJSONObject("movie") : null;
             if (movie == null) continue;
@@ -763,6 +838,7 @@ public final class TraktSyncClient {
                     .put("year", movie.optInt("year", 0))
                     .put("imdb_id", imdb)
                     .put("tmdb_id", tmdb)
+                    .put("trakt_id", ids != null ? ids.optLong("trakt", 0L) : 0L)
                     .put("season", 0)
                     .put("episode", 0)
                     .put("position_ms", 0L)
@@ -774,8 +850,8 @@ public final class TraktSyncClient {
         }
 
         // 2. Watched shows/episodes
-        JSONArray watchedShows = parseJsonArrayStrict(request("GET", API + "/sync/watched/shows", clientId, token, null));
-        for (int i = 0; i < watchedShows.length() && out.length() < 250; i++) {
+        JSONArray watchedShows = pullPages("/sync/watched/shows", clientId, token);
+        for (int i = 0; i < watchedShows.length(); i++) {
             JSONObject row = watchedShows.optJSONObject(i);
             JSONObject show = row != null ? row.optJSONObject("show") : null;
             if (show == null) continue;
@@ -803,6 +879,7 @@ public final class TraktSyncClient {
                             .put("year", showYear)
                             .put("imdb_id", imdb)
                             .put("tmdb_id", tmdb)
+                    .put("trakt_id", ids != null ? ids.optLong("trakt", 0L) : 0L)
                             .put("season", sNum)
                             .put("episode", eNum)
                             .put("position_ms", 0L)
@@ -871,63 +948,94 @@ public final class TraktSyncClient {
         return out;
     }
 
-    /** Pulls Trakt Watchlist movies and shows using OAuth token. */
     public static JSONArray pullWatchlist(Context context) throws Exception {
+        return pullCollection(context, "watchlist");
+    }
+
+    public static JSONArray pullFavorites(Context context) throws Exception {
+        return pullCollection(context, "favorites");
+    }
+
+    private static JSONArray pullCollection(Context context, String list) throws Exception {
         String clientId = resolveClientId(context);
         String token = ensureAccessToken(context);
         JSONArray out = new JSONArray();
-
-        JSONArray movies = parseJsonArrayStrict(request("GET", API + "/sync/watchlist/movies", clientId, token, null));
-        for (int i = 0; i < movies.length(); i++) {
-            JSONObject row = movies.optJSONObject(i);
-            JSONObject movie = row == null ? null : row.optJSONObject("movie");
-            JSONObject ids = movie == null ? null : movie.optJSONObject("ids");
-            if (movie == null || ids == null) continue;
-            out.put(new JSONObject()
-                    .put("media_type", "movie")
-                    .put("title", movie.optString("title", ""))
-                    .put("year", movie.optInt("year", 0))
-                    .put("imdb_id", ids.optString("imdb", ""))
-                    .put("tmdb_id", ids.optLong("tmdb", 0L))
-                    .put("updated_at", parseIsoUtc(row.optString("listed_at", ""))));
-        }
-
-        JSONArray shows = parseJsonArrayStrict(request("GET", API + "/sync/watchlist/shows", clientId, token, null));
-        for (int i = 0; i < shows.length(); i++) {
-            JSONObject row = shows.optJSONObject(i);
-            JSONObject show = row == null ? null : row.optJSONObject("show");
-            JSONObject ids = show == null ? null : show.optJSONObject("ids");
-            if (show == null || ids == null) continue;
-            out.put(new JSONObject()
-                    .put("media_type", "show")
-                    .put("title", show.optString("title", ""))
-                    .put("year", show.optInt("year", 0))
-                    .put("imdb_id", ids.optString("imdb", ""))
-                    .put("tmdb_id", ids.optLong("tmdb", 0L))
-                    .put("updated_at", parseIsoUtc(row.optString("listed_at", ""))));
+        for (String media : new String[]{"movie", "show"}) {
+            JSONArray rows = pullPages("/sync/" + list + "/" + media + "s", clientId, token);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                JSONObject item = row == null ? null : row.optJSONObject(media);
+                JSONObject ids = item == null ? null : item.optJSONObject("ids");
+                if (ids == null) continue;
+                out.put(new JSONObject()
+                        .put("media_type", media)
+                        .put("title", item.optString("title", ""))
+                        .put("year", item.optInt("year", 0))
+                        .put("imdb_id", ids.optString("imdb", ""))
+                        .put("tmdb_id", ids.optLong("tmdb", 0L))
+                        .put("trakt_id", ids.optLong("trakt", 0L))
+                        .put("updated_at", parseIsoUtc(row.optString("listed_at", ""))));
+            }
         }
         return out;
     }
 
-    /** Adds or removes a movie or show on the user's Trakt Watchlist. */
+    private static JSONArray pullPages(String path, String clientId, String token) throws Exception {
+        final int limit = 100;
+        JSONArray out = new JSONArray();
+        String previous = null;
+        for (int page = 1; ; page++) {
+            String separator = path.contains("?") ? "&" : "?";
+            HttpURLConnection conn = open("GET", API + path + separator + "page=" + page + "&limit=" + limit,
+                    clientId, token, null);
+            try {
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) throw new TraktHttpException(code, readErrorBodySafe(conn));
+                String body = readBody(conn.getInputStream());
+                int count = conn.getHeaderFieldInt("X-Pagination-Page-Count", -1);
+                if (body.equals(previous)) {
+                    if (count > 0) throw new IOException("Trakt repeated a collection page");
+                    return out;
+                }
+                JSONArray batch = parseJsonArrayStrict(body);
+                for (int i = 0; i < batch.length(); i++) out.put(batch.get(i));
+                if (count >= 0 ? page >= count : batch.length() != limit) return out;
+                previous = body;
+            } finally {
+                conn.disconnect();
+            }
+        }
+    }
+
     public static boolean syncWatchlistItem(Context context, boolean isShow, String imdbId, long tmdbId, boolean add) {
+        return syncCollectionItem(context, false, isShow, imdbId, tmdbId, 0L, add);
+    }
+
+    public static boolean syncCollectionItem(Context context, boolean favorite, boolean isShow,
+                                             String imdbId, long tmdbId, long traktId, boolean add) {
         if (!isConnected(context)) return false;
         boolean hasImdb = imdbId != null && imdbId.matches("tt[0-9]+");
-        if (!hasImdb && tmdbId <= 0) return false;
+        if (!hasImdb && tmdbId <= 0 && traktId <= 0) return false;
         try {
             String clientId = resolveClientId(context);
             String token = ensureAccessToken(context);
             JSONObject ids = new JSONObject();
-            if (hasImdb) ids.put("imdb", imdbId);
-            if (tmdbId > 0) ids.put("tmdb", tmdbId);
+            if (traktId > 0) ids.put("trakt", traktId);
+            else if (hasImdb) ids.put("imdb", imdbId);
+            else ids.put("tmdb", tmdbId);
             JSONObject body = new JSONObject().put(isShow ? "shows" : "movies",
                     new JSONArray().put(new JSONObject().put("ids", ids)));
-            request("POST", API + (add ? "/sync/watchlist" : "/sync/watchlist/remove"), clientId, token, body.toString());
-            return true;
+            String list = favorite ? "favorites" : "watchlist";
+            JSONObject response = parseJsonObjectStrict(request("POST", API + "/sync/" + list + (add ? "" : "/remove"),
+                    clientId, token, body.toString()), "Invalid Trakt collection response");
+            JSONObject missing = response.optJSONObject("not_found");
+            JSONArray items = missing == null ? null : missing.optJSONArray(isShow ? "shows" : "movies");
+            return !add || items == null || items.length() == 0;
         } catch (Exception ignored) {
             return false;
         }
     }
+
 
     /** Public Trakt rating endpoint (returns null if no user Client ID configured). */
     public static Double fetchPublicRating(Context context, String imdbId, boolean isShow) {
@@ -1151,17 +1259,25 @@ public final class TraktSyncClient {
     /** Immediately marks/unmarks a movie or episode watched in Trakt history. */
     public static boolean syncHistoryItem(Context context, boolean isEpisode,
                                           String imdbId, long tmdbId, int season, int episode, boolean watched) {
+        return syncHistoryItem(context, isEpisode, imdbId, tmdbId, 0L, season, episode, watched);
+    }
+
+    public static boolean syncHistoryItem(Context context, boolean isEpisode, String imdbId, long tmdbId,
+                                          long traktId, int season, int episode, boolean watched) {
         if (context == null || !isConnected(context)) return false;
         boolean hasImdb = imdbId != null && imdbId.matches("tt[0-9]+");
-        if (!hasImdb && tmdbId <= 0) return false;
+        if (!hasImdb && tmdbId <= 0 && traktId <= 0) return false;
         try {
             String clientId = resolveClientId(context);
             String token = ensureAccessToken(context);
             JSONObject ids = new JSONObject();
             if (hasImdb) ids.put("imdb", imdbId);
             if (tmdbId > 0) ids.put("tmdb", tmdbId);
+            if (traktId > 0) ids.put("trakt", traktId);
             JSONObject body = new JSONObject();
-            if (isEpisode || season > 0 || episode > 0) {
+            if (isEpisode && episode <= 0 && season <= 0 && !watched) {
+                body.put("shows", new JSONArray().put(new JSONObject().put("ids", ids)));
+            } else if (isEpisode || season > 0 || episode > 0) {
                 JSONObject epObj = new JSONObject().put("number", Math.max(0, episode));
                 if (watched) epObj.put("watched_at", toIsoUtc(System.currentTimeMillis()));
                 body.put("shows", new JSONArray().put(new JSONObject()

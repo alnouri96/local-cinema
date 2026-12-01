@@ -20,13 +20,13 @@ import java.io.OutputStream;
 
 public class ObservableOutputStream extends OutputStream implements Closeable {
     private final OutputStream outputStream;
-    private Runnable onClose;
+    private Closeable onClose;
 
     public ObservableOutputStream(OutputStream outputStream) {
         this.outputStream = outputStream;
     }
 
-    public void onClose(Runnable onClose) {
+    public void onClose(Closeable onClose) {
         this.onClose = onClose;
     }
 
@@ -36,15 +36,22 @@ public class ObservableOutputStream extends OutputStream implements Closeable {
     }
 
     @Override
+    public void write(byte[] bytes, int offset, int length) throws IOException {
+        outputStream.write(bytes, offset, length);
+    }
+
+    @Override
+    public void flush() throws IOException {
+        outputStream.flush();
+    }
+
+    @Override
     public void close() throws IOException {
-        try {
-            outputStream.close();
-        } catch (com.hierynomus.mssmb2.SMBApiException e) {
-            // Handle SMBApiException here
-            throw new IOException("Error closing SMB output stream", e);
-        }
-        if (onClose != null) {
-            onClose.run();
+        // Close the SMB handle even if draining the stream fails.
+        try (Closeable handle = onClose; OutputStream stream = outputStream) {
+            // Resources close in reverse order.
+        } catch (com.hierynomus.mssmb2.SMBApiException failure) {
+            throw new IOException("Error closing SMB output stream", failure);
         }
     }
 }

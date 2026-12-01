@@ -49,6 +49,21 @@ public final class SubtitleSources {
 
     private SubtitleSources() {}
 
+    static Video indexedVideo(Context context, long videoId) {
+        if (videoId <= 0) return null;
+        try (android.database.Cursor cursor = context.getContentResolver().query(
+                com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
+                com.archos.mediacenter.video.browser.loader.VideoLoader.mProjection,
+                "_id=?", new String[]{Long.toString(videoId)}, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                var mapper = new com.archos.mediacenter.video.browser.adapters.mappers.VideoCursorMapper();
+                mapper.bindColumns(cursor);
+                return (Video) mapper.bind(cursor);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     public static MediaSearchSeed resolveSeed(
             Context context,
             Video video,

@@ -40,6 +40,10 @@ public final class CinemaPlaybackRouter {
     /** Launches local, SMB, USB, or UPnP movie/video playback through the active engine. */
     public static void playVideo(Context context, Video video, boolean fromBeginning, long knownResumeMs) {
         if (context == null || video == null) return;
+        if (CinemaLibraryPlayback.handles(context, video)) {
+            CinemaLibraryPlayback.launch(context, video, null, fromBeginning, knownResumeMs, -1);
+            return;
+        }
         int resumeMode = (fromBeginning || knownResumeMs <= 0L)
                 ? PlayerActivity.RESUME_NO
                 : PlayerActivity.RESUME_FROM_LAST_POS;
@@ -59,6 +63,15 @@ public final class CinemaPlaybackRouter {
             long knownResumeMs,
             int requestCode) {
         if (context == null || episode == null) return;
+        if (CinemaLibraryPlayback.handles(context, episode)) {
+            Bundle queue = PlayUtils.buildEpisodeContextExtras(episode,
+                    seasonEpisodes == null || seasonEpisodes.isEmpty() ? List.of(episode) : seasonEpisodes, showTitle);
+            queue.putString(PlayUtils.EXTRA_EPISODE_SHOW_IMDB, showImdb);
+            queue.putBoolean(PlayUtils.EXTRA_EPISODE_RESULT, requestCode >= 0);
+            queue.putBoolean("cinema_binge", bingeMode);
+            CinemaLibraryPlayback.launch(context, episode, queue, fromBeginning, knownResumeMs, requestCode);
+            return;
+        }
         PlayerService.requestBingePlayMode(bingeMode);
         int resumeMode = (fromBeginning || knownResumeMs <= 0L)
                 ? PlayerActivity.RESUME_NO

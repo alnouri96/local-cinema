@@ -286,8 +286,8 @@ public class SettingsHeaderFragment extends CustomPreferenceFragment {
 
         var aboutSupport = new Preference(ctx);
         aboutSupport.setKey("about_and_support");
-        aboutSupport.setTitle(l("حول التطبيق والدعم (Donate)", "About & Support (Donate)"));
-        aboutSupport.setSummary(l("الإصدار والمصدر المفتوح ودعم المشروع", "Version, open-source code & project support"));
+        aboutSupport.setTitle(R.string.cinema_about_licenses);
+        aboutSupport.setSummary(l("الإصدار والمطوّر وتراخيص المكوّنات", "Version, developer and component licenses"));
         aboutSupport.setIcon(R.drawable.ic_info_24px);
         aboutSupport.setOnPreferenceClickListener(p -> {
             new org.proninyaroslav.libretorrent.ui.home.AboutDialog()

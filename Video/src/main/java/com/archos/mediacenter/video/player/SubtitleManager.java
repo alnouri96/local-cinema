@@ -45,6 +45,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -80,7 +81,6 @@ public class SubtitleManager {
 
     Surface                     mUiSurface;
     private boolean mForbidWindow ;
-    DispSubtitleThread mDispSubtitleThread = null;
     private static int mRoundCornerRadius = 0;
     private static boolean mFullScreenWithCutout = true;
 
@@ -88,10 +88,7 @@ public class SubtitleManager {
     public static final int SUBTITLE_TYPE_TEXT = 1;
     public static final int SUBTITLE_TYPE_GFX = 2;
 
-    private static final int MSG_STOP_SUBTITLE = 0;
     private static final int MSG_DISPLAY_SUBTITLE = 1;
-    private static final int MSG_REMOVE_SUBTITLE = 2;
-    private static final int MSG_SET_STATUSBAR_EVADE = 3;
 
     // Range for TextView.setTextSize() (txt Subtitle)
     private static final int TXT_SIZE_MIN = 16;
@@ -145,30 +142,9 @@ public class SubtitleManager {
 
     private void handleMessage(Message msg) {
         if (log.isDebugEnabled()) log.debug("handleMessage: {}", msg.what);
-        switch (msg.what) {
-            case MSG_STOP_SUBTITLE:
-                if (log.isDebugEnabled()) log.debug("handleMessage: MSG_STOP_SUBTITLE");
-                mSubtitleTxtView.setVisibility(View.GONE);
-                mSubtitleGfxView.setVisibility(View.GONE);
-                break;
-            case MSG_DISPLAY_SUBTITLE: {
-                if (log.isDebugEnabled()) log.debug("handleMessage: MSG_DISPLAY_SUBTITLE");
-                if (msg.obj == null)
-                    break;
-                displayView((Subtitle) msg.obj);
-                break;
-            }
-            case MSG_REMOVE_SUBTITLE: {
-                if (log.isDebugEnabled()) log.debug("handleMessage: MSG_REMOVE_SUBTITLE");
-                if (msg.obj == null)
-                    break;
-                removeView((Subtitle) msg.obj);
-                break;
-            }
-            case MSG_SET_STATUSBAR_EVADE: {
-                // Handle status bar evade
-                if (log.isDebugEnabled()) log.debug("handleMessage: MSG_SET_STATUSBAR_EVADE");
-            }
+        if (msg.what == MSG_DISPLAY_SUBTITLE && msg.obj == currentSubtitle && currentSubtitle != null
+                && mSubtitleLayout != null) {
+            displayView(currentSubtitle);
         }
     }
 
@@ -238,6 +214,20 @@ public class SubtitleManager {
         }
     }
 
+    View visibleCaption() {
+        if (mSubtitleLayout == null || !mSubtitleLayout.isShown() || currentSubtitle == null) return null;
+        return currentSubtitle.isBitmap() ? mSubtitleGfxView : mSubtitleTxtView;
+    }
+
+    Rect captionBounds(View view) {
+        if (view == null || view != mSubtitleGfxView || currentSubtitle == null
+                || currentSubtitle.getFrameHeight() <= 0) return null;
+        Rect bounds = currentSubtitle.getBounds();
+        if (bounds == null) return null;
+        float scale = view.getHeight() / (float) currentSubtitle.getFrameHeight();
+        return new Rect(0, Math.round(bounds.top * scale), view.getWidth(), Math.round(bounds.bottom * scale));
+    }
+
     private void adjustSubtitlePosition(SubtitleAlignment alignment) {
         // Set the gravity based on the alignment for positioning
         int gravity = switch (alignment) {
@@ -280,16 +270,7 @@ public class SubtitleManager {
     private boolean mOutline;
     private int mUiMode;
 
-    private void removeSubtitle(Subtitle subtitle) {
-        if (log.isDebugEnabled()) log.debug("removeSubtitle");
-        mHandler.removeMessages(MSG_DISPLAY_SUBTITLE);
-        mHandler.removeMessages(MSG_REMOVE_SUBTITLE);
-        mHandler.sendMessage(mHandler.obtainMessage(MSG_REMOVE_SUBTITLE, subtitle));
-    }
-
     private void displaySubtitle(Subtitle subtitle) {
-        if (log.isDebugEnabled()) log.debug("displaySubtitle");
-        mHandler.removeMessages(MSG_REMOVE_SUBTITLE);
         mHandler.removeMessages(MSG_DISPLAY_SUBTITLE);
         mHandler.sendMessage(mHandler.obtainMessage(MSG_DISPLAY_SUBTITLE, subtitle));
     }
@@ -326,19 +307,8 @@ public class SubtitleManager {
             return "";
         }
 
-        // convert \n or literal "\n" to <br>
-        displayText = displayText.replaceAll("(?i)\\n|\\\\n", "<br />");
-
-        // Fix concatenated lines that lost newlines during SRT parsing
-        // Pattern: any character + sentence ending + capital letter = missing line break
-        displayText = displayText.replaceAll("([^\\n\\r][.!?])([A-Z])", "$1<br />$2");
-
-        // Protect <br /> tags during whitespace condensing
-        displayText = displayText.replaceAll("<br\\s*/>", "§NEWLINE§");
-        // condense whitespace to 1 space (but preserve our protected newlines)
-        displayText = displayText.replaceAll("\\s+", " ");
-        // Restore <br /> tags
-        displayText = displayText.replaceAll("§NEWLINE§", "<br />");
+        // HtmlCompat collapses raw newlines. Keep each cue line as a separate HTML line.
+        displayText = displayText.replace("\n", "<br />");
 
         // check for .SSA subtitle tags {\ ... }
         // check for WebVTT voice tags <v ...> and </v>
@@ -357,7 +327,7 @@ public class SubtitleManager {
             displayText = replaceAll(displayText, SSA_STRIKETHROUGH_TAG, HTML_STRIKETHROUGH_TAG, sb);
             displayText = replaceAll(displayText, SSA_ANY_TAG, "", sb);
         }
-        return CinemaSubtitleText.displayText(displayText);
+        return displayText;
     }
 
     /**
@@ -415,181 +385,47 @@ public class SubtitleManager {
             mSubtitleTxtView.setUIMode(uiMode);
     }
 
-    final class DispSubtitleThread extends Thread {
-        private boolean mSuspended = true;
-        private boolean mRunning = true;
-        private Subtitle mCurrentSubtitle = null;
-        private Subtitle mNextSubtitle = null;
-        private boolean interrupted = false;
+    private record TimedCue(Subtitle subtitle, long startMs, long endMs) {}
 
-        void quit() {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread quit");
-            mRunning = false;
-            mDispSubtitleThread = null;
-            interrupt();
-            try {
-                join();
-            } catch (InterruptedException e) {
-                log.error("DispSubtitleThread quit - interrupted", e);
-            }
+    // Preserve event order, including empty cues that clear the display at their timestamp.
+    private final ArrayDeque<TimedCue> pendingCues = new ArrayDeque<>();
+    private final Runnable subtitleTick = this::updateTimedSubtitle;
+    private Player subtitlePlayer;
+    private TimedCue activeCue;
+    private boolean seeking;
+    private boolean paused;
+
+    private void updateTimedSubtitle() {
+        mHandler.removeCallbacks(subtitleTick);
+        if (mSubtitleLayout == null || seeking || paused || subtitlePlayer == null
+                || (activeCue == null && pendingCues.isEmpty())) return;
+        if (!subtitlePlayer.isPlaying()) {
+            mHandler.postDelayed(subtitleTick, 50);
+            return;
         }
-
-        @Override
-        public void run() {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread started: set mSubtitleDisplayLeft=0");
-            int mSubtitleDisplayLeft = 0;
-            while (mRunning) {
-                interrupted = false;
-                synchronized (this) {
-                    // wait() until we get a new Subtitle via addSubtitle() / player continues
-                    while (mSuspended) {
-                        if (log.isDebugEnabled()) log.debug("DispSubtitleThread wait()");
-                        try {
-                            wait();
-                        } catch (InterruptedException e) {
-                            if (!mRunning) {
-                                if (log.isDebugEnabled()) log.debug("DispSubtitleThread wait() - interrupted and not running, clear subtitle at {}!", System.currentTimeMillis());
-                                clear();
-                                return;
-                            }
-                            if (log.isDebugEnabled()) log.debug("DispSubtitleThread wait() - interrupted");
-                        }
-                    }
-                }
-                synchronized (this) {
-                    // we don't have a subtitle, go back to wait()
-                    if ((mCurrentSubtitle == null && mNextSubtitle == null) || (mCurrentSubtitle == null && mNextSubtitle != null && mNextSubtitle.getDuration() == 0)) {
-                        if (log.isDebugEnabled()) log.debug("DispSubtitleThread no valid Subtitle, mNextSubtitle={}+{}ms",
-                                mNextSubtitle != null ? mNextSubtitle.getPosition() : "null",
-                                mNextSubtitle != null ? mNextSubtitle.getDuration() : "null");
-                        if (mNextSubtitle != null) mNextSubtitle = null; // if mCurrentSubtitle is null, receiving zero subtitle has no effect
-                        mSuspended = true;
-                        continue;
-                    }
-
-                    // we have a subtitle that is not displayed yet
-                    if (mCurrentSubtitle == null) { // new subtitle only considered if current one is not null
-                        mCurrentSubtitle = mNextSubtitle; // the next subtitle has a duration > 0 other wise it would have been filtered out before
-                        currentSubtitle = mCurrentSubtitle;
-                        mNextSubtitle = null;
-                        displaySubtitle(mCurrentSubtitle);
-                        mSubtitleDisplayLeft = mCurrentSubtitle.getDuration();
-                        if (log.isDebugEnabled()) log.debug("DispSubtitleThread displaying new (current=new) subtitle={}+{}ms, bounds={}, mSubtitleDisplayLeft={}", mCurrentSubtitle.getPosition(), mCurrentSubtitle.getDuration(), mCurrentSubtitle.getBounds(), mSubtitleDisplayLeft);
-                    }
-                }
-
-                // outside of synchronized since sleep does NOT release the lock
-                // go to sleep if we have still have mSubtitleDisplayLeft
-                if (mSubtitleDisplayLeft > 0) { // we have a subtitle to display and at this point mCurrentSubtitle != null
-                    if (log.isDebugEnabled()) log.debug("DispSubtitleThread after displaying mCurrentSubtitle={}+{}ms, sleep for {}", mCurrentSubtitle.getPosition(), mCurrentSubtitle.getDuration(), mSubtitleDisplayLeft);
-                    long sleepStart = System.currentTimeMillis();
-                    try {
-                        sleep(mSubtitleDisplayLeft);
-                    } catch (InterruptedException e) { // wake up from sleep thus mCurrentSubtitle exists
-                        interrupted = true;
-                        long elapsedTime = System.currentTimeMillis() - sleepStart;
-                        if (log.isDebugEnabled()) log.debug("DispSubtitleThread sleep interrupt, waking up after {}ms, mCurrentSubtitle={}+{}ms, mNextSubtitle={}+{}ms, old mSubtitleDisplayLeft={}",
-                                elapsedTime,
-                                mCurrentSubtitle != null ? mCurrentSubtitle.getPosition() : "null",
-                                mCurrentSubtitle != null ? mCurrentSubtitle.getDuration() : "null",
-                                mNextSubtitle != null ? mNextSubtitle.getPosition() : "null",
-                                mNextSubtitle != null ? mNextSubtitle.getDuration() : "null",
-                                mSubtitleDisplayLeft);
-                        if (mCurrentSubtitle != null && mNextSubtitle != null) {
-                            // woke up from sleep by interrupt because getting new subtitle
-                            int currentPosition = mCurrentSubtitle.getPosition() + (int) elapsedTime;
-                            int realCurrentSubtitleDuration;
-                            // need to correct time left only if the next subtitle starts before the current one ends
-                            if (mCurrentSubtitle.getPosition() + mCurrentSubtitle.getDuration() > mNextSubtitle.getPosition()) {
-                                if (log.isDebugEnabled()) log.debug("DispSubtitleThread: cannot sleep after mNextSubtitle, adjust");
-                                realCurrentSubtitleDuration = mNextSubtitle.getPosition() - mCurrentSubtitle.getPosition();
-                                mCurrentSubtitle.setDuration(realCurrentSubtitleDuration);
-                                mSubtitleDisplayLeft = mNextSubtitle.getPosition() - currentPosition;
-                            } else {
-                                realCurrentSubtitleDuration = mCurrentSubtitle.getDuration();
-                                mSubtitleDisplayLeft -= (int) (System.currentTimeMillis() - sleepStart);
-                            }
-                            if (log.isDebugEnabled()) log.debug("DispSubtitleThread sleep interrupt bcoz received new subtitle, recompute duration currentPosition={}, realCurrentSubtitleDuration={}, updated mSubtitleDisplayLeft={}", currentPosition, realCurrentSubtitleDuration, mSubtitleDisplayLeft);
-                            if (mNextSubtitle.getDuration() == 0) { // this is an empty subtitle that is used to provide the correct duration
-                                if (log.isDebugEnabled()) log.debug("DispSubtitleThread sleep interrupt bcoz received empty Subtitle, dismiss mNextSubtitle");
-                                mNextSubtitle = null; // remove the empty subtitle
-                            }
-                        } else {
-                            mSubtitleDisplayLeft -= (int) (System.currentTimeMillis() - sleepStart);
-                            if (log.isDebugEnabled()) log.debug("DispSubtitleThread sleep interrupt by seek/exit condition, updated mSubtitleDisplayLeft={}", mSubtitleDisplayLeft);
-                        }
-                    }
-                    // if not interrupted update mSubtitleDisplayLeft (otherwise it is already done)
-                    if (! interrupted) mSubtitleDisplayLeft -= (int) (System.currentTimeMillis() - sleepStart);
-                    if (log.isDebugEnabled()) log.debug("DispSubtitleThread now mSubtitleDisplayLeft={}", mSubtitleDisplayLeft);
-                }
-                // if we slept without interrupt or no display time is left remove the subtitle
-                if (mSubtitleDisplayLeft <= 0) {
-                    if (log.isDebugEnabled()) log.debug("DispSubtitleThread removing subtitle because mSubtitleDisplayLeft={}<0", mSubtitleDisplayLeft);
-                    synchronized (this) {
-                        if (mCurrentSubtitle != null) {
-                            removeSubtitle(mCurrentSubtitle);
-                            mCurrentSubtitle = null;
-                            currentSubtitle = null;
-                            mSubtitleDisplayLeft = 0;
-                        }
-                    }
-                }
-            }
-            clear();
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread exited");
+        long positionMs = subtitlePlayer.getCurrentPosition();
+        TimedCue next;
+        while ((next = pendingCues.peekFirst()) != null && positionMs >= next.startMs()) {
+            pendingCues.removeFirst();
+            activeCue = next.endMs() > positionMs ? next : null;
         }
+        if (activeCue != null && positionMs >= activeCue.endMs()) activeCue = null;
+        setDisplayedSubtitle(activeCue != null ? activeCue.subtitle() : null);
 
-        synchronized void addSubtitle(Subtitle subtitle) {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread addSubtitle isBitmap={} isText={} isTimed={} position={} duration={}", subtitle.isBitmap(), subtitle.isText(), subtitle.isTimed(), subtitle.getPosition(), subtitle.getDuration());
-            mSuspended = false;
-
-            if (subtitle.isTimed()) {
-                mNextSubtitle = subtitle;
-                if (!isAlive()) {
-                    if (log.isDebugEnabled()) log.debug("DispSubtitleThread addSubtitle thread is not alive -> start");
-                    super.start();
-                } else {
-                    if (log.isDebugEnabled()) log.debug("DispSubtitleThread addSubtitle thread is alive -> interrupt");
-                    interrupt();
-                }
-            } else {
-                if (log.isDebugEnabled()) log.debug("DispSubtitleThread addSubtitle not timed!");
-                if (mCurrentSubtitle != null) {
-                    removeSubtitle(mCurrentSubtitle);
-                    mCurrentSubtitle = null;
-                }
-
-                if (subtitle.getText() != null) {
-                    mCurrentSubtitle = subtitle;
-                    displaySubtitle(mCurrentSubtitle);
-                }
-            }
+        long boundaryMs = activeCue != null ? activeCue.endMs() : Long.MAX_VALUE;
+        if (next != null) boundaryMs = Math.min(boundaryMs, next.startMs());
+        if (boundaryMs != Long.MAX_VALUE) {
+            // Recheck the playback clock near cue boundaries, including during buffering.
+            mHandler.postDelayed(subtitleTick, Math.max(8, Math.min(50, boundaryMs - positionMs)));
         }
+    }
 
-        synchronized void show() {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread show");
-            // could setVisibility here
-        }
-
-        synchronized void clear() {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread clear");
-            mSuspended = true;
-            if (mCurrentSubtitle != null) {
-                removeSubtitle(mCurrentSubtitle);
-                mCurrentSubtitle = null;
-                mNextSubtitle = null;
-            }
-            mHandler.sendMessage(mHandler.obtainMessage(MSG_STOP_SUBTITLE));
-        }
-
-        synchronized void setSuspended(boolean suspended) {
-            if (log.isDebugEnabled()) log.debug("DispSubtitleThread setSuspended");
-            if (mSuspended == suspended)
-                return;
-            mSuspended = suspended;
-            interrupt();
-        }
+    private void setDisplayedSubtitle(Subtitle subtitle) {
+        if (currentSubtitle == subtitle) return;
+        mHandler.removeMessages(MSG_DISPLAY_SUBTITLE);
+        if (currentSubtitle != null) removeView(currentSubtitle);
+        currentSubtitle = subtitle;
+        if (subtitle != null) displayView(subtitle);
     }
 
     public SubtitleManager(Context context, ViewGroup playerView, WindowManager window, boolean forbidWindow) {
@@ -712,41 +548,23 @@ public class SubtitleManager {
     }
 
     public void start() {
-        if (log.isDebugEnabled()) log.debug("start");
-
         attachWindow();
-
-        if (mDispSubtitleThread == null) {
-            mDispSubtitleThread = new DispSubtitleThread();
-            try {
-                mDispSubtitleThread.start();
-            } catch (IllegalThreadStateException e) {
-                // thread has been started before
-            }
-        }
-
-        show();
     }
 
     public void stop() {
-        if (log.isDebugEnabled()) log.debug("stop");
-
-        if (mDispSubtitleThread != null) {
-            mDispSubtitleThread.quit();
-        }
+        clear();
+        seeking = false;
+        paused = false;
         detachWindow();
     }
 
-    public void show() {
-        if (mDispSubtitleThread != null) {
-            mDispSubtitleThread.show();
-        }
-    }
-
     public void clear() {
-        if (mDispSubtitleThread != null) {
-            mDispSubtitleThread.clear();
-        }
+        mHandler.removeCallbacks(subtitleTick);
+        mHandler.removeMessages(MSG_DISPLAY_SUBTITLE);
+        pendingCues.clear();
+        activeCue = null;
+        subtitlePlayer = null;
+        if (mSubtitleLayout != null) setDisplayedSubtitle(null);
     }
 
     private boolean phoneBackground;
@@ -903,25 +721,41 @@ public class SubtitleManager {
     }
 
     public void addSubtitle(Subtitle subtitle) {
-        if (mDispSubtitleThread != null)
-            mDispSubtitleThread.addSubtitle(subtitle);
+        addSubtitle(subtitle, Player.sPlayer);
+    }
+
+    public void addSubtitle(Subtitle subtitle, Player player) {
+        if (mSubtitleLayout == null || subtitle == null) return;
+        if (!subtitle.isTimed()) {
+            clear();
+            if (subtitle.getText() != null) setDisplayedSubtitle(subtitle);
+            return;
+        }
+        if (player == null) return;
+        subtitlePlayer = player;
+        long startMs = player.getSubtitleCueStartMs(subtitle, player.getCurrentPosition());
+        long endMs = startMs + player.getSubtitleCueDurationMs(subtitle);
+        pendingCues.addLast(new TimedCue(subtitle, startMs, endMs));
+        updateTimedSubtitle();
     }
 
     public void onPlay() {
-        if (mDispSubtitleThread != null)
-            mDispSubtitleThread.setSuspended(false);
+        paused = false;
+        updateTimedSubtitle();
     }
 
     public void onPause() {
-        if (mDispSubtitleThread != null)
-            mDispSubtitleThread.setSuspended(true);
+        paused = true;
+        mHandler.removeCallbacks(subtitleTick);
     }
 
     public void onSeekStart(int pos) {
-        if (mDispSubtitleThread != null) {
-            if (log.isDebugEnabled()) log.debug("onSeekStart: clear");
-            mDispSubtitleThread.clear();
-            mDispSubtitleThread.interrupt();
-        }
+        seeking = true;
+        clear();
+    }
+
+    public void onSeekComplete() {
+        seeking = false;
+        updateTimedSubtitle();
     }
 }

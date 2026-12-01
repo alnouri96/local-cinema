@@ -1310,7 +1310,7 @@
     <string name="addon_live_iraq_status">%1$s\nLast updated: %2$s</string>
     <string name="addon_live_favorite_countries">Favorite countries</string>
     <string name="cinema_open_source_free">Open source and 100% free</string>
-    <string name="cinema_about_licenses">About and licenses</string>
+    <string name="cinema_about_licenses">About &amp; Licenses</string>
     <string name="cinema_source_code">Source code</string>
     <string name="cinema_third_party_licenses">Third-party licenses</string>
     <string name="cinema_project_link_unavailable">This device could not open the link.</string>

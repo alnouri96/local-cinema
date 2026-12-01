@@ -173,7 +173,7 @@ public final class LocalCinemaBackupManager {
         };
 
         String[] storeNames = {
-                "cinema_browser", "cinema_link", "cinema_subtitles", "unified_subtitle_config",
+                "cinema_browser", "cinema_link", "cinema_subtitles", "meedx_unified_subtitles",
                 "meedx_provider_keys", "trakt_sync_prefs", "meedx_stremio_addons",
                 "subsource_secure", "omdb_secure", "cinema_library", "cinema_music",
                 "live_tv_prefs", "live_channel_favorites"
@@ -282,8 +282,8 @@ public final class LocalCinemaBackupManager {
     }
 
     /** Called by {@link CinemaCloudSyncWorker} every 6 hours and on out-of-process debounce fallback. */
-    public static synchronized void runBackgroundSyncPass(Context context) {
-        if (context == null) return;
+    public static synchronized boolean runBackgroundSyncPass(Context context) {
+        if (context == null) return true;
         final Context app = context.getApplicationContext();
         initAutoSync(app);
 
@@ -326,14 +326,14 @@ public final class LocalCinemaBackupManager {
         } catch (Exception ignored) {}
 
         // 2. Upload any pending Phone or TV mutations to Google Drive silently
-        executeSilentCloudUploadIfNeeded(app, true);
+        return executeSilentCloudUploadIfNeeded(app, true);
     }
 
-    private static synchronized void executeSilentCloudUploadIfNeeded(Context app, boolean fromWorker) {
-        if (app == null) return;
+    private static synchronized boolean executeSilentCloudUploadIfNeeded(Context app, boolean fromWorker) {
+        if (app == null) return true;
         GoogleSignInAccount account = getSignedInGoogleAccount(app);
-        if (account == null || account.getAccount() == null) return;
-        if (!UPLOAD_IN_FLIGHT.compareAndSet(false, true)) return;
+        if (account == null || account.getAccount() == null) return true;
+        if (!UPLOAD_IN_FLIGHT.compareAndSet(false, true)) return true;
         try {
             SharedPreferences meta = syncMeta(app);
             String phoneHash = computePhoneSettingsHash(app);
@@ -351,15 +351,18 @@ public final class LocalCinemaBackupManager {
                     onLiveTvBackupReceived(app, liveTv, false);
                 }
             }
-            JSONObject tvSource = liveTv != null ? liveTv : loadCachedTvBackup(app);
+            JSONObject tvSource = loadCachedTvBackup(app);
+            phoneHash = computePhoneSettingsHash(app);
+            long phoneAtBeforeUpload = getPhoneSettingsUpdatedAt(app);
+            long tvAtBeforeUpload = getCachedTvSettingsUpdatedAt(app);
             String tvHash = getCachedTvSettingsHash(app);
             String combinedHash = phoneHash + "|" + tvHash;
             if (combinedHash.equals(meta.getString(KEY_DELETED_BACKUP_BASELINE, ""))) {
-                return;
+                return true;
             }
             boolean dirty = meta.getBoolean(KEY_CLOUD_DIRTY, false);
             if (!dirty && combinedHash.equals(meta.getString(KEY_LAST_DRIVE_HASH, ""))) {
-                return;
+                return true;
             }
 
             // Timestamp Conflict Guard before cloud write: never clobber a newer cloud tv_settings block
@@ -378,19 +381,24 @@ public final class LocalCinemaBackupManager {
                         }
                     }
                 }
-            } catch (Exception ignored) {
-                // No existing cloud backup yet or transient error; proceed with upload
+            } catch (IOException failure) {
+                if (!"NO_DRIVE_BACKUP_FOUND".equals(failure.getMessage())) throw failure;
             }
 
             JSONObject unified = buildUnifiedBackup(app, tvSource);
             uploadToGoogleDrive(app, account, unified.toString(2));
+            boolean changedDuringUpload = getPhoneSettingsUpdatedAt(app) > phoneAtBeforeUpload
+                    || getCachedTvSettingsUpdatedAt(app) > tvAtBeforeUpload
+                    || !phoneHash.equals(computePhoneSettingsHash(app));
             meta.edit()
-                    .putBoolean(KEY_CLOUD_DIRTY, false)
+                    .putBoolean(KEY_CLOUD_DIRTY, changedDuringUpload)
                     .putString(KEY_LAST_DRIVE_HASH, combinedHash)
                     .putLong(KEY_LAST_DRIVE_UPLOAD_AT, System.currentTimeMillis())
                     .commit();
-        } catch (Exception ignored) {
-            // Silent retry on next periodic / debounced pass
+            if (changedDuringUpload) scheduleDebouncedCloudUpload(app, "settings_changed_during_upload");
+            return true;
+        } catch (Exception failure) {
+            return false;
         } finally {
             UPLOAD_IN_FLIGHT.set(false);
         }
@@ -466,7 +474,7 @@ public final class LocalCinemaBackupManager {
         String prevHash = getCachedTvSettingsHash(app);
         long prevAt = getCachedTvSettingsUpdatedAt(app);
 
-        cacheTvBackup(app, tvBackupData);
+        if (!cacheTvBackup(app, tvBackupData)) return;
         long incomingAt = extractTvUpdatedAtFromLivePacket(tvBackupData);
         String incomingHash = tvBackupData.optString("tv_settings_hash", "");
 
@@ -589,11 +597,14 @@ public final class LocalCinemaBackupManager {
 
     private static final Object TV_CACHE_LOCK = new Object();
 
-    public static void cacheTvBackup(Context context, JSONObject tvBackupData) {
-        if (context == null || tvBackupData == null) return;
+    public static boolean cacheTvBackup(Context context, JSONObject tvBackupData) {
+        if (context == null || tvBackupData == null) return false;
         try {
             android.util.AtomicFile file = new android.util.AtomicFile(new File(context.getFilesDir(), "last_tv_backup.json"));
             synchronized (TV_CACHE_LOCK) {
+                SharedPreferences meta = syncMeta(context);
+                long tvAt = extractTvUpdatedAtFromLivePacket(tvBackupData);
+                if (tvAt < meta.getLong(KEY_CACHED_TV_UPDATED_AT, 0L) && file.getBaseFile().exists()) return false;
                 FileOutputStream stream = file.startWrite();
                 try {
                     stream.write(tvBackupData.toString().getBytes(StandardCharsets.UTF_8));
@@ -602,15 +613,17 @@ public final class LocalCinemaBackupManager {
                     file.failWrite(stream);
                     throw error;
                 }
-                long tvAt = extractTvUpdatedAtFromLivePacket(tvBackupData);
                 String tvHash = tvBackupData.optString("tv_settings_hash",
                         tvBackupData.optString("hash", ""));
-                SharedPreferences.Editor ed = syncMeta(context).edit();
+                SharedPreferences.Editor ed = meta.edit();
                 if (tvAt > 0L) ed.putLong(KEY_CACHED_TV_UPDATED_AT, tvAt);
                 if (!tvHash.isEmpty()) ed.putString(KEY_CACHED_TV_HASH, tvHash);
                 ed.commit();
+                return true;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public static JSONObject loadCachedTvBackup(Context context) {
@@ -997,8 +1010,9 @@ public final class LocalCinemaBackupManager {
         if (tv != null && tv.optJSONObject("smb_shares") != null) {
             tvRestoreCmd.put("smb_shares", tv.optJSONObject("smb_shares"));
         }
-        if (restoredSubCfg != null) {
-            tvRestoreCmd.put("subtitle_config", restoredSubCfg);
+        JSONObject tvSubtitleConfig = tv == null ? null : tv.optJSONObject("subtitle_config");
+        if (tvSubtitleConfig != null || restoredSubCfg != null) {
+            tvRestoreCmd.put("subtitle_config", tvSubtitleConfig != null ? tvSubtitleConfig : restoredSubCfg);
         }
         // TV is authoritative for Continue Watching & Trakt sync — never push watch_records from Phone onto TV.
         if (tv != null && loadCachedTvBackup(app) == null) {

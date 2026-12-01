@@ -40,6 +40,8 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
 import java.util.EnumSet;
 import java.util.concurrent.TimeoutException;
 
@@ -126,14 +128,31 @@ public class SmbjFileEditor extends FileEditor {
     @Override
     public OutputStream getOutputStreamExclusive() throws Exception {
         SmbjUtils utils = requireUtils();
-        File smbjFile = utils.getSmbShare(mUri).openFile(getFilePath(mUri),
-                EnumSet.of(AccessMask.GENERIC_WRITE), null, SMB2ShareAccess.ALL,
-                SMB2CreateDisposition.FILE_CREATE, null);
+        File smbjFile;
+        try {
+            smbjFile = utils.withOutOfCreditsRetry(mUri, () -> utils.getSmbShare(mUri).openFile(getFilePath(mUri),
+                    EnumSet.of(AccessMask.FILE_WRITE_DATA), EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
+                    SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_CREATE,
+                    EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)));
+        } catch (SMBApiException failure) {
+            if (failure.getStatus() == NtStatus.STATUS_OBJECT_NAME_COLLISION) {
+                throw (FileAlreadyExistsException) new FileAlreadyExistsException(mUri.getLastPathSegment())
+                        .initCause(failure);
+            }
+            if (failure.getStatus() == NtStatus.STATUS_OBJECT_PATH_NOT_FOUND) {
+                throw (NoSuchFileException) new NoSuchFileException(mUri.getLastPathSegment())
+                        .initCause(failure);
+            }
+            throw failure;
+        }
         try {
             ObservableOutputStream output = new ObservableOutputStream(smbjFile.getOutputStream());
-            output.onClose(() -> { if (smbjFile.getDiskShare().isConnected()) smbjFile.closeSilently(); });
+            output.onClose(smbjFile::close);
             return output;
-        } catch (Exception failure) { smbjFile.closeSilently(); throw failure; }
+        } catch (Exception failure) {
+            smbjFile.closeSilently();
+            throw failure;
+        }
     }
 
     @Override

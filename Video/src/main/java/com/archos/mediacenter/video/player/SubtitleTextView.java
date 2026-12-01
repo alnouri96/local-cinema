@@ -64,6 +64,124 @@ public class SubtitleTextView extends AppCompatTextView {
         applyPaddingAndShadow();
     }
 
+    public void setMedia3Cues(java.util.List<androidx.media3.common.text.Cue> cues) {
+        StringBuilder text = new StringBuilder();
+        android.graphics.drawable.Drawable image = null;
+        for (var cue : cues) {
+            String line = CinemaSubtitleText.displayText(cue.text);
+            if (!line.isBlank()) {
+                if (text.length() > 0) text.append('\n');
+                text.append(line);
+            } else if (image == null && cue.bitmap != null) {
+                image = new android.graphics.drawable.BitmapDrawable(getResources(), cue.bitmap);
+                int available = Math.min(getMaxWidth(), getResources().getDisplayMetrics().widthPixels);
+                int width = Math.min(available,
+                        cue.size > 0f ? Math.round(available * cue.size) : cue.bitmap.getWidth());
+                int height = Math.max(1, Math.round(width * (float) cue.bitmap.getHeight() / cue.bitmap.getWidth()));
+                image.setBounds(0, 0, width, height);
+            }
+        }
+        setCompoundDrawables(null, image, null, null);
+        setText(text);
+        setVisibility(text.length() > 0 || image != null ? VISIBLE : GONE);
+    }
+
+    public static boolean captionVisible(android.view.View view) {
+        return view != null && view.isShown() && view.getHeight() > 0;
+    }
+
+    /** Applies vertical offsets after wrapping, using both captions' measured pixel heights. */
+    public static final class DualPlacement {
+        private final int[] position = new int[2];
+        private android.view.View lastPrimary;
+
+        public void update(android.view.View root, android.view.View primary, android.view.View secondary,
+                           int mode, int primaryTop, int secondaryTop) {
+            update(root, primary, null, secondary, mode, primaryTop, secondaryTop);
+        }
+
+        public void update(android.view.View root, android.view.View primary, Rect primaryBounds,
+                           android.view.View secondary, int mode, int primaryTop, int secondaryTop) {
+            if (lastPrimary != primary) reset(lastPrimary);
+            lastPrimary = primary;
+            if (!captionVisible(primary) || !captionVisible(secondary)) {
+                if (captionVisible(primary) && mode == 2) {
+                    placeAtTop(root, primary, primaryBounds, primaryTop);
+                } else {
+                    reset(primary);
+                }
+                if (captionVisible(secondary) && mode == 1) {
+                    placeAtTop(root, secondary, null, secondaryTop);
+                } else {
+                    reset(secondary);
+                }
+                return;
+            }
+            int gap = Math.round(12 * root.getResources().getDisplayMetrics().density);
+            if (root.getHeight() <= gap) return;
+            root.getLocationInWindow(position);
+            int rootTop = position[1];
+            Rect primaryBlock = primaryBounds != null ? primaryBounds : textBounds(primary);
+            Rect secondaryBlock = textBounds(secondary);
+            boolean primaryUpper = mode == 2;
+            android.view.View upper = primaryUpper ? primary : secondary;
+            android.view.View lower = primaryUpper ? secondary : primary;
+            Rect upperBlock = primaryUpper ? primaryBlock : secondaryBlock;
+            Rect lowerBlock = primaryUpper ? secondaryBlock : primaryBlock;
+            int upperBase = baseTop(upper) - rootTop;
+            int lowerBase = baseTop(lower) - rootTop;
+            float scale = Math.min(1f, (root.getHeight() - gap)
+                    / (float) Math.max(1, upperBlock.height() + lowerBlock.height()));
+            float upperHeight = upperBlock.height() * scale;
+            float lowerHeight = lowerBlock.height() * scale;
+            int preferredUpper = primaryUpper ? primaryTop : mode == 1 ? secondaryTop : upperBase + upperBlock.top;
+            float lowerY = Math.max(lowerBase + lowerBlock.top, upperHeight + gap);
+            lowerY = Math.min(lowerY, root.getHeight() - lowerHeight);
+            float upperY = Math.max(0, Math.min(preferredUpper, lowerY - upperHeight - gap));
+            place(lower, lowerY - lowerBase - lowerBlock.top * scale, scale);
+            place(upper, upperY - upperBase - upperBlock.top * scale, scale);
+        }
+
+        private void placeAtTop(android.view.View root, android.view.View caption, Rect bounds, int top) {
+            root.getLocationInWindow(position);
+            int rootTop = position[1];
+            int offset = bounds != null ? bounds.top : textBounds(caption).top;
+            place(caption, rootTop + top - baseTop(caption) - offset, 1f);
+        }
+
+        private static Rect textBounds(android.view.View view) {
+            if (view instanceof android.widget.TextView text && text.getLayout() != null) {
+                int height = text.getLayout().getHeight() + text.getCompoundPaddingTop()
+                        + text.getCompoundPaddingBottom();
+                int vertical = text.getGravity() & android.view.Gravity.VERTICAL_GRAVITY_MASK;
+                int top = switch (vertical) {
+                    case android.view.Gravity.BOTTOM -> Math.max(0, view.getHeight() - height);
+                    case android.view.Gravity.CENTER_VERTICAL -> Math.max(0, (view.getHeight() - height) / 2);
+                    default -> 0;
+                };
+                return new Rect(0, top, view.getWidth(), Math.min(view.getHeight(), top + height));
+            }
+            return new Rect(0, 0, view.getWidth(), view.getHeight());
+        }
+
+        private static void place(android.view.View view, float translation, float scale) {
+            if (view.getPivotY() != 0) view.setPivotY(0);
+            if (view.getScaleY() != scale) view.setScaleY(scale);
+            if (Math.abs(view.getTranslationY() - translation) > 0.1f) view.setTranslationY(translation);
+        }
+
+        private static void reset(android.view.View view) {
+            if (view == null) return;
+            if (view.getTranslationY() != 0) view.setTranslationY(0);
+            if (view.getScaleY() != 1) view.setScaleY(1);
+        }
+
+        private int baseTop(android.view.View view) {
+            view.getLocationInWindow(position);
+            return position[1] - Math.round(view.getTranslationY());
+        }
+    }
+
     private float dpF(float v) {
         return v * getResources().getDisplayMetrics().density;
     }

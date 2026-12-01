@@ -31,6 +31,15 @@ import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
 public final class CinemaSeriesActivity extends LeanbackActivity implements LoaderManager.LoaderCallbacks<Cursor> {
     private Tvshow show;private ImageView backdrop,logo,seasonCardImage;
     private TextView title,plot,watch,seasonHeading,seasonsSectionTitle,trailerButton,restartChip,listChip,seenChip,subsChip,moreChip;
+    private TextView favoriteChip;
+    private final Map<Long, CinemaCollections.Badges> episodeBadges = new HashMap<>();
+    private final android.content.BroadcastReceiver collectionUpdates = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            if (favoriteChip == null || show == null) return;
+            refreshActions();
+            refreshEpisodeBadges();
+        }
+    };
     private android.net.Uri trailer;
     private LinearLayout seasons,infoRow,ratingsRow,episodes,seasonPostersRow,actionsRow,cast;
     private ScrollView mainScroll;
@@ -124,6 +133,12 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
         watch.setEnabled(false);
         restartChip=CinemaActionChip.create(this,actions,this.getString(com.archos.mediacenter.video.R.string.cinema_restart),com.archos.mediacenter.video.R.drawable.cinema_restart,()->{Episode e=currentEpisode();if((showMode&&selectedShowSeason!=null)||(!showMode&&focusedSeasonEpisode==null)){List<Episode> season=actionEpisodes();if(!season.isEmpty())playEpisode(season.get(0),true,true);}else if(e!=null)playEpisode(e,true,showMode);});
         listChip=CinemaActionChip.create(this,actions,this.getString(com.archos.mediacenter.video.R.string.cinema_add_to_watchlist),com.archos.mediacenter.video.R.drawable.cinema_watchlist,()->{CinemaWatchlistActivity.toggleEpisodes(this,actionEpisodes());refreshActions();});
+        favoriteChip = CinemaActionChip.create(this, actions, label(this, "المفضلة", "Favorites"),
+                com.archos.mediacenter.video.R.drawable.cinema_heart, () -> {
+                    CinemaCollections.toggle(this, CinemaCollections.FAVORITES, favoriteIdentity());
+                    refreshActions();
+                    refreshEpisodeBadges();
+                });
         seenChip=CinemaActionChip.create(this,actions,this.getString(com.archos.mediacenter.video.R.string.cinema_mark_as_watched),
                 com.archos.mediacenter.video.R.drawable.cinema_check,this::toggleWatched);
         trailerButton=CinemaActionChip.create(this,actions,this.getString(com.archos.mediacenter.video.R.string.cinema_watch_series_trailer),com.archos.mediacenter.video.R.drawable.cinema_trailer,this::launchSeriesTrailer);
@@ -373,6 +388,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
         int activeMode = switch (savedChoice) {
             case -2 -> CinemaSubtitleHubDialog.hubModeFromCentral(this);
             case -3 -> CinemaSubtitleHubDialog.MODE_MOVIE_SOURCE;
+            case -4 -> CinemaSubtitleHubDialog.MODE_EMBEDDED;
             case -1 -> CinemaSubtitleHubDialog.MODE_OFF;
             default -> CinemaSubtitleHubDialog.MODE_CUSTOM_TRACK;
         };
@@ -390,6 +406,12 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
                             CinemaSubtitleHubDialog.saveCentralMode(this,
                                     com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE);
                             if (episode.getFileUri() != null) CinemaTrackChoices.embedded(this, episode.getFileUri(), -3);
+                            Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
+                        },
+                        () -> {
+                            CinemaSubtitleHubDialog.saveCentralMode(this,
+                                    com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_EMBEDDED);
+                            if (episode.getFileUri() != null) CinemaTrackChoices.embedded(this, episode.getFileUri(), -4);
                             Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
                         },
                         () -> {
@@ -907,6 +929,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
             seasonHeading.setText(seasonTitle);
             rebuildingEpisodes = true;
             episodes.removeAllViews();
+            episodeBadges.clear();
 
             List<Episode> seasonEpisodes=data.getOrDefault(season,List.of());
             // First card in row: clean 2:3 mini Season poster card ("All Episodes" continuous playback on click)
@@ -950,14 +973,16 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
                 if(epPic!=null)Picasso.get().load(epPic).resize(epDecodeW,epDecodeH).centerCrop().into(image);
                 else if(seriesBackdropUrl!=null)Picasso.get().load(Uri.parse(seriesBackdropUrl)).resize(epDecodeW,epDecodeH).centerCrop().into(image);
                 String displayName=resolveEpisodeDisplayTitle(season,episode);
-                TextView badge=text(this,12,true);badge.setText("E"+episode.getEpisodeNumber());badge.setSingleLine(true);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(this,8),dp(this,3),dp(this,8),dp(this,3));badge.setBackground(rounded(0xCC121212,dp(this,6),0));FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);badgeParams.topMargin=dp(this,10);badgeParams.leftMargin=dp(this,12);badgeParams.rightMargin=dp(this,12);badgeParams.setMarginStart(dp(this,12));badgeParams.setMarginEnd(dp(this,12));card.addView(badge,badgeParams);
+                CinemaCollections.attachPosterLabel(this, card, String.format(Locale.US,
+                        label(this, "م %1$d · ح %2$d", "S%1$d · E%2$d"), episode.getSeasonNumber(), episode.getEpisodeNumber()));
                 long epRes=episodeResume(episode),epDur=episodeDuration(episode);
                 boolean epWatched=episode.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(epRes);
                 if(epRes>0&&!CinemaPlaybackRouter.isCompletedBookmark(epRes)&&inProgressCard==null){inProgressCard=card;inProgressEp=episode;}
-                if(epWatched){
-                    TextView check=text(this,12,true);check.setText("✓");check.setTextColor(0xff101113);check.setGravity(Gravity.CENTER);check.setBackground(rounded(CinemaTokens.GOLD,dp(this,11),0));
-                    FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(dp(this,22),dp(this,22),Gravity.TOP|Gravity.START);cp.topMargin=dp(this,10);cp.leftMargin=dp(this,14);cp.rightMargin=dp(this,14);cp.setMarginStart(dp(this,14));cp.setMarginEnd(dp(this,14));card.addView(check,cp);
-                }
+                var badges = CinemaCollections.attachBadges(this, card);
+                episodeBadges.put(episode.getId(), badges);
+                var snapshot = CinemaCollections.snapshot(this);
+                var identity = CinemaCollections.from(this, episode);
+                badges.bind(epWatched || snapshot.watched(identity), snapshot.favorite(identity));
                 if(epRes>0&&!CinemaPlaybackRouter.isCompletedBookmark(epRes)&&epDur>0){
                     int w=(int)Math.min(dp(this,EPISODE_CARD_WIDTH),(long)dp(this,EPISODE_CARD_WIDTH)*epRes/epDur);
                     View prog=new View(this);prog.setBackgroundColor(CinemaTokens.GOLD);card.addView(prog,new FrameLayout.LayoutParams(w,dp(this,3),Gravity.BOTTOM));
@@ -1485,6 +1510,8 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
         CinemaActionChip.setLabel(listChip,inList?this.getString(com.archos.mediacenter.video.R.string.cinema_remove_from_watchlist):this.getString(com.archos.mediacenter.video.R.string.cinema_add_to_watchlist_cinemaseriesactivity));
         CinemaActionChip.setLabel(seenChip,seen?this.getString(com.archos.mediacenter.video.R.string.cinema_mark_as_unwatched):this.getString(com.archos.mediacenter.video.R.string.cinema_mark_as_watched_cinemaseriesactivity));
         CinemaActionChip.setActive(listChip,inList);
+        CinemaCollections.bindFavoriteChip(favoriteChip,
+                CinemaCollections.contains(this, CinemaCollections.FAVORITES, favoriteIdentity()));
         CinemaActionChip.setActive(seenChip,seen);
     }
 
@@ -2086,7 +2113,35 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
 
     @Override public void onSaveInstanceState(Bundle state){captureScrollState();state.putInt("season",selectedSeason);state.putString("episode",selectedEpisode);state.putString("launchedEpisode",launchedEpisode);state.putString("returningEpisode",returningEpisode);state.putBoolean("showMode",showMode);if(selectedShowSeason!=null)state.putInt("show_season",selectedShowSeason);state.putInt("saved_main_y",savedMainScrollY);state.putInt("saved_ep_x",savedEpisodeScrollX);state.putInt("saved_season_x",savedSeasonScrollX);super.onSaveInstanceState(state);}
     @Override public void onPause(){captureScrollState();super.onPause();}
-    @Override public void onResume(){super.onResume();if(!initial){refreshActions();if(pendingScrollRestore){pendingScrollRestore=false;restoreScrollAndFocusState();}}}
+    private CinemaCollections.Media favoriteIdentity() {
+        List<Episode> candidates = actionEpisodes();
+        if (!candidates.isEmpty()) return CinemaCollections.from(this, candidates.get(0)).work();
+        return CinemaCollections.from(this, show).work();
+    }
+
+    private void refreshEpisodeBadges() {
+        var snapshot = CinemaCollections.snapshot(this);
+        for (List<Episode> season : data.values()) for (Episode episode : season) {
+            var badges = episodeBadges.get(episode.getId());
+            if (badges == null) continue;
+            var identity = CinemaCollections.from(this, episode);
+            badges.bind(episode.isWatched() || CinemaPlaybackRouter.isCompletedBookmark(episodeResume(episode))
+                    || snapshot.watched(identity), snapshot.favorite(identity));
+        }
+    }
+
+    @Override public void onStart() {
+        super.onStart();
+        androidx.core.content.ContextCompat.registerReceiver(this, collectionUpdates,
+                new android.content.IntentFilter(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+    @Override public void onStop() {
+        unregisterReceiver(collectionUpdates);
+        if (isFinishing()) CinemaWatchStore.syncTraktOnReturn(this);
+        super.onStop();
+    }
+    @Override public void onResume(){super.onResume();if(!initial){CinemaWatchStore.syncTraktOnReturn(this);refreshActions();refreshEpisodeBadges();if(pendingScrollRestore){pendingScrollRestore=false;restoreScrollAndFocusState();}}}
     /** Host-agnostic, decoded, lower-case path key so IP/hostname duplicates collapse. */
     static String episodePathKey(String path){
         if(path==null)return "";

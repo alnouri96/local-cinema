@@ -4,10 +4,10 @@
   <a href="https://github.com/alnouri96/local-cinema/releases/latest">
     <img src="https://img.shields.io/github/v/release/alnouri96/local-cinema?style=for-the-badge&label=Latest_Release&color=E5A93B&labelColor=171717&logo=github&logoColor=FFFFFF" alt="Latest Release" />
   </a>
-  <a href="https://meedx.pages.dev/tv">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-TV-v1.0.1.apk">
     <img src="https://img.shields.io/badge/Android_TV-Download_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema TV APK" />
   </a>
-  <a href="https://meedx.pages.dev/phone">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-Manager-Phone-v1.0.1.apk">
     <img src="https://img.shields.io/badge/Android_Phone-Manager_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema Manager Phone APK" />
   </a>
   <a href="https://meedx.pages.dev/downloads">
@@ -23,9 +23,23 @@ Both apps are **open source and 100% free**.
 
 [Source code / الكود المصدري](https://github.com/alnouri96/local-cinema) · [Third-party licenses / تراخيص الجهات الخارجية](docs/THIRD_PARTY.md)
 
-**Current stable release:** `v1.0.0` (`versionCode = 20`)
+**Current stable release / الإصدار المستقر** · `v1.0.1` (`versionCode = 21`)
 
-[Download the TV and phone apps](https://meedx.pages.dev/downloads) · [Setup and add-ons](https://meedx.pages.dev/apps/local-cinema) · [Release notes](CHANGELOG-CINEMA.md)
+[Downloads Center](https://meedx.pages.dev/downloads) · [Setup and add-ons](https://meedx.pages.dev/apps/local-cinema) · [Bilingual changelog / سجل التغييرات](CHANGELOG.md)
+
+| Android APK | SHA-256 |
+| --- | --- |
+| [LocalCinema-TV-v1.0.1.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-TV-v1.0.1.apk) | `e488b77979e1ffbdb4db1fe8a4266bff98a7f905fe2addba96b06ee66e688ee2` |
+| [LocalCinema-Manager-Phone-v1.0.1.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-Manager-Phone-v1.0.1.apk) | `23606bf8ead823d376bed0ff3065275d7a914b32c94194202607e1fd3651c85b` |
+
+[Checksum file / ملف البصمات](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/checksums.txt)
+
+## Features / الميزات
+
+- Play local, USB and SMB libraries with Media3 or Nova. Both players support independent dual subtitles, eleven bundled fonts, imported fonts, smart search and season ZIP subtitle packs.
+- TV Favorites, Watchlist and Watched sync with Trakt. The phone companion supports QR pairing, remote navigation, casting and TV settings management.
+- يدعم تطبيق التلفاز المكتبات المحلية وUSB وSMB، والترجمة المزدوجة المستقلة، و11 خطاً مدمجاً، والبحث التلقائي وباكجات ترجمة المواسم.
+- تتزامن المفضلة وقائمة المشاهدة وتمت المشاهدة مع Trakt. يدعم تطبيق الهاتف الاقتران عبر QR والريموت وبث الوسائط وإدارة إعدادات التلفاز.
 
 ## Source and development
 

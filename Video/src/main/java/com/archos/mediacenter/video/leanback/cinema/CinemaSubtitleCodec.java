@@ -1,10 +1,14 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
 import android.content.Context;
+import android.net.Uri;
+
+import com.archos.filecorelibrary.FileEditorFactory;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,12 +29,56 @@ import java.util.zip.GZIPInputStream;
  * content format sniffer, and local cache writer for cast and remote subtitles.
  */
 public final class CinemaSubtitleCodec {
+    public static final String EXTRA_CACHED_SUB_PATH = "cinema_cached_sub_path";
     public record DecodedSubtitle(String ext, byte[] utf8Bytes, File cachedFile) {}
 
-    private static final int MAX_ARCHIVE_BYTES = 20 * 1024 * 1024;
-    private static final int MAX_SUBTITLE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_ARCHIVE_BYTES = 24 * 1024 * 1024;
+    private static final int MAX_SUBTITLE_BYTES = 8 * 1024 * 1024;
 
     private CinemaSubtitleCodec() {}
+
+    /**
+     * Copies any local, content, or SMB subtitle URI into a local temporary file inside {@code cacheDir}
+     * first (or reads directly if already inside {@code cacheDir}) so playback never stalls on SMB I/O.
+     */
+    public static DecodedSubtitle cacheFromUri(Context context, Uri subUri) throws Exception {
+        if (context == null || subUri == null) {
+            throw new IOException("Empty subtitle URI");
+        }
+        if ("file".equalsIgnoreCase(subUri.getScheme()) && subUri.getPath() != null) {
+            File f = new File(subUri.getPath());
+            String cacheRoot = context.getCacheDir().getCanonicalPath();
+            if (f.isFile() && f.length() > 0 && f.getCanonicalPath().startsWith(cacheRoot)) {
+                byte[] existing;
+                try (InputStream in = new FileInputStream(f)) {
+                    existing = readBounded(in, MAX_SUBTITLE_BYTES);
+                }
+                byte[] clean = decodeTextUtf8(existing);
+                String ext = sniffExtension(clean, f.getName());
+                return new DecodedSubtitle(ext, clean, f);
+            }
+        }
+        byte[] raw;
+        String scheme = subUri.getScheme();
+        if ("content".equalsIgnoreCase(scheme)) {
+            try (InputStream in = context.getContentResolver().openInputStream(subUri)) {
+                if (in == null) throw new IOException("Cannot open content subtitle stream");
+                raw = readBounded(in, MAX_ARCHIVE_BYTES);
+            }
+        } else if (scheme == null || "file".equalsIgnoreCase(scheme)) {
+            File local = new File(subUri.getPath() != null ? subUri.getPath() : subUri.toString());
+            try (InputStream in = new FileInputStream(local)) {
+                raw = readBounded(in, MAX_ARCHIVE_BYTES);
+            }
+        } else {
+            var editor = FileEditorFactory.getFileEditorForUrl(subUri, context);
+            try (InputStream in = editor != null ? editor.getInputStream() : null) {
+                if (in == null) throw new IOException("Cannot open remote subtitle stream");
+                raw = readBounded(in, MAX_ARCHIVE_BYTES);
+            }
+        }
+        return decodeAndCache(context, raw, subUri.toString());
+    }
 
     public static DecodedSubtitle downloadUnpackAndCache(Context context, String subUrl) throws Exception {
         if (context == null || subUrl == null || subUrl.isBlank()) {

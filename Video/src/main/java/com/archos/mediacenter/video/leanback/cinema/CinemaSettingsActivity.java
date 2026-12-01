@@ -1,5 +1,6 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
+import com.meedx.updates.ProjectLicenses;
 import com.meedx.updates.ProjectLinks;
 
 import com.meedx.providers.OpenMetadata;
@@ -31,6 +32,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private String persistedFocusKey;
     private int persistedFocusIndex = -1;
     private int persistedScrollY = -1;
+    private static final String EXTRA_REMOTE_SETTINGS = "local_cinema_remote_settings";
     private static final String PREF_SETTINGS_PAGE = "cinema_settings_last_page";
     private static final String PREF_SETTINGS_KEY = "cinema_settings_last_key";
     private static final String PREF_SETTINGS_INDEX = "cinema_settings_last_index";
@@ -55,7 +57,17 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         androidx.core.content.ContextCompat.registerReceiver(this, syncReceiver,
                 settingsSyncActions(),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
-        restorePersistedSettingsPage();
+        if (state == null && getIntent().getBooleanExtra(EXTRA_REMOTE_SETTINGS, false)) {
+            seedParentBreadcrumbsFor("remote");
+            remoteSettings();
+        } else {
+            restorePersistedSettingsPage();
+        }
+    }
+
+    static void openRemoteSettings(android.app.Activity activity) {
+        activity.startActivity(new Intent(activity, CinemaSettingsActivity.class)
+                .putExtra(EXTRA_REMOTE_SETTINGS, true));
     }
 
     private void seedParentBreadcrumbsFor(String pageId) {
@@ -94,10 +106,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 savedFocusKeys.putIfAbsent("root", focusKey(l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync")));
             }
             case "system" -> savedFocusKeys.putIfAbsent("root", focusKey(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates")));
-            case "about" -> {
-                savedFocusKeys.putIfAbsent("system", focusKey(getString(R.string.cinema_about_licenses)));
-                savedFocusKeys.putIfAbsent("root", focusKey(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates")));
-            }
+            case "about" -> savedFocusKeys.putIfAbsent("root", focusKey(getString(R.string.cinema_about_licenses)));
             case "network" -> {
                 savedFocusKeys.putIfAbsent("system", focusKey(getString(com.archos.mediacenter.video.R.string.cinema_network)));
                 savedFocusKeys.putIfAbsent("root", focusKey(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates")));
@@ -372,8 +381,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         iconButton(R.drawable.cinema_ic_system,
                 l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates"),
                 com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME)
-                        + l(" · التحديثات · معالج الصلاحيات · التراخيص", " · Updates · Permissions Wizard · Licenses"),
+                        + l(" · التحديثات · معالج الصلاحيات", " · Updates · Permissions Wizard"),
                 this::systemGroup);
+        iconButton(R.drawable.cinema_ic_shield, getString(R.string.cinema_about_licenses),
+                l("الإصدار والمطوّر وتراخيص المكوّنات", "Version, developer and component licenses"),
+                this::aboutLicenses);
     }
 
     private void storageAndCachePage() {
@@ -592,6 +604,17 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void playbackAudioGroup(){
         currentPageId="playback_audio";homePage=false;backTarget=this::showRoot;currentRender=this::playbackAudioGroup;
         page(l("التشغيل والصوت والترجمة", "Playback, Audio & Subtitles"));
+        String engineTitle = l("محرّك التشغيل", "Playback Engine");
+        String[] engines = {l("Media3 (المشغّل الحديث — موصى به)", "Media3 (Modern Engine — Recommended)"),
+                l("المشغّل التقليدي", "Legacy Player")};
+        int selected = CinemaEngineBoundary.usesMedia3(this) ? 0 : 1;
+        iconButton(R.drawable.cinema_play_movie, engineTitle, engines[selected], () ->
+                CinemaUi.dialog(this).setTitle(engineTitle).setSingleChoiceItems(engines, selected, (dialog, index) -> {
+                    CinemaEngineBoundary.setPlaybackEngine(this, index == 0);
+                    CinemaLinkServer.notifyTvSettingsMutated(this);
+                    dialog.dismiss();
+                    playbackAudioGroup();
+                }).show());
         iconButton(R.drawable.cinema_ic_audio, getString(R.string.addon_preferred_audio),
                 CinemaPreferredAudio.label(this), () -> CinemaPreferredAudio.choose(this, this::playbackAudioGroup));
         iconButton(R.drawable.cinema_ic_audio, getString(com.archos.mediacenter.video.R.string.cinema_cinema_engine),
@@ -750,7 +773,6 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void systemGroup(){
         currentPageId="system";homePage=false;backTarget=this::showRoot;currentRender=this::systemGroup;
         page(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates"));
-        note("Local Cinema · Android TV\nMEEDX\n"+com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME));
         iconButton(R.drawable.cinema_ic_updates,
                 l("التحديثات ومعلومات الإصدار", "Updates & Version"),
                 com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME),
@@ -761,21 +783,25 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 "Permissions & Services Wizard"),
                 l("التحقق من إدارة الملفات والبطارية والوصول وحماية TCL وADB المحلي", "Verify All Files Access, Battery, Accessibility, TCL & Local ADB"),
                 () -> TvPermissionsWizardDialog.show(this));
-        iconButton(R.drawable.cinema_ic_system, getString(R.string.cinema_about_licenses),
-                getString(R.string.cinema_open_source_free), this::aboutLicenses);
     }
 
     private void aboutLicenses() {
         homePage = false;
-        backTarget = this::systemGroup;
+        backTarget = this::showRoot;
         currentPageId = "about";
         currentRender = this::aboutLicenses;
         page(getString(R.string.cinema_about_licenses));
-        note(getString(R.string.cinema_open_source_free));
+        note("Local Cinema · " + com.meedx.updates.AppUpdates.displayVersion(
+                "v" + com.archos.mediacenter.video.BuildConfig.VERSION_NAME));
+        note(l("مشغّل Android TV للأفلام والمسلسلات والموسيقى من مكتباتك المحلية والشبكية. من تطوير MEEDX.",
+                "An Android TV player for movies, series and music from your local and network libraries. Developed by MEEDX."));
+        iconButton(R.drawable.cinema_ic_shield, getString(R.string.cinema_third_party_licenses),
+                l("المكتبات المفتوحة المصدر والخطوط المدمجة", "Open-source libraries and bundled fonts"),
+                () -> ProjectLicenses.show(this, true, arabic(this), R.string.cinema_project_link_unavailable));
         iconButton(R.drawable.cinema_ic_system, getString(R.string.cinema_source_code), "GitHub",
                 () -> ProjectLinks.open(this, ProjectLinks.SOURCE, R.string.cinema_project_link_unavailable));
-        iconButton(R.drawable.cinema_ic_shield, getString(R.string.cinema_third_party_licenses), "THIRD_PARTY.md",
-                () -> ProjectLinks.open(this, ProjectLinks.LICENSES, R.string.cinema_project_link_unavailable));
+        iconButton(R.drawable.cinema_network, l("موقع المشروع", "Project website"), "meedx.pages.dev",
+                () -> ProjectLinks.open(this, ProjectLinks.WEBSITE, R.string.cinema_project_link_unavailable));
     }
 
     private void networkPage(){
@@ -1261,6 +1287,10 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 () -> openRemoteSystemSettings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
         localAdbPermissionRow();
         iconButton(R.drawable.cinema_ic_remote,
+                l("حالة الريموت الهجين واختباره", "Hybrid Remote Status & Test"),
+                l("حالة خادم الريموت وADB وخدمة الوصول", "Remote server, ADB and Accessibility status"),
+                () -> TvRemotePermissionKeeper.showRemoteManagerDialog(this, this::refreshRemoteSettings));
+        iconButton(R.drawable.cinema_ic_remote,
                 getString(com.archos.mediacenter.video.R.string.cinema_enable_remote_keyboard_bridge),
                 l("السماح بالكتابة من كيبورد الهاتف داخل الشاشة", "Allow typing from Phone keyboard onto TV"),
                 () -> openRemoteSystemSettings(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS));
@@ -1277,11 +1307,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 l("يتيح التحكم الكامل بالنظام والتطبيقات الخارجية مثل SmartTube واللانشر، وإبقاء صلاحيات الريموت مفعّلة تلقائياً بعد التحديثات.",
                         "Enables full system & external app control (SmartTube, custom launchers) and keeps remote permissions enabled after updates."),
                 adbOk,
-                () -> TvRemotePermissionKeeper.showRemoteManagerDialog(this, () -> {
-                    if (currentRender != null && !isFinishing() && !isDestroyed()) {
-                        runOnUiThread(currentRender);
-                    }
-                }));
+                () -> TvRemotePermissionKeeper.connectLocalAdb(this, this::refreshRemoteSettings));
+    }
+
+    private void refreshRemoteSettings() {
+        if ("remote".equals(currentPageId) && !isFinishing() && !isDestroyed()) remoteSettings();
     }
 
     private void otherTvProtectionButton() {

@@ -174,6 +174,19 @@ public final class CinemaPreferredAudio {
         return false;
     }
 
+    public record Track(String label, boolean active, Runnable select) {}
+
+    public static void showTracks(Context context, List<Track> tracks, Runnable onPriorityChanged) {
+        List<String> labels = new ArrayList<>();
+        for (Track track : tracks) labels.add((track.active() ? "✓  " : "") + track.label());
+        labels.add(context.getString(R.string.cinema_pref_audio_lang) + " · " + label(context));
+        CinemaUi.dialog(context).setTitle(context.getString(R.string.cinema_audio_tracks))
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    if (index == tracks.size()) choose(context, onPriorityChanged);
+                    else tracks.get(index).select().run();
+                }).setNegativeButton(CinemaUi.label(context, "إغلاق", "Close"), null).show();
+    }
+
     /** Interactive TV dialog allowing users to order audio languages sequentially (1, 2, 3...), add, or remove. */
     public static void choose(Context context, Runnable onChange) {
         var ordered = new ArrayList<>(priorityList(context));

@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.MalformedURLException;
 import java.net.UnknownHostException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
 
 import jcifs.smb.SmbException;
 import jcifs.smb.SmbFile;
@@ -84,9 +86,22 @@ public class JcifsFileEditor extends FileEditor{
         return new SmbFileOutputStream(getSmbFile(mUri).smbFile);
     }
     @Override public OutputStream getOutputStreamExclusive() throws Exception {
-        return getSmbFile(mUri).smbFile.openOutputStream(false,
-                jcifs.SmbConstants.O_WRONLY | jcifs.SmbConstants.O_CREAT | jcifs.SmbConstants.O_EXCL,
-                jcifs.SmbConstants.FILE_WRITE_DATA, jcifs.SmbConstants.FILE_SHARE_READ);
+        try {
+            return getSmbFile(mUri).smbFile.openOutputStream(false,
+                    jcifs.SmbConstants.O_WRONLY | jcifs.SmbConstants.O_CREAT | jcifs.SmbConstants.O_EXCL,
+                    jcifs.SmbConstants.FILE_WRITE_DATA, jcifs.SmbConstants.FILE_SHARE_READ);
+        } catch (SmbException failure) {
+            switch (failure.getNtStatus()) {
+                case jcifs.smb.NtStatus.NT_STATUS_OBJECT_NAME_COLLISION:
+                    throw (FileAlreadyExistsException) new FileAlreadyExistsException(mUri.getLastPathSegment())
+                            .initCause(failure);
+                case jcifs.smb.NtStatus.NT_STATUS_OBJECT_PATH_NOT_FOUND:
+                    throw (NoSuchFileException) new NoSuchFileException(mUri.getLastPathSegment())
+                            .initCause(failure);
+                default:
+                    throw failure;
+            }
+        }
     }
 
     @Override

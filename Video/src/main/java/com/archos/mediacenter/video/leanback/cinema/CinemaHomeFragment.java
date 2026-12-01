@@ -254,7 +254,9 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         String cachedPosterKey;
         String cachedCardTitle;
         String cachedEpisodeTag;
+        String collectionTitle;
         boolean cachedWatched;
+        boolean cachedFavorite;
         int cachedProgressWidth = -1;
         Item(Base value, Uri background) { this(value, background, null, 0L); }
         Item(Base value, Uri background, CinemaWatchStore.StreamEntry stream) { this(value, background, stream, 0L); }
@@ -974,8 +976,9 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         t.setSingleLine(true); t.setPadding(dp(c,10),0,dp(c,8),0); iconOnly(t);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(c,4);rail.addView(t,p);
         t.setMinimumHeight(dp(c,CinemaTokens.RAIL_ROW_HEIGHT));
-        int image=switch(icon){case "⚙"->com.archos.mediacenter.video.R.drawable.ic_cog_outline;case "⌂"->com.archos.mediacenter.video.R.drawable.cinema_home;case "⌕"->com.archos.mediacenter.video.R.drawable.cinema_search;case "♡"->com.archos.mediacenter.video.R.drawable.cinema_watchlist;case "✓"->com.archos.mediacenter.video.R.drawable.cinema_check;case "⟳"->com.archos.mediacenter.video.R.drawable.ic_menu_refresh;case "▯"->com.archos.mediacenter.video.R.drawable.ic_tablet_cellphone;case "▤"->com.archos.mediacenter.video.R.drawable.cinema_network;default->com.archos.mediacenter.video.R.drawable.cinema_folder;};
-        CinemaUi.icon(t,image);navigationLabel(t,name,expanded);
+        int image=switch(icon){case "⚙"->com.archos.mediacenter.video.R.drawable.ic_cog_outline;case "⌂"->com.archos.mediacenter.video.R.drawable.cinema_home;case "⌕"->com.archos.mediacenter.video.R.drawable.cinema_search;case "♡"->com.archos.mediacenter.video.R.drawable.cinema_watchlist;case "✓"->com.archos.mediacenter.video.R.drawable.cinema_check;case "▯"->com.archos.mediacenter.video.R.drawable.ic_tablet_cellphone;case "▤"->com.archos.mediacenter.video.R.drawable.cinema_network;default->com.archos.mediacenter.video.R.drawable.cinema_folder;};
+        CinemaUi.icon(t,"♥".equals(icon) ? com.archos.mediacenter.video.R.drawable.cinema_heart : image);
+        navigationLabel(t,name,expanded);
         t.setContentDescription(name);t.setOnClickListener(v->action.run());
         if(longAction!=null){t.setLongClickable(true);t.setOnLongClickListener(v->{longAction.run();return true;});}
         t.setOnKeyListener((v,k,e)->{
@@ -998,42 +1001,6 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         });
         return t;
     }
-    private void syncTraktFromSidebar() {
-        Context c = getContext();
-        if (c == null) return;
-        Context app = c.getApplicationContext();
-        if (!com.meedx.providers.TraktSyncClient.isConnected(app)) {
-            Toast.makeText(c, label(c, "اربط حساب Trakt من الهاتف أو الإعدادات أولاً",
-                    "Connect your Trakt account in Phone TV Hub or Settings first"), Toast.LENGTH_LONG).show();
-            return;
-        }
-        Toast.makeText(c, label(c, "جارٍ تحديث ومزامنة Trakt...", "Syncing Trakt database..."), Toast.LENGTH_SHORT).show();
-        io.execute(() -> {
-            String statusMsg;
-            boolean ok = false;
-            try {
-                int count = CinemaWatchStore.syncWithTrakt(app);
-                ok = true;
-                statusMsg = label(app, "تمت مزامنة Trakt: ", "Trakt sync complete: ") + count;
-            } catch (Exception e) {
-                statusMsg = label(app, "فشلت مزامنة Trakt: ", "Trakt sync failed: ") + e.getMessage();
-            }
-            String finalMsg = statusMsg;
-            boolean refreshUi = ok;
-            handler.post(() -> {
-                if (!isAdded() || root == null) return;
-                Toast.makeText(requireContext(), finalMsg, Toast.LENGTH_SHORT).show();
-                if (refreshUi) {
-                    LoaderManager.getInstance(this).restartLoader(1, null, this);
-                    LoaderManager.getInstance(this).restartLoader(2, null, this);
-                    LoaderManager.getInstance(this).restartLoader(3, null, this);
-                    LoaderManager.getInstance(this).restartLoader(4, null, this);
-                    renderRows();
-                }
-            });
-        });
-    }
-
     public static void triggerDirectScan(Context context) {
         if(context==null)return;
         CinemaLibraryScan.start(context);
@@ -1173,8 +1140,9 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             }
             Uri srcUri = source.getUri();
             boolean isShareRoot = srcUri != null && srcUri.getPathSegments().size() <= 1;
+            boolean container = srcUri != null && "libraries".equalsIgnoreCase(srcUri.getLastPathSegment());
             boolean expandSubfolders = !subfolders.isEmpty()
-                    && (isShareRoot || (subfolders.size() >= 2 && hasNamedSection));
+                    && (container || isShareRoot || (subfolders.size() >= 2 && hasNamedSection));
 
             if (expandSubfolders) {
                 List<SubFolderStats> orderedSubs = new ArrayList<>(subfolders.values());
@@ -1193,7 +1161,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                     groupedDisplayName.putIfAbsent(groupKey, folderName);
                     groupedMobile.putIfAbsent(groupKey, false);
                 }
-                if (hasDirectRootFiles) {
+                if (hasDirectRootFiles && !container) {
                     String rawName = source.getName() == null || source.getName().isBlank()
                             ? FileUtilsNameFallback(source.getUri()) : source.getName().trim();
                     String groupKey = "sec:" + rawName.trim().toLowerCase(Locale.ROOT);
@@ -1203,7 +1171,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                     groupedDisplayName.putIfAbsent(groupKey, rawName);
                     groupedMobile.putIfAbsent(groupKey, false);
                 }
-            } else {
+            } else if (!container) {
                 String rawName = source.getName() == null || source.getName().isBlank()
                         ? FileUtilsNameFallback(source.getUri()) : source.getName().trim();
                 int cat = classifyLibraryCategory(rawName, prefix);
@@ -1277,8 +1245,9 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                     searchTile=nav("⌕",c.getString(com.archos.mediacenter.video.R.string.cinema_search),()->{},null);
                     searchTile.setOnClickListener(v->showSearchMenu(v));
                     nav("♡",c.getString(com.archos.mediacenter.video.R.string.cinema_watchlist),()->startActivity(new Intent(requireContext(),CinemaWatchlistActivity.class)),null);
+                    nav("♥",label(c,"المفضلة","Favorites"),()->startActivity(new Intent(requireContext(),CinemaWatchlistActivity.class)
+                            .putExtra(CinemaWatchlistActivity.EXTRA_FAVORITES,true)),null);
                     nav("✓",c.getString(com.archos.mediacenter.video.R.string.cinema_watched),()->startActivity(new Intent(requireContext(),CinemaWatchlistActivity.class).putExtra(CinemaWatchlistActivity.EXTRA_WATCHED,true)),null);
-                    nav("⟳",label(c,"مزامنة Trakt","Sync Trakt"),this::syncTraktFromSidebar,null);
                     com.meedx.providers.OpenTrailersProvider.prefetchDailyIfNeeded(c, MetadataLanguage.resolve(c).startsWith("ar"));
 
                     librariesTile=nav("▣",c.getString(com.archos.mediacenter.video.R.string.cinema_libraries),()->{},null);
@@ -1428,7 +1397,25 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                 context.getString(com.archos.mediacenter.video.R.string.cinema_scan_all),
                 label(context, "فحص وتحديث جميع مجلدات المكتبة الآن", "Scan and refresh all library folders now"),
                 () -> triggerDirectScan(context)));
+        java.util.Set<String> shownFolders = new java.util.HashSet<>();
         for (NetworkShortcut source : sources) {
+            Uri parent = source.getUri();
+            if (parent != null && "libraries".equalsIgnoreCase(parent.getLastPathSegment())) {
+                String prefix = libraryPrefix(context, parent);
+                if (prefix != null) for (LibraryRow row : libraryRows.values()) {
+                    Uri child = parent.buildUpon().appendPath(row.name()).build();
+                    boolean belongs = row.prefixes().stream().anyMatch(path -> path.startsWith(prefix)
+                            || path.startsWith(Uri.decode(prefix)));
+                    if (belongs && shownFolders.add(child.normalizeScheme().toString())) {
+                        actions.add(new CinemaActionMenu.Action(com.archos.mediacenter.video.R.drawable.cinema_folder, row.name(), "",
+                                () -> startActivity(new Intent(context, CinemaNetworkActivity.class)
+                                        .putExtra(CinemaNetworkActivity.EXTRA_BROWSE_URI, child.toString())
+                                        .putExtra(CinemaNetworkActivity.EXTRA_BROWSE_NAME, row.name()))));
+                    }
+                }
+                continue;
+            }
+            if (parent != null && !shownFolders.add(parent.normalizeScheme().toString())) continue;
             boolean mobile = isMobileLibraryShortcut(source);
             int folderIcon = mobile
                     ? com.archos.mediacenter.video.R.drawable.ic_tablet_cellphone
@@ -1503,6 +1490,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             }
             if (CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED.equals(intent.getAction())) {
                 restartActiveLoaders();
+                refreshDiscoverBadges(context);
                 return;
             }
             CinemaLibraryScan.bumpStateEpoch();
@@ -1514,8 +1502,13 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         return (CinemaMediaTime.stateEpoch() * 31L) ^ CinemaWatchStore.stateEpoch();
     }
 
+    private boolean resumedForTrakt;
+
     @Override public void onResume() {
         super.onResume();
+        if (resumedForTrakt) CinemaWatchStore.syncTraktOnReturn(requireContext());
+        resumedForTrakt = true;
+        refreshDiscoverBadges(requireContext());
         var libraryChanges = new android.content.IntentFilter(CinemaLinkServer.MOBILE_LIBRARY_CHANGED);
         libraryChanges.addAction(CinemaLibraryScan.ACTION_CHANGED);
         libraryChanges.addAction(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED);
@@ -1605,7 +1598,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         }
     }
     @Override public void onPause(){saveHomeFocusState();lastObservedWatchEpoch=computeWatchEpoch();videoStoreDirtyWhilePaused=false;CinemaLibraryScan.stopWatching();requireContext().unregisterReceiver(mobileLibraries);closeLibraries();try{requireContext().unregisterReceiver(scanReceiver);}catch(Exception ignored){}handler.removeCallbacks(tick);handler.removeCallbacks(tileLedTick);handler.removeCallbacks(refreshDiscover);super.onPause();}
-    @Override public void onDestroyView(){if(videoStoreObserver!=null){try{requireContext().getApplicationContext().getContentResolver().unregisterContentObserver(videoStoreObserver);}catch(Exception ignored){}videoStoreObserver=null;}closeLibraries();generation++;viewGeneration++;rowLoadTokens.clear();pending=null;handler.removeCallbacksAndMessages(null);if(artworkTask!=null)artworkTask.cancel(true);for(java.util.concurrent.Future<?> task:posterTasks.values())task.cancel(true);posterTasks.clear();if(railAnimation!=null)railAnimation.cancel();Picasso.get().cancelRequest(backdrop);Picasso.get().cancelRequest(logo);tileNetworkLed=null;tileQrLed=null;tileRemoteLed=null;tileAddonsLed=null;otherRemoteCard=null;otherDescription=null;root=null;weatherWidget=null;super.onDestroyView();}
+    @Override public void onDestroyView(){discoverBadgeRows.clear();if(videoStoreObserver!=null){try{requireContext().getApplicationContext().getContentResolver().unregisterContentObserver(videoStoreObserver);}catch(Exception ignored){}videoStoreObserver=null;}closeLibraries();generation++;viewGeneration++;rowLoadTokens.clear();pending=null;handler.removeCallbacksAndMessages(null);if(artworkTask!=null)artworkTask.cancel(true);for(java.util.concurrent.Future<?> task:posterTasks.values())task.cancel(true);posterTasks.clear();if(railAnimation!=null)railAnimation.cancel();Picasso.get().cancelRequest(backdrop);Picasso.get().cancelRequest(logo);tileNetworkLed=null;tileQrLed=null;tileRemoteLed=null;tileAddonsLed=null;otherRemoteCard=null;otherDescription=null;root=null;weatherWidget=null;super.onDestroyView();}
     @Override public void onDestroy(){io.shutdownNow();posterIo.shutdownNow();rowDiffIo.shutdownNow();watchActionIo.shutdownNow();super.onDestroy();}
     private final Map<String, Item> relocatedShows = new java.util.LinkedHashMap<>();
 
@@ -1958,14 +1951,11 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             } else if (loaderId == 6) {
                 for (var s : CinemaWatchStore.listWatchedStreams(app)) {
                     Uri u = Uri.parse(s.streamUri());
-                    var v = new com.archos.mediacenter.video.browser.adapters.object.NonIndexedVideo(u, u, s.title(), null);
-                    String sNorm = CinemaWatchStore.normalizeTitle(s.title());
-                    if (!sNorm.isEmpty()) seenKeys.add("norm:" + sNorm);
+                    var v = new com.archos.mediacenter.video.browser.adapters.object.NonIndexedVideo(u, u,
+                            CinemaCollections.from(s).title(), null);
                     items.add(new Item(v, null, s));
                 }
                 for (var ti : CinemaWatchStore.listTraktItems(app, "watched")) {
-                    String sNorm = CinemaWatchStore.normalizeTitle(ti.title());
-                    if (!sNorm.isEmpty() && !seenKeys.add("norm:" + sNorm)) continue;
                     String vPath = "trakt://" + ti.listType() + "/" + Uri.encode(ti.itemKey());
                     long synthId = 900_000_000L + (java.util.UUID.nameUUIDFromBytes(
                             vPath.getBytes(java.nio.charset.StandardCharsets.UTF_8)).getMostSignificantBits() & ((1L << 52) - 1));
@@ -1986,6 +1976,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                 }
             }
 
+            if (loaderId == 6) mergeWatchedRow(app, items);
             List<Item> sortedItems = loaderId != 1 ? applyRowSortWithApp(loaderId, items, app, lang, arabicMode) : items;
             for (Item it : sortedItems) {
                 populateCachedItemFields(it, app, lang, arabicMode, uiArabic, cardWidth);
@@ -2246,6 +2237,16 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
     private String discoverLanguage;
     private final Runnable refreshDiscover=this::loadDiscover;
     private final List<LinearLayout> discoverStrips=new ArrayList<>();
+    private record DiscoverBadge(CinemaCollections.Media media, CinemaCollections.Badges badges) {}
+    private final Map<LinearLayout, List<DiscoverBadge>> discoverBadgeRows = new java.util.WeakHashMap<>();
+
+    private void refreshDiscoverBadges(Context context) {
+        if (discoverBadgeRows.isEmpty()) return;
+        var snapshot = CinemaCollections.snapshot(context);
+        for (var row : discoverBadgeRows.values()) for (var badge : row) {
+            badge.badges().bind(snapshot.watched(badge.media()), snapshot.favorite(badge.media()));
+        }
+    }
     private final List<View> discoverGroups=new ArrayList<>();
     private void prepareDiscoverGroups(Context c, boolean rtl, int rowEdgePad){
         discoverStrips.clear();discoverGroups.clear();
@@ -2338,6 +2339,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
     }
     private void fillStrip(int s,List<com.meedx.providers.OpenTrailersProvider.TrailerItem> entries,boolean wide){
         LinearLayout strip=discoverStrips.get(s);strip.removeAllViews();
+        discoverBadgeRows.remove(strip);
         boolean sectionEnabled = HomePreferences.isSectionVisible(prefs, HomePreferences.trailerSectionKey(s));
         boolean show = sectionEnabled && entries != null && !entries.isEmpty();
         discoverGroups.get(s).setVisibility(show ? View.VISIBLE : View.GONE);
@@ -2372,12 +2374,15 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             String source=!entry.thumbnailUrl.isEmpty()?entry.thumbnailUrl:(!entry.backdropUrl.isEmpty()?entry.backdropUrl:null);
             if(source!=null)Picasso.get().load(source).resize(w,h).centerCrop().into(image);
             TextView play=text(c,18,true);play.setText("▶");play.setGravity(Gravity.CENTER);play.setBackground(rounded(0x99000000,dp(c,18),0));card.addView(play,new FrameLayout.LayoutParams(dp(c,36),dp(c,36),Gravity.CENTER));
-            TextView typeBadge=text(c,9,true);
-            typeBadge.setText("series".equalsIgnoreCase(entry.mediaType)?label(c,"مسلسل","SERIES"):label(c,"فيلم","MOVIE"));
-            typeBadge.setTextColor(0xffffffff);typeBadge.setPadding(dp(c,6),dp(c,2),dp(c,6),dp(c,2));
-            typeBadge.setBackground(rounded(0xb8101113,dp(c,4),0));
-            FrameLayout.LayoutParams tbLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
-            tbLp.setMargins(dp(c,6),dp(c,6),0,0);card.addView(typeBadge,tbLp);
+            CinemaCollections.attachPosterLabel(c, card, "series".equalsIgnoreCase(entry.mediaType)
+                    ? label(c, "مسلسل", "SERIES") : label(c, "فيلم", "MOVIE"));
+            int year = 0;
+            try { year = Integer.parseInt(entry.year); } catch (NumberFormatException ignored) {}
+            var media = new CinemaCollections.Media(entry.mediaType, entry.title, year, entry.imdbId, 0L, 0L, 0, 0);
+            var badges = CinemaCollections.attachBadges(c, card);
+            var snapshot = CinemaCollections.snapshot(c);
+            badges.bind(snapshot.watched(media), snapshot.favorite(media));
+            discoverBadgeRows.computeIfAbsent(strip, ignored -> new ArrayList<>()).add(new DiscoverBadge(media, badges));
             column.addView(card,new LinearLayout.LayoutParams(w,h));
             TextView captionTitle=text(c,12,true);captionTitle.setGravity(Gravity.START);captionTitle.setSingleLine(true);captionTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);captionTitle.setPadding(dp(c,2),0,dp(c,2),0);captionTitle.setText(entry.title);
             LinearLayout.LayoutParams titleLp=new LinearLayout.LayoutParams(w,-2);titleLp.topMargin=dp(c,8);column.addView(captionTitle,titleLp);
@@ -3289,16 +3294,52 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                 if (ov != null) return ov;
             }
         }
-        if(item.stream!=null)return item.stream.watched();
+        Context context = getContext();
+        boolean syncedWatched = context != null && CinemaCollections.snapshot(context).watched(collectionMedia(context, item));
+        if(item.stream!=null)return item.stream.watched() || syncedWatched;
         if(item.trakt!=null&&"watched".equals(item.trakt.listType()))return true;
         if(item.value instanceof Video v){
             long res=CinemaMediaTime.knownResume(v.getId(),v.getFilePath(),v.getResumeMs());
-            return v.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(res);
+            return v.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(res) || syncedWatched;
         }
         if(item.value instanceof Tvshow s){
-            return s.isWatched();
+            return s.isWatched() || syncedWatched;
         }
-        return false;
+        return syncedWatched;
+    }
+
+    private static CinemaCollections.Media collectionMedia(Context context, Item item) {
+        if (item.trakt != null) return CinemaCollections.from(item.trakt);
+        if (item.stream != null) return CinemaCollections.from(item.stream);
+        return CinemaCollections.from(context, item.value);
+    }
+
+    private static void mergeWatchedRow(Context context, List<Item> items) {
+        List<Item> unique = new ArrayList<>();
+        List<CinemaCollections.Media> identities = new ArrayList<>();
+        for (Item item : items) {
+            var media = collectionMedia(context, item).work();
+            if (media.title().isBlank()) continue;
+            int match = -1;
+            for (int i = 0; i < identities.size(); i++) {
+                if (CinemaCollections.same(identities.get(i), media)) { match = i; break; }
+            }
+            if (match < 0) {
+                item.collectionTitle = media.title();
+                unique.add(item);
+                identities.add(media);
+            } else if (item.trakt != null) {
+                unique.get(match).collectionTitle = media.title();
+                identities.set(match, CinemaCollections.combine(media, identities.get(match)));
+            }
+        }
+        items.clear();
+        items.addAll(unique);
+    }
+
+    private boolean isItemFavorite(Item item) {
+        Context context = getContext();
+        return context != null && CinemaCollections.snapshot(context).favorite(collectionMedia(context, item));
     }
     private void itemContextMenu(int rowId,Item item){
         if (item.value instanceof Video tvVid && tvVid.getFilePath() != null && tvVid.getFilePath().startsWith("trakt://")) {
@@ -3607,6 +3648,8 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                     ? art.title() : CinemaPosters.cleanDisplayTitle(item.value, arabicMode);
         }
         item.cachedWatched = isItemWatched(item);
+        if (item.collectionTitle != null) item.cachedCardTitle = item.collectionTitle;
+        item.cachedFavorite = isItemFavorite(item);
         int progress = 0;
         if (item.stream != null) {
             if (!item.stream.removedFromContinue() && item.stream.durationMs() > 0 && item.stream.positionMs() > 0) {
@@ -3655,6 +3698,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                         if (!java.util.Objects.equals(a.background, b.background)) return false;
                         if (!java.util.Objects.equals(a.cachedCardTitle, b.cachedCardTitle)) return false;
                         if (a.cachedWatched != b.cachedWatched) return false;
+                        if (a.cachedFavorite != b.cachedFavorite) return false;
                         if (a.cachedProgressWidth != b.cachedProgressWidth) return false;
                         return java.util.Objects.equals(a.cachedEpisodeTag, b.cachedEpisodeTag);
                     }
@@ -4066,14 +4110,13 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             card.setBackground(rounded(0xff292929,dp(c,8),0));
             RecyclerView.LayoutParams p=new RecyclerView.LayoutParams(posterWidth(),posterHeight());p.setMarginEnd(dp(c,16));card.setLayoutParams(p);
             ImageView image=new ImageView(c);image.setScaleType(ImageView.ScaleType.CENTER_CROP);card.addView(image,new FrameLayout.LayoutParams(-1,-1));
-            TextView epBadge=text(c,11,true);epBadge.setTextColor(0xfff5d47a);epBadge.setPadding(dp(c,7),dp(c,3),dp(c,7),dp(c,3));epBadge.setBackground(rounded(0xe6101113,dp(c,6),CinemaTokens.GOLD));epBadge.setVisibility(View.GONE);
-            FrameLayout.LayoutParams epLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);epLp.topMargin=dp(c,10);epLp.leftMargin=dp(c,12);epLp.rightMargin=dp(c,12);epLp.setMarginStart(dp(c,12));epLp.setMarginEnd(dp(c,12));card.addView(epBadge,epLp);
-            TextView checkBadge=text(c,11,true);checkBadge.setText("✓");checkBadge.setTextColor(0xff101113);checkBadge.setGravity(Gravity.CENTER);checkBadge.setBackground(rounded(CinemaTokens.GOLD,dp(c,10),0));checkBadge.setVisibility(View.GONE);
-            FrameLayout.LayoutParams chkLp=new FrameLayout.LayoutParams(dp(c,20),dp(c,20),Gravity.TOP|Gravity.LEFT);chkLp.topMargin=dp(c,5);chkLp.leftMargin=dp(c,8);card.addView(checkBadge,chkLp);
+            TextView epBadge = CinemaCollections.attachPosterLabel(c, card, "");
+            epBadge.setVisibility(View.GONE);
+            CinemaCollections.Badges badges = CinemaCollections.attachBadges(c, card);
             TextView name=text(c,11,true);name.setMaxLines(2);name.setPadding(dp(c,6),dp(c,4),dp(c,6),dp(c,4));name.setBackgroundColor(0xd9202020);
             card.addView(name,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
             View progress=new View(c);progress.setBackgroundColor(CinemaTokens.GOLD);FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(0,dp(c,3),Gravity.BOTTOM);card.addView(progress,pp);
-            return new PosterHolder(card,image,name,progress,epBadge,checkBadge);
+            return new PosterHolder(card,image,name,progress,epBadge,badges);
         }
         private void bindCardState(@NonNull PosterHolder h, Item item, String title, boolean keepExistingVisibility) {
             h.name.setText(title);
@@ -4090,13 +4133,8 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             if(epTag!=null){h.epBadge.setText(epTag);h.epBadge.setVisibility(View.VISIBLE);}
             else h.epBadge.setVisibility(View.GONE);
             boolean watched = isItemWatched(item);
-            h.checkBadge.setVisibility(watched ? View.VISIBLE : View.GONE);
-            FrameLayout.LayoutParams epLp = (FrameLayout.LayoutParams) h.epBadge.getLayoutParams();
-            int episodeGravity = Gravity.TOP | (watched ? Gravity.RIGHT : Gravity.START);
-            if (epLp.gravity != episodeGravity) {
-                epLp.gravity = episodeGravity;
-                h.epBadge.setLayoutParams(epLp);
-            }
+            boolean favorite = isItemFavorite(item);
+            h.badges.bind(watched, favorite);
             h.itemView.setOnFocusChangeListener((v,focused)->{
                 setPosterFocus(v,focused);
                 if(focused){setPosterRowsShown(true);lastContentFocus=v;selectedRow=rowId;selectedKey=itemKey(item);int fPos=h.getBindingAdapterPosition();if(fPos>=0)selectedPosition=fPos;select(item);
@@ -4216,7 +4254,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
         @Override public void onViewRecycled(@NonNull PosterHolder h){Picasso.get().cancelRequest(h.image);h.itemView.animate().cancel();h.itemView.setForeground(null);h.itemView.setScaleX(1);h.itemView.setScaleY(1);super.onViewRecycled(h);}
     }
     static class PosterHolder extends RecyclerView.ViewHolder {
-        final ImageView image;final TextView name;final View progress;final TextView epBadge;final TextView checkBadge;
-        PosterHolder(View root,ImageView image,TextView name,View progress,TextView epBadge,TextView checkBadge){super(root);this.image=image;this.name=name;this.progress=progress;this.epBadge=epBadge;this.checkBadge=checkBadge;}
+        final ImageView image;final TextView name;final View progress;final TextView epBadge;final CinemaCollections.Badges badges;
+        PosterHolder(View root,ImageView image,TextView name,View progress,TextView epBadge,CinemaCollections.Badges badges){super(root);this.image=image;this.name=name;this.progress=progress;this.epBadge=epBadge;this.badges=badges;}
     }
 }

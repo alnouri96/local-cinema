@@ -415,7 +415,7 @@ public class FileUtils {
     // get sharename for a smb uri i.e. get first path after hostname
     public static String getShareName(Uri uri) {
         if (uri == null) return null;
-        List<String> pathSegments = uri.getPathSegments();
+        List<String> pathSegments = smbPathUri(uri).getPathSegments();
         if (pathSegments != null && !pathSegments.isEmpty()) {
             if (log.isDebugEnabled()) log.debug("getShareName: uri={} -> {} -> {}", uri, Arrays.toString(pathSegments.toArray()), pathSegments.get(0));
             return pathSegments.get(0);
@@ -428,9 +428,9 @@ public class FileUtils {
     // get filePath for a smb uri i.e. get all path after hostname and sharename
     public static String getFilePath(Uri uri) {
         if (uri == null) return null;
-        // need to encode uri to escape problematic caracters like '#'
-        Uri encodedUri = encodeUri(uri);
-        List<String> pathSegments = encodedUri.getPathSegments();
+        // Android decodes each encoded segment once. Re-encoding the URI here sends
+        // the literal % escapes to SMBJ instead of the file's actual name.
+        List<String> pathSegments = smbPathUri(uri).getPathSegments();
         if (pathSegments != null && !pathSegments.isEmpty()) {
             List<String> pathSegmentsWithoutFirst = pathSegments.subList(1, pathSegments.size());
             String filePath = "/" + String.join("/", pathSegmentsWithoutFirst);
@@ -439,6 +439,15 @@ public class FileUtils {
         }
         if (pathSegments != null && pathSegments.isEmpty()) return "/";
         return null;
+    }
+
+    public static Uri smbPathUri(Uri uri) {
+        // Older indexed SMB paths could contain a literal # instead of %23.
+        String fragment = uri.getEncodedFragment();
+        if (fragment == null) return uri;
+        String path = uri.getEncodedPath();
+        return uri.buildUpon().encodedPath((path == null ? "" : path)
+                + "%23" + fragment.replace("#", "%23")).fragment(null).build();
     }
 
     public static String getParentDirectoryPath(String inputPath) {

@@ -6,8 +6,8 @@ Read [../AGENTS.md](../AGENTS.md) first. This procedure covers Android builds, A
 
 - **Official Repository:** `alnouri96/local-cinema` (`main`) holds both Android source code, Git tags, and public GitHub Release APKs (`LocalCinema-TV-<tag>.apk`, `LocalCinema-Manager-Phone-<tag>.apk`, `checksums.txt`).
 - **OTA Channel:** `https://meedx.pages.dev/api/v2/version.json` (allowlist strictly restricted to `github.com/alnouri96/local-cinema` and `meedx.pages.dev`).
-- **Versioning Roadmap:** `versionCode 19` (`v1.0.0-beta.19`) is the final beta release. The next release (`versionCode 20`) will be the official stable release **`v1.0.0`** (`versionName = "1.0.0"`).
-- `CHANGELOG-CINEMA.md` holds the bilingual release history. `version.json` holds the current distribution metadata.
+- **Current stable release** · `v1.0.1` (`versionCode = 21`). The first stable release was `v1.0.0` (`versionCode = 20`).
+- `CHANGELOG.md` holds the bilingual stable release history. `version.json` holds the current distribution metadata.
 - `releases/v<version>/checksums.txt` identifies the exact published files. Keep the release signing certificate and Android package IDs stable.
 
 ## Build and stage both Android packages
@@ -48,4 +48,4 @@ gh release create $tag $tvApk $phoneApk $checksums --repo alnouri96/local-cinema
 ~~~
 
 4. In sibling `G:/MEEDX WEB`, update `src/data/catalog.json` patch notes, run `npm run sync:release`, `npm run verify -- --published`, `npm run build`, push `main`, deploy to Cloudflare Pages (`npx wrangler pages deploy dist --project-name=meedx --branch=main`), and verify live with `npm run verify -- --live`.
-5. Migrate the active patch summary from `HANDOFF.md` into `CHANGELOG-CINEMA.md`, update the published release version in `AGENTS.md` and `HANDOFF.md`, and reset the `Active Unreleased Patch` section in `HANDOFF.md` to empty.
+5. Migrate the active patch summary from `HANDOFF.md` into `CHANGELOG.md`, update the published release version in `AGENTS.md` and `HANDOFF.md`, and reset the `Active Unreleased Patch` section in `HANDOFF.md` to empty.

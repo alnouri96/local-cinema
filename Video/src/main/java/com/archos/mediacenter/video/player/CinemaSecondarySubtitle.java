@@ -11,7 +11,6 @@ import android.view.View;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import androidx.preference.PreferenceManager;
 import com.archos.filecorelibrary.FileEditorFactory;
 import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleCodec;
 import com.archos.mediacenter.video.leanback.cinema.CinemaUi;
@@ -58,7 +57,9 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     private String trackLabel = "";
     private String trackPath = "";
     private String trackLangCanon = "";
-    private CinemaSecondarySubtitle partner;
+    private com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleRenderersFactory.SecondaryTrack embedded;
+    private com.archos.filecorelibrary.StreamOverHttp embeddedProxy;
+    private java.util.List<androidx.media3.common.text.Cue> embeddedCues = List.of();
 
     CinemaSecondarySubtitle(RelativeLayout root, IntSupplier position) {
         this(root, position, false);
@@ -68,44 +69,139 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         this.context = root.getContext();
         this.position = position;
         this.primaryMode = primaryMode;
-        this.sizeSp = primaryMode ? 22f : 22f;
-        this.bottomMarginDp = primaryMode ? 36 : 24;
-        this.textColor = primaryMode ? com.meedx.providers.UnifiedSubtitleConfig.textColor(context) : 0xfffef08a;
-        this.opaqueBg = com.meedx.providers.UnifiedSubtitleConfig.opaqueBg(context);
-        this.bgOpacity = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(context);
-        this.outlineLevel = com.meedx.providers.UnifiedSubtitleConfig.outlineLevel(context);
-        this.outlineColor = com.meedx.providers.UnifiedSubtitleConfig.outlineColor(context);
         overlay = new SubtitleTextView(context);
         overlay.setId(View.generateViewId());
-        overlay.setGravity(Gravity.CENTER);
-        overlay.setTextColor(textColor);
-        overlay.setTypeface(Typeface.DEFAULT_BOLD);
+        overlay.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         overlay.setVisibility(View.GONE);
         root.addView(overlay);
-        applyAppearance();
-    }
-
-    int getOverlayId() {
-        return overlay.getId();
-    }
-
-    void setPartner(CinemaSecondarySubtitle other) {
-        this.partner = other;
-        applyAppearance();
+        refreshLayout();
     }
 
     void refreshLayout() {
-        this.opaqueBg = com.meedx.providers.UnifiedSubtitleConfig.opaqueBg(context);
-        this.bgOpacity = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(context);
-        this.outlineLevel = com.meedx.providers.UnifiedSubtitleConfig.outlineLevel(context);
-        this.outlineColor = com.meedx.providers.UnifiedSubtitleConfig.outlineColor(context);
-        if (primaryMode) this.textColor = com.meedx.providers.UnifiedSubtitleConfig.textColor(context);
+        var style = com.meedx.providers.UnifiedSubtitleConfig.appearance(context, !primaryMode);
+        sizeSp = style.size();
+        bottomMarginDp = style.vpos() / 2;
+        textColor = style.color();
+        opaqueBg = style.opaqueBg();
+        bgOpacity = style.bgOpacity();
+        outlineLevel = style.outline();
+        outlineColor = style.outlineColor();
         applyAppearance();
     }
 
     boolean hasCues() {
-        return !cues.isEmpty();
+        return embedded != null || !cues.isEmpty();
+    }
+
+    SubtitleTextView view() {
+        return overlay;
+    }
+
+    void loadEmbedded(Uri source, int ordinal, java.util.function.BooleanSupplier playing,
+                      java.util.function.DoubleSupplier speed) {
+        if (source == null) return;
+        int request = ++generation;
+        String scheme = source.getScheme();
+        if (scheme == null || List.of("file", "content", "http", "https").contains(scheme)) {
+            startEmbedded(source, ordinal, playing, speed);
+            return;
+        }
+        io.execute(() -> {
+            com.archos.filecorelibrary.StreamOverHttp proxy = null;
+            try {
+                proxy = new com.archos.filecorelibrary.StreamOverHttp(source, null, true);
+                String leaf = source.getLastPathSegment();
+                Uri url = proxy.getUri(null).buildUpon().appendPath(leaf == null ? "video" : leaf).build();
+                var ready = proxy;
+                handler.post(() -> {
+                    if (request != generation) {
+                        ready.close();
+                        return;
+                    }
+                    embeddedProxy = ready;
+                    startEmbedded(url, ordinal, playing, speed);
+                });
+            } catch (Exception failure) {
+                if (proxy != null) proxy.close();
+                handler.post(() -> { if (request == generation) embeddedFailed(); });
+            }
+        });
+    }
+
+    private void startEmbedded(Uri source, int ordinal, java.util.function.BooleanSupplier playing,
+                               java.util.function.DoubleSupplier speed) {
+        try {
+            var mediaSource = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+                    .createMediaSource(androidx.media3.common.MediaItem.fromUri(source));
+            visible = true;
+            refreshLayout();
+            embedded = new com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleRenderersFactory.SecondaryTrack(
+                    context, mediaSource, ordinal, () -> position.getAsInt(), () -> active && playing.getAsBoolean(),
+                    speed, () -> delayMs, cues -> {
+                        embeddedCues = cues;
+                        overlay.setMedia3Cues(active && visible ? cues : List.of());
+                    }, this::embeddedFailed);
+        } catch (RuntimeException failed) {
+            embeddedFailed();
+        }
+    }
+
+    private void embeddedFailed() {
+        closeEmbedded();
+        Toast.makeText(context, CinemaUi.label(context, "تعذّر تشغيل الترجمة الثانوية المدمجة",
+                "Could not play the embedded secondary subtitle"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void closeEmbedded() {
+        if (embedded != null) {
+            embedded.close();
+            embedded = null;
+        }
+        if (embeddedProxy != null) {
+            embeddedProxy.close();
+            embeddedProxy = null;
+        }
+        embeddedCues = List.of();
+    }
+
+    void loadOnline(Uri source, String title, String imdbId, int year, boolean series, int season, int episode) {
+        String language = com.meedx.providers.UnifiedSubtitleConfig.secondaryLanguage(context);
+        if (language.isBlank()) return;
+        int request = ++generation;
+        io.execute(() -> {
+            try {
+                var query = com.meedx.providers.UnifiedSubtitleEngine.resolveQuery(context, title, null, null,
+                        imdbId, 0L, year, series, season, episode, false);
+                String leaf = source == null ? title : source.getLastPathSegment();
+                var candidates = com.meedx.providers.UnifiedSubtitleEngine.search(context, query, List.of(language),
+                        com.meedx.providers.UnifiedSubtitleConfig.selectedSearchSources(context),
+                        new com.meedx.providers.UnifiedSubtitleEngine.VideoParams(leaf, 0L, "", ""));
+                for (var candidate : candidates.subList(0, Math.min(3, candidates.size()))) {
+                    try {
+                        for (var file : com.meedx.providers.UnifiedSubtitleEngine.download(context, candidate, season, episode)) {
+                            var decoded = CinemaSubtitleCodec.decodeAndCache(context, file.utf8Bytes, file.name);
+                            List<Cue> parsed = parseCues(decoded.ext(), decoded.utf8Bytes());
+                            if (parsed.isEmpty()) continue;
+                            handler.post(() -> {
+                                if (request != generation) return;
+                                cues = parsed;
+                                visible = true;
+                                shown = "";
+                                refreshLayout();
+                                schedule();
+                            });
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+            handler.post(() -> {
+                if (request == generation) Toast.makeText(context,
+                        CinemaUi.label(context, "لم يتم العثور على ترجمة ثانوية", "No secondary subtitle found"),
+                        Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     String getTrackLabel() {
@@ -133,7 +229,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     void setDelayMs(long newDelayMs) {
         delayMs = newDelayMs;
         shown = "";
-        updateCue();
+        schedule();
     }
 
     void setVideo(Uri uri) {
@@ -154,7 +250,6 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                     cues = parsed;
                     visible = true;
                     applyAppearance();
-                    if (partner != null) partner.refreshLayout();
                     schedule();
                 });
             } catch (Exception failure) {
@@ -180,7 +275,6 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                     visible = true;
                     shown = "";
                     applyAppearance();
-                    if (partner != null) partner.refreshLayout();
                     schedule();
                 });
             } catch (Exception ignored) {}
@@ -242,7 +336,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                 while (i < lines.length) {
                     String content = lines[i].trim();
                     if (content.isEmpty() || TIMING.matcher(content).find()) break;
-                    String cleaned = CinemaSubtitleText.displayText(content.replaceAll("<[^>]+>", ""))
+                    String cleaned = CinemaSubtitleText.displayText(CinemaSubtitleText.displayText(content).replaceAll("<[^>]+>", ""))
                             .replace("&amp;", "&").replace("&lt;", "<")
                             .replace("&gt;", ">").replace("&nbsp;", " ")
                             .trim();
@@ -286,7 +380,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
             if (!visible) overlay.setVisibility(View.GONE);
             return;
         }
-        long now = position.getAsInt() - delayMs;
+        long now = position.getAsInt() + delayMs;
         if (now < 0) {
             overlay.setText(null);
             overlay.setVisibility(View.GONE);
@@ -317,11 +411,13 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
 
     private void schedule() {
         handler.removeCallbacks(update);
+        if (embedded != null) overlay.setMedia3Cues(active && visible ? embeddedCues : List.of());
         if (active && !cues.isEmpty() && visible) handler.post(update);
     }
 
     void clear() {
         generation++;
+        closeEmbedded();
         cues = List.of();
         shown = "";
         delayMs = 0L;
@@ -331,83 +427,28 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         overlay.setText(null);
         overlay.setVisibility(View.GONE);
         handler.removeCallbacks(update);
-        if (partner != null) partner.refreshLayout();
     }
 
     boolean applyStyle(String action, int value) {
         if (action == null) return false;
         switch (action) {
-            case "color" -> {
-                if (primaryMode) textColor = value;
-            }
-            case "size" -> sizeSp = Math.max(12f, Math.min(48f, sizeSp + (value * 1.5f)));
-            case "position" -> bottomMarginDp = Math.max(8, Math.min(200, bottomMarginDp + (value * 2)));
-            case "background" -> opaqueBg = !opaqueBg;
-            case "bg_opacity" -> {
-                bgOpacity = value >= 0
-                        ? com.meedx.providers.UnifiedSubtitleConfig.normalizeBgOpacity(value)
-                        : com.meedx.providers.UnifiedSubtitleConfig.nextBgOpacity(bgOpacity);
-                opaqueBg = bgOpacity > 0;
-            }
-            case "outline" -> outlineLevel = value >= 0
-                    ? Math.max(0, Math.min(3, value))
-                    : com.meedx.providers.UnifiedSubtitleConfig.nextOutlineLevel(outlineLevel);
-            case "outline_color" -> {
-                outlineColor = com.meedx.providers.UnifiedSubtitleConfig.normalizeOutlineColor(value);
-                if (outlineLevel == 0) outlineLevel = 2;
-            }
             case "visible" -> visible = !visible;
             case "delay" -> delayMs += value;
             case "delay_reset" -> delayMs = 0L;
             case "reset" -> {
                 delayMs = 0L;
-                sizeSp = 22f;
-                bottomMarginDp = primaryMode ? 36 : 24;
-                textColor = primaryMode ? Color.WHITE : 0xfffef08a;
-                opaqueBg = false;
-                bgOpacity = 70;
-                outlineLevel = 0;
-                outlineColor = Color.BLACK;
                 visible = true;
             }
-            default -> {
-                return false;
-            }
+            default -> { return false; }
         }
         applyAppearance();
         shown = "";
-        updateCue();
+        schedule();
         return true;
     }
 
-    void showAppearance() {
-        var prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        CinemaUi.dialog(context).setTitle(CinemaUi.label(context, "مظهر الترجمة الثانية", "Secondary subtitle appearance"))
-                .setItems(new String[]{CinemaUi.label(context, "الحجم", "Size"), CinemaUi.label(context, "الموضع", "Position")}, (dialog, which) -> {
-                    if (which == 0) {
-                        CinemaUi.dialog(context).setTitle(CinemaUi.label(context, "الحجم", "Size"))
-                                .setItems(new String[]{"18", "22", "26", "30", "34"}, (d, n) -> {
-                                    prefs.edit().putInt("cinema_secondary_size", 18 + 4 * n).apply();
-                                    sizeSp = 18 + 4 * n;
-                                    applyAppearance();
-                                }).show();
-                    } else {
-                        CinemaUi.dialog(context).setTitle(CinemaUi.label(context, "الموضع", "Position"))
-                                .setItems(new String[]{CinemaUi.label(context, "أعلى", "Top"), CinemaUi.label(context, "وسط", "Center"), CinemaUi.label(context, "أسفل", "Bottom")}, (d, n) -> {
-                                    int mappedDualPos = n == 2 ? 0 : 1;
-                                    prefs.edit().putInt("cinema_secondary_position", n)
-                                            .putInt("pref_dual_sub_position", mappedDualPos).apply();
-                                    applyAppearance();
-                                    if (partner != null) partner.refreshLayout();
-                                }).show();
-                    }
-                }).show();
-    }
-
     private void applyAppearance() {
-        var prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        float sz = primaryMode ? sizeSp : prefs.getInt("cinema_secondary_size", Math.round(sizeSp));
-        overlay.setTextSize(sz);
+        overlay.setTextSize(sizeSp);
         overlay.setTextColor(textColor);
         overlay.setTypeface(Typeface.DEFAULT_BOLD);
         overlay.setMaxWidth(Math.max(CinemaUi.dp(context, 240),
@@ -415,44 +456,15 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         overlay.setSubtitleBackground(opaqueBg, bgOpacity);
         overlay.setOutline(outlineLevel, outlineColor);
         int inset = CinemaUi.dp(context, 24);
-        int dualPos = Math.max(0, Math.min(2, prefs.getInt("pref_dual_sub_position", 1)));
-        boolean pairedWithCastPrimary = partner != null && partner.hasCues();
-        var layout = new RelativeLayout.LayoutParams(-2, -2);
-        layout.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        if (dualPos == 0) {
-            if (primaryMode) {
-                layout.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-                layout.setMargins(inset, inset, inset, CinemaUi.dp(context, bottomMarginDp));
-            } else if (pairedWithCastPrimary && partner.getOverlayId() != View.NO_ID) {
-                layout.addRule(RelativeLayout.ABOVE, partner.getOverlayId());
-                layout.alignWithParent = true;
-                layout.setMargins(inset, inset, inset, CinemaUi.dp(context, 8));
-            } else {
-                // Native SubtitleManager renders at bottom — place secondary clearly above it without overlap
-                int nativeVpos = prefs.getInt(PlayerActivity.KEY_SUBTITLE_VPOS, 64);
-                int safeBottomDp = Math.max(132, nativeVpos + 74);
-                layout.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-                layout.setMargins(inset, inset, inset, CinemaUi.dp(context, safeBottomDp));
-            }
-        } else if (dualPos == 2 && pairedWithCastPrimary) {
-            if (primaryMode) {
-                layout.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-                layout.setMargins(inset, inset, inset, inset);
-            } else {
-                layout.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-                layout.setMargins(inset, inset, inset, CinemaUi.dp(context, bottomMarginDp));
-            }
-        } else {
-            // Default split (or native primary at bottom): secondary ALWAYS stays at TOP to prevent overlap!
-            if (primaryMode) {
-                layout.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-                layout.setMargins(inset, inset, inset, CinemaUi.dp(context, bottomMarginDp));
-            } else {
-                layout.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-                layout.setMargins(inset, CinemaUi.dp(context, 26), inset, inset);
-            }
+        int bottom = CinemaUi.dp(context, bottomMarginDp);
+        if (!(overlay.getLayoutParams() instanceof RelativeLayout.LayoutParams existing)
+                || existing.bottomMargin != bottom || existing.width != -2) {
+            var layout = new RelativeLayout.LayoutParams(-2, -2);
+            layout.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            layout.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            layout.setMargins(inset, 0, inset, bottom);
+            overlay.setLayoutParams(layout);
         }
-        overlay.setLayoutParams(layout);
         if (!visible) overlay.setVisibility(View.GONE);
     }
 

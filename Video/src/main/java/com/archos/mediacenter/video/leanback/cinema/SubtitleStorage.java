@@ -8,46 +8,429 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.net.Uri;
 import com.archos.filecorelibrary.FileEditor;
 import com.archos.filecorelibrary.FileEditorFactory;
-import com.archos.filecorelibrary.MetaFile2Factory;
+import com.archos.filecorelibrary.FileUtils;
+import com.archos.filecorelibrary.MetaFile2;
+import com.archos.mediacenter.filecoreextension.upnp2.RawListerFactoryWithUpnp;
 import com.archos.mediacenter.video.browser.subtitlesmanager.SubtitleManager;
+import com.meedx.providers.SubtitleMatch;
+import com.meedx.providers.UnifiedSubtitleConfig;
+import com.meedx.providers.UnifiedSubtitleEngine.SubtitleFile;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /** All methods perform I/O and must be called on a worker. No original video is modified. */
 public final class SubtitleStorage extends SQLiteOpenHelper {
     public record Entry(String name,byte[] bytes){}
-    public record Saved(Uri uri,boolean besideVideo){}
+    public enum Location { BESIDE_VIDEO, TV_STORAGE, CACHE, PRIVATE_FILES }
+    public record Saved(Uri uri, Location location) {
+        public boolean besideVideo() { return location == Location.BESIDE_VIDEO; }
+    }
+    public record Download(Saved current, CinemaSubtitleCodec.DecodedSubtitle decoded, int installed,
+                           int onTv, int cached, int skipped, boolean pack) {}
     private final Context context;
     public SubtitleStorage(Context c){super(c.getApplicationContext(),"cinema_subtitles.db",null,1);context=c.getApplicationContext();}
     @Override public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE subtitle_binding (media_uri TEXT PRIMARY KEY, subtitle_uri TEXT NOT NULL)");}
     @Override public void onUpgrade(SQLiteDatabase db,int old,int version){}
-    public Uri lookup(Uri video){
-        try(Cursor c=getReadableDatabase().query("subtitle_binding",new String[]{"subtitle_uri"},"media_uri=?",new String[]{video.toString()},null,null,null)){
-            return c.moveToFirst()?Uri.parse(c.getString(0)):null;
+    public Uri lookup(Uri video) {
+        Uri uri = readBinding(video);
+        if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) return uri;
+        String path = uri.getPath();
+        return path != null && new File(path).isFile() ? uri : null;
+    }
+
+    private Uri readBinding(Uri video) {
+        try (Cursor cursor = getReadableDatabase().query("subtitle_binding", new String[]{"subtitle_uri"},
+                "media_uri=?", new String[]{video.toString()}, null, null, null)) {
+            return cursor.moveToFirst() ? Uri.parse(cursor.getString(0)) : null;
         }
     }
     public static String preferenceKey(Uri video){
         try{byte[] digest=MessageDigest.getInstance("SHA-256").digest(video.toString().getBytes(StandardCharsets.UTF_8));StringBuilder key=new StringBuilder("cinema_subtitle_");for(byte b:digest)key.append(String.format(Locale.US,"%02x",b));return key.toString();}
         catch(Exception e){throw new IllegalStateException(e);}
     }
-    public void bind(Uri video,Uri subtitle){CinemaTrackChoices.clearEmbedded(context,video);ContentValues v=new ContentValues();v.put("media_uri",video.toString());v.put("subtitle_uri",subtitle.toString());getWritableDatabase().insertWithOnConflict("subtitle_binding",null,v,SQLiteDatabase.CONFLICT_REPLACE);
+    public void bind(Uri video,Uri subtitle){CinemaTrackChoices.clearEmbedded(context,video);writeBinding(video,subtitle);}
+
+    public void bindDiscovered(Uri video, Uri subtitle, BooleanSupplier current) {
+        requireCurrent(current);
+        writeBinding(video, subtitle);
+    }
+
+    private void writeBinding(Uri video,Uri subtitle){ContentValues v=new ContentValues();v.put("media_uri",video.toString());v.put("subtitle_uri",subtitle.toString());getWritableDatabase().insertWithOnConflict("subtitle_binding",null,v,SQLiteDatabase.CONFLICT_REPLACE);
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit().putString(preferenceKey(video)+"_name",subtitle.getLastPathSegment()).putBoolean(preferenceKey(video)+"_manual",false).commit();SubtitleManager.invalidateCache(video);}
+
+    private static Uri sourceFolder(Uri video) {
+        String scheme = video.getScheme();
+        if (!"file".equalsIgnoreCase(scheme) && !isSmb(video)) return null;
+        if (isSmb(video)) video = FileUtils.smbPathUri(video);
+        String path = video.getEncodedPath();
+        int slash = path == null ? -1 : path.lastIndexOf('/');
+        return slash < 0 ? null : video.buildUpon().encodedPath(path.substring(0, slash + 1))
+                .clearQuery().fragment(null).build();
+    }
+
+    static boolean isSmb(Uri uri) {
+        return uri != null && uri.getScheme() != null && uri.getScheme().toLowerCase(Locale.ROOT).startsWith("smb");
+    }
+
+    private static String stem(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    public static Uri findPreferredBesideVideo(Uri video, String language, int season, int episode) throws Exception {
+        Uri folder = video == null ? null : sourceFolder(video);
+        if (folder == null) return null;
+        List<MetaFile2> files = RawListerFactoryWithUpnp.getRawListerForUrl(folder).getFileList();
+        if (files == null) return null;
+        String videoName = videoName(video);
+        String videoStem = stem(videoName).toLowerCase(Locale.ROOT);
+        var expected = episode > 0 ? new SubtitleMatch.EpisodeNumber(season, episode)
+                : SubtitleMatch.episodeNumber(videoName, season);
+        long videos = files.stream().filter(file -> file != null && !file.isDirectory()
+                && file.getName() != null && CinemaFileOperations.isVideoName(file.getName())).count();
+        Uri best = null;
+        int bestScore = 0;
+        for (MetaFile2 file : files) {
+            if (file == null || file.isDirectory() || file.getName() == null
+                    || !file.getName().matches("(?i).*\\.(srt|ass|ssa|vtt)$")) continue;
+            String name = stem(file.getName()).toLowerCase(Locale.ROOT);
+            boolean exact = name.equals(videoStem);
+            boolean sameStem = name.startsWith(videoStem)
+                    && name.substring(videoStem.length()).matches("^[ ._-].*");
+            boolean languageMatches = matchesLanguage(file.getUri(), language);
+            var number = SubtitleMatch.episodeNumber(file.getName(), season);
+            boolean sameEpisode = expected != null && number != null && number.episode() == expected.episode()
+                    && (expected.season() < 0 || number.season() < 0 || number.season() == expected.season());
+            int score = sameStem && languageMatches ? 5 : exact ? 4
+                    : languageMatches && sameEpisode ? 3
+                    : languageMatches && expected == null && number == null && videos == 1 ? 2 : 0;
+            if (score > bestScore) {
+                bestScore = score;
+                best = file.getUri();
+            }
+        }
+        return best;
+    }
+
+    public static boolean matchesLanguage(Uri file, String language) {
+        if (file == null) return false;
+        String name = stem(file.getLastPathSegment()).toLowerCase(Locale.ROOT);
+        name = name.replaceFirst("[ ._-](?:forced|sdh|cc)$", "");
+        int delimiter = Math.max(Math.max(name.lastIndexOf('.'), name.lastIndexOf('_')),
+                Math.max(name.lastIndexOf('-'), name.lastIndexOf(' ')));
+        return language.equals(UnifiedSubtitleConfig.canonicalLangName(name.substring(delimiter + 1)));
+    }
+
+    static boolean isSeasonPack(List<SubtitleFile> files, String release, int season, int episode) {
+        if (episode <= 0) return false;
+        return (SubtitleMatch.seasonNumber(release) >= 0 && SubtitleMatch.episodeNumber(release, season) == null)
+                || files.stream().map(file -> SubtitleMatch.episodeNumber(file.archivePath, season))
+                        .filter(java.util.Objects::nonNull).distinct().limit(2).count() > 1;
+    }
+
+    static SubtitleFile bestEpisodeFile(List<SubtitleFile> files, String videoName, String release,
+                                        int season, int episode) {
+        if (files.isEmpty()) return null;
+        if (episode <= 0) return files.get(0);
+        SubtitleFile best = null;
+        int score = Integer.MIN_VALUE;
+        for (SubtitleFile file : files) {
+            var number = SubtitleMatch.episodeNumber(file.archivePath, season);
+            if (number == null || (season >= 0 && number.season() >= 0 && number.season() != season)
+                    || number.episode() != episode) continue;
+            int rank = SubtitleMatch.rank(videoName, file.name, true, season, episode,
+                    null, null, null, null, 0, 0).score();
+            if (rank > score) {
+                best = file;
+                score = rank;
+            }
+        }
+        if (best != null || files.size() != 1 || isSeasonPack(files, release, season, episode)) return best;
+        SubtitleFile only = files.get(0);
+        var releaseNumber = SubtitleMatch.episodeNumber(release, season);
+        if (releaseNumber != null && (releaseNumber.episode() != episode
+                || (season >= 0 && releaseNumber.season() >= 0 && releaseNumber.season() != season))) return null;
+        return SubtitleMatch.episodeNumber(only.archivePath, season) == null ? only : null;
+    }
+
+    Download installDownload(Uri video, SubtitleFile selected, List<SubtitleFile> files, String release,
+                             String language, String source, int season, int episode, boolean manual,
+                             BooleanSupplier current) throws Exception {
+        return installDownload(video, selected, files, release, language, source, language, source,
+                season, episode, manual, current);
+    }
+
+    Download installDownload(Uri video, SubtitleFile selected, List<SubtitleFile> files, String release,
+                             String language, String source, String siblingLanguage, String siblingSource,
+                             int season, int episode, boolean manual, BooleanSupplier current) throws Exception {
+        requireCurrent(current);
+        var decoded = selected == null ? null
+                : CinemaSubtitleCodec.decodeAndCache(context, selected.utf8Bytes, selected.name);
+        Uri folder = sourceFolder(video);
+        boolean pack = isSeasonPack(files, release, season, episode);
+        int installed = 0;
+        int onTv = 0;
+        int cached = 0;
+        int skipped = 0;
+        Saved saved = null;
+        if (selected != null) {
+            saved = saveCurrent(video, folder, decoded.utf8Bytes(), language, selected.extension, manual, current);
+            switch (saved.location()) {
+                case BESIDE_VIDEO -> installed++;
+                case TV_STORAGE -> onTv++;
+                case CACHE -> cached++;
+            }
+        }
+        if (pack && folder != null) {
+            File workspace = new File(context.getCacheDir(), "subtitle-pack-" + UUID.randomUUID());
+            HashMap<SubtitleFile, File> staged = new HashMap<>();
+            try {
+                if (!workspace.mkdir()) throw new IOException("Cannot prepare subtitle pack");
+                for (SubtitleFile file : files) {
+                    requireCurrent(current);
+                    File entry = File.createTempFile("entry-", "." + file.extension, workspace);
+                    staged.put(file, entry);
+                    try (FileOutputStream out = new FileOutputStream(entry)) {
+                        out.write(file.utf8Bytes);
+                    }
+                }
+                List<MetaFile2> siblings = RawListerFactoryWithUpnp.getRawListerForUrl(folder).getFileList();
+                if (siblings == null) throw new IOException("Cannot list season folder");
+                for (MetaFile2 sibling : siblings) {
+                    requireCurrent(current);
+                    if (sibling == null || sibling.isDirectory() || sibling.getName() == null
+                            || sibling.getName().equalsIgnoreCase(videoName(video))
+                            || !CinemaFileOperations.isVideoName(sibling.getName())) continue;
+                    var number = SubtitleMatch.episodeNumber(sibling.getName(), season);
+                    if (number == null || (season >= 0 && number.season() != season)) continue;
+                    SubtitleFile file = bestEpisodeFile(files, sibling.getName(), release, number.season(), number.episode());
+                    if (file == null) continue;
+                    try {
+                        Saved siblingSub;
+                        String name = sidecarName(sibling.getName(), siblingLanguage, file.extension, "");
+                        try (InputStream bytes = new FileInputStream(staged.get(file))) {
+                            Uri uri = writeSidecar(folder, name, bytes, manual, current);
+                            siblingSub = new Saved(uri, Location.BESIDE_VIDEO);
+                        } catch (FileAlreadyExistsException existing) {
+                            continue; // Preserve the existing episode sidecar.
+                        } catch (CancellationException cancelled) {
+                            throw cancelled;
+                        } catch (Exception unavailable) {
+                            if (!isSmb(video)) throw unavailable;
+                            siblingSub = saveFallback(sibling.getUri(), file.utf8Bytes,
+                                    siblingLanguage, file.extension, current);
+                            rememberPackFallback(sibling.getUri(), siblingSub.uri(), current);
+                        }
+                        CinemaSubtitleLabels.recordSavedSource(context, siblingSub.uri(), siblingSource,
+                                siblingLanguage, file.name, siblingSub.besideVideo());
+                        SubtitleManager.invalidateCache(sibling.getUri());
+                        switch (siblingSub.location()) {
+                            case BESIDE_VIDEO -> installed++;
+                            case TV_STORAGE -> onTv++;
+                            case CACHE -> cached++;
+                        }
+                    } catch (CancellationException cancelled) {
+                        throw cancelled;
+                    } catch (Exception unavailable) {
+                        skipped++;
+                    }
+                }
+            } catch (CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unavailable) {
+                skipped++;
+            } finally {
+                for (File entry : staged.values()) entry.delete();
+                workspace.delete();
+            }
+        }
+        requireCurrent(current);
+        if (saved != null) {
+            CinemaSubtitleLabels.recordSavedSource(context, saved.uri(), source, language,
+                    selected.name, saved.besideVideo());
+            if (manual) bind(video, saved.uri());
+            else writeBinding(video, saved.uri());
+        }
+        return new Download(saved, decoded, installed, onTv, cached, skipped, pack);
+    }
+
+    private Saved saveCurrent(Uri video, Uri folder, byte[] bytes, String language, String extension,
+                              boolean manual, BooleanSupplier current) throws IOException {
+        if (folder != null) {
+            String name = sidecarName(videoName(video), language, extension, "");
+            try {
+                Uri target;
+                try {
+                    target = writeSidecar(folder, name, new ByteArrayInputStream(bytes), manual, current);
+                } catch (FileAlreadyExistsException collision) {
+                    String alternate = sidecarName(videoName(video), language, extension, ".cinema-" + UUID.randomUUID());
+                    target = writeSidecar(folder, alternate, new ByteArrayInputStream(bytes), manual, current);
+                }
+                return new Saved(target, Location.BESIDE_VIDEO);
+            } catch (CancellationException cancelled) {
+                throw cancelled;
+            } catch (Exception unavailable) {
+                // A refused create, write, flush or close uses an app-owned location.
+                try {
+                    return saveFallback(video, bytes, language, extension, current);
+                } catch (IOException storageFailure) {
+                    storageFailure.addSuppressed(unavailable);
+                    throw storageFailure;
+                }
+            }
+        }
+        return saveFallback(video, bytes, language, extension, current);
+    }
+
+    private Saved saveFallback(Uri video, byte[] bytes, String language, String extension,
+                               BooleanSupplier current) throws IOException {
+        String suffix = "." + languageCode(language) + "." + extension;
+        if (isSmb(video)) {
+            try {
+                File root = context.getExternalFilesDir(null);
+                if (root != null) return writeLocalCopy(video, root, bytes, suffix, Location.TV_STORAGE, current);
+            } catch (IOException | SecurityException unavailable) {
+                // The volume may be unmounted or out of space.
+            }
+            return writeLocalCopy(video, context.getCacheDir(), bytes, suffix, Location.CACHE, current);
+        }
+        return writeLocalCopy(video, context.getFilesDir(), bytes, suffix, Location.PRIVATE_FILES, current);
+    }
+
+    private Saved writeLocalCopy(Uri video, File root, byte[] bytes, String suffix, Location location,
+                                 BooleanSupplier current) throws IOException {
+        requireCurrent(current);
+        File dir = new File(root, "subtitles/" + preferenceKey(video));
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+            throw new IOException("Cannot create subtitle folder");
+        }
+        File target = File.createTempFile("subtitle-", suffix, dir);
+        boolean saved = false;
+        try {
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                output.write(bytes);
+                output.getFD().sync();
+            }
+            requireCurrent(current);
+            saved = true;
+            return new Saved(Uri.fromFile(target), location);
+        } finally {
+            if (!saved) target.delete();
+        }
+    }
+
+    private void rememberPackFallback(Uri video, Uri subtitle, BooleanSupplier current) {
+        requireCurrent(current);
+        var prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
+        if (prefs.getBoolean(preferenceKey(video) + "_manual", false)
+                || CinemaTrackChoices.embedded(context, video) != -2) return;
+        ContentValues binding = new ContentValues();
+        binding.put("media_uri", video.toString());
+        binding.put("subtitle_uri", subtitle.toString());
+        Uri previous = readBinding(video);
+        if (previous == null) {
+            getWritableDatabase().insertWithOnConflict("subtitle_binding", null, binding, SQLiteDatabase.CONFLICT_IGNORE);
+        } else if ("file".equalsIgnoreCase(previous.getScheme())) {
+            String path = previous.getPath();
+            if (path != null && path.startsWith(context.getCacheDir().getAbsolutePath() + File.separator)
+                    && !new File(path).isFile()) {
+                getWritableDatabase().update("subtitle_binding", binding, "media_uri=? AND subtitle_uri=?",
+                        new String[]{video.toString(), previous.toString()});
+            }
+        }
+    }
+
+    private static String languageCode(String language) {
+        String code = UnifiedSubtitleConfig.toIso2(language);
+        return code == null || code.isBlank() ? "ar" : code;
+    }
+
+    private static String videoName(Uri video) {
+        Uri pathUri = isSmb(video) ? FileUtils.smbPathUri(video) : video;
+        String name = pathUri.getLastPathSegment();
+        return name == null ? "video" : name;
+    }
+
+    private static String sidecarName(String videoName, String language, String extension, String tag) {
+        return stem(videoName) + tag + "." + languageCode(language) + "." + extension;
+    }
+
+    private Uri writeSidecar(Uri folder, String name, InputStream bytes, boolean manual,
+                             BooleanSupplier current) throws Exception {
+        requireCurrent(current);
+        Uri target = folder.buildUpon().appendPath(name).build();
+        FileEditor editor = FileEditorFactory.getFileEditorForUrl(target, context);
+        boolean created = false;
+        try (OutputStream out = openSidecar(editor, folder, manual, current)) {
+            if (out == null) throw new IOException("Cannot create subtitle beside video");
+            created = true;
+            byte[] buffer = new byte[8192];
+            int size;
+            while ((size = bytes.read(buffer)) != -1) {
+                requireCurrent(current);
+                out.write(buffer, 0, size);
+            }
+            out.flush();
+        } catch (Exception failure) {
+            if (created) try { editor.delete(); } catch (Exception cleanupFailed) { failure.addSuppressed(cleanupFailed); }
+            throw failure;
+        }
+        return target;
+    }
+
+    private OutputStream openSidecar(FileEditor editor, Uri folder, boolean manual,
+                                     BooleanSupplier current) throws Exception {
+        try {
+            return editor.getOutputStreamExclusive();
+        } catch (NoSuchFileException missing) {
+            // A download may recreate its immediate folder only when explicitly requested
+            // and only below an existing parent on the same share.
+            if (!manual || !isSmb(folder) || folder.getPathSegments().size() < 2) throw missing;
+            requireCurrent(current);
+            String path = folder.getEncodedPath();
+            int slash = path.lastIndexOf('/', path.length() - 2);
+            Uri parent = folder.buildUpon().encodedPath(path.substring(0, slash + 1)).build();
+            FileEditor directory = FileEditorFactory.getFileEditorForUrl(folder, context);
+            if (!directory.exists()) {
+                if (!FileEditorFactory.getFileEditorForUrl(parent, context).exists()) throw missing;
+                FileEditor.beginManualSmbOperation();
+                try {
+                    if (!directory.mkdir() && !directory.exists()) throw missing;
+                } finally {
+                    FileEditor.endManualSmbOperation();
+                }
+            }
+            return editor.getOutputStreamExclusive();
+        }
+    }
+
+    private static void requireCurrent(BooleanSupplier current) {
+        if (Thread.currentThread().isInterrupted() || !current.getAsBoolean()) throw new CancellationException();
+    }
     public static List<Entry> unpack(byte[] archive) throws Exception {
         List<Entry> entries=new ArrayList<>();
         // The documented API returns ZIP. Reject HTML/error pages and unsupported archives.
@@ -81,6 +464,32 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
         if(!text.contains("-->")&&!text.contains("Dialogue:")&&!text.contains("[Script Info]"))throw new IOException("Invalid text subtitle");
         return text.getBytes(StandardCharsets.UTF_8);
     }
+    /** Fast local-only save & SQLite bind (zero SMB write I/O so 50+ GB high-bitrate SMB streams never stall). */
+    public Saved saveLocalFast(Uri video, Entry entry, long subtitleId, String languageCode, String sourceName,
+                               java.util.function.BooleanSupplier current) throws Exception {
+        if (!current.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+        int extDot = entry.name.lastIndexOf('.');
+        String extension = extDot >= 0 ? entry.name.substring(extDot).toLowerCase(Locale.ROOT) : ".srt";
+        String iso2 = com.meedx.providers.UnifiedSubtitleConfig.toIso2(languageCode);
+        if (iso2 == null || iso2.isBlank()) iso2 = "ar";
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(video.toString().getBytes(StandardCharsets.UTF_8));
+        StringBuilder key = new StringBuilder();
+        for (byte b : digest) key.append(String.format(Locale.US, "%02x", b));
+        File dir = new File(context.getFilesDir(), "subtitles/" + key);
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create subtitle folder");
+        File target = new File(dir, UUID.randomUUID() + "." + iso2 + extension);
+        if (!target.createNewFile()) throw new IOException("Target already exists");
+        try (FileOutputStream out = new FileOutputStream(target)) {
+            out.write(entry.bytes);
+            out.getFD().sync();
+        }
+        Uri saved = Uri.fromFile(target);
+        if (!current.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+        CinemaSubtitleLabels.recordSavedSource(context, saved, sourceName, languageCode, entry.name, false);
+        bind(video, saved);
+        return new Saved(saved, Location.PRIVATE_FILES);
+    }
+
     public Saved save(Uri video,Entry entry,long subtitleId) throws Exception {
         return save(video,entry,subtitleId,"ar","",()->true);
     }
@@ -88,52 +497,14 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
         return save(video,entry,subtitleId,"ar","",current);
     }
     public Saved save(Uri video,Entry entry,long subtitleId,String languageCode,String sourceName,java.util.function.BooleanSupplier current) throws Exception {
-        if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
-        String filename=video.getLastPathSegment();if(filename==null)filename="video";
-        int dot=filename.lastIndexOf('.');String stem=dot>0?filename.substring(0,dot):filename;
-        int extDot=entry.name.lastIndexOf('.');
-        String extension=extDot>=0?entry.name.substring(extDot).toLowerCase(Locale.ROOT):".srt";
-        String iso2=com.meedx.providers.UnifiedSubtitleConfig.toIso2(languageCode);
-        if(iso2==null||iso2.isBlank())iso2="ar";
-        String name=stem+"."+iso2+extension;Uri saved=null;
-        String scheme=video.getScheme();
-        if("file".equals(scheme)||(scheme!=null&&scheme.startsWith("smb"))){
-            String path=video.getPath();if(path!=null&&path.contains("/")){
-                Uri parent=video.buildUpon().path(path.substring(0,path.lastIndexOf('/')+1)).build();
-                try{
-                    if(!MetaFile2Factory.getMetaFileForUrl(parent).canWrite())throw new IOException("Read-only source");
-                    Uri target=parent.buildUpon().appendPath(name).build();
-                    FileEditor editor=FileEditorFactory.getFileEditorForUrl(target,context);
-                    if(editor.exists()){
-                        String tag = (sourceName != null && !sourceName.isBlank())
-                                ? sourceName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "")
-                                : "sub";
-                        target=parent.buildUpon().appendPath(stem+"."+tag+"-"+subtitleId+"-"+UUID.randomUUID()+"."+iso2+extension).build();
-                        editor=FileEditorFactory.getFileEditorForUrl(target,context);
-                        if(editor.exists())throw new IOException("Target already exists");
-                    }
-                    boolean created=false;
-                    try(OutputStream out=editor.getOutputStreamExclusive()){
-                        if(out==null)throw new IOException("No write permission");created=true;out.write(entry.bytes);out.flush();
-                    }catch(Exception failure){
-                        if(created)try{editor.delete();}catch(Exception cleanupFailed){/* The share may have disconnected. */}
-                        throw failure;
-                    }
-                    saved=target;
-                }catch(Exception ignored){/* Auth/read-only errors fall back to private app storage. */}
-            }
-        }
-        boolean beside=saved!=null;
-        if(saved==null){
-            byte[] digest=MessageDigest.getInstance("SHA-256").digest(video.toString().getBytes(StandardCharsets.UTF_8));StringBuilder key=new StringBuilder();for(byte b:digest)key.append(String.format(Locale.US,"%02x",b));
-            File dir=new File(context.getFilesDir(),"subtitles/"+key);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create subtitle folder");
-            File target=new File(dir,UUID.randomUUID()+"."+iso2+extension);if(!target.createNewFile())throw new IOException("Target already exists");
-            try(FileOutputStream out=new FileOutputStream(target)){out.write(entry.bytes);out.getFD().sync();}
-            saved=Uri.fromFile(target);
-        }
-        // A manual choice or media switch during network I/O must not replace its binding.
-        if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
-        CinemaSubtitleLabels.recordSavedSource(context, saved, sourceName, languageCode, entry.name, beside);
-        bind(video,saved);return new Saved(saved,beside);
+        requireCurrent(current);
+        int dot = entry.name.lastIndexOf('.');
+        String extension = dot >= 0 ? entry.name.substring(dot + 1).toLowerCase(Locale.ROOT) : "srt";
+        Saved saved = saveCurrent(video, sourceFolder(video), entry.bytes, languageCode, extension, false, current);
+        requireCurrent(current);
+        CinemaSubtitleLabels.recordSavedSource(context, saved.uri(), sourceName, languageCode,
+                entry.name, saved.besideVideo());
+        bind(video, saved.uri());
+        return saved;
     }
 }

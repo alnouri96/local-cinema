@@ -28,6 +28,7 @@ To enable lifting **Browser** and **TV Hub** cleanly into a brand-new `v2` Phone
 - `TvHubConnectionController.java` — TV QR/IP pairing card, Trakt OAuth 2.0 `S256` PKCE flow, API keys push (`TMDB`, `OMDB`, `SUBSOURCE`, `OPEN_SUBTITLES`), Stremio add-ons management, Live TV country sync, and manual sync triggers.
 - `CuratedAddonsSheet.java` — Bilingual (`RTL`/`LTR`) curated Stremio add-ons `BottomSheetDialog` with live `مثبّتة ✓` status from TV.
 - `LocalCinemaBackupManager.java` & `CinemaCloudSyncWorker.java` — Unified local JSON & Google Drive (`appDataFolder`) cloud backup/restore with separated `tv_settings` vs `phone_settings` timestamps/hashes, `Timestamp Conflict Guard` (pulls newer live TV settings instead of overwriting; pushes cloud to empty/older TV), 20s debounced silent Drive uploads on Phone/TV mutations, handshake reconciliation, and 6-hour `WorkManager` periodic sync.
+- `TvHubWelcomeCard.java` — First-connection guide with the TV download and project links. Legacy saved pairings migrate to the persistent connection-history flag.
 - `TvQrScannerActivity.java`, `PhonePermissionsWizardDialog.java`, `PhoneWatchStore.java` — QR pairing camera scanner, permissions onboarding dialog, and local watched/resume SQLite store.
 
 ### 3. Subtitles, Libraries & Local Media / Music Casting (`cinema_hub/`)
@@ -59,7 +60,8 @@ To enable lifting **Browser** and **TV Hub** cleanly into a brand-new `v2` Phone
 - `ui/settings/CloudBackupDialog.java` — Dark bilingual backup options and confirmation dialogs. `res/drawable/ic_backup_{cloud,cloud_upload,cloud_restore,local_save,local_restore,sign_out}.xml` provides the action icons.
 - `ui/settings/pages/FeedSettingsFragment.java`, `ui/feeds/FeedsActivity.java`, `ui/feeds/FeedFragment.java` — RSS settings with top header «قنوات وخلاصات RSS / RSS Feeds» Gold button opening `FeedsActivity` / `FeedFragment` with Back return.
 - `ui/NavBarFragment.java`, `ui/PlaybackBubble.java`, `core/model/TorrentEngine.java`, `core/model/session/TorrentSessionImpl.java`, `core/model/stream/TorrentStreamServer.java` — v1 bottom navigation host, cast bubble, and `libtorrent4j` engine.
-- **Resources:** `Phone/app/src/main/res/values/strings.xml`, `cinema_hub_strings.xml` (+ `values-ar/`).
+- **About & Licenses** uses `shared-updater/src/com/meedx/updates/ProjectLicenses.java` from the main settings About dialog.
+- **Resources:** `Phone/app/src/main/res/values/strings.xml`, `cinema_hub_strings.xml` (+ `values-ar/`). `res/mipmap-anydpi/cinema_manager_launcher.xml` and `res/mipmap-anydpi-v26/cinema_manager_launcher.xml` provide the legacy and adaptive launcher icons.
 
 ## Build & Phone Guardrails
 - **Build:** Follow [docs/RELEASE.md](../docs/RELEASE.md) sequentially (`.\gradlew.bat :app:assembleBaseRelease --no-daemon --max-workers=2`; staging selects `arm64-v8a`).

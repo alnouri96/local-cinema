@@ -140,7 +140,7 @@ android {
             resources.srcDirs = ['src/main/java']
             aidl.srcDirs = ['src/main/java']
             res.srcDirs = ['res', '../shared-updater/res']
-            assets.srcDirs = ['assets']
+            assets.srcDirs = ['assets', 'src/main/assets']
         }
     }
     defaultConfig {
@@ -156,8 +156,8 @@ android {
         // below version tracks the one from F-Droid or universal package when generated with ./gradlew -Puniversal
         // this is overridden when using split apk and normal split apk generation or oneapk amazon generation
         // amazon apk is generated with ./gradlew -Poneapk
-        versionCode = 20
-        versionName = "1.0.0"
+        versionCode = 21
+        versionName = "1.0.1"
         //archivesBaseName = "" + applicationId + "-" + versionCode + "-" + versionName
         project.extensions.getByType(BasePluginExtension).archivesName.set("Local-Cinema-" + versionCode + "-" + versionName)
         def archivesNameValue = project.extensions.getByType(BasePluginExtension).archivesName.get()

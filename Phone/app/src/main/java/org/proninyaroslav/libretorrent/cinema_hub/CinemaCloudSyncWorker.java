@@ -32,8 +32,8 @@ public final class CinemaCloudSyncWorker extends Worker {
     @Override
     public Result doWork() {
         try {
-            LocalCinemaBackupManager.runBackgroundSyncPass(getApplicationContext());
-            return Result.success();
+            boolean synced = LocalCinemaBackupManager.runBackgroundSyncPass(getApplicationContext());
+            return synced ? Result.success() : Result.retry();
         } catch (Throwable ignored) {
             return Result.retry();
         }

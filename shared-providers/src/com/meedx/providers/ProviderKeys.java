@@ -23,6 +23,7 @@ public final class ProviderKeys {
     public static final String TRAKT_ACCESS_TOKEN = "trakt_access_token";
     public static final String TRAKT_REFRESH_TOKEN = "trakt_refresh_token";
     public static final String TRAKT_EXPIRES_AT = "trakt_expires_at";
+    public static final String TRAKT_CREATED_AT = "trakt_created_at";
     public static final String TRAKT_USERNAME = "trakt_username";
     public static final String TRAKT_SLUG = "trakt_slug";
     public static final String TRAKT_PKCE_VERIFIER = "trakt_pkce_verifier";
@@ -57,6 +58,7 @@ public final class ProviderKeys {
             case TRAKT_ACCESS_TOKEN -> "trakt_access_token";
             case TRAKT_REFRESH_TOKEN -> "trakt_refresh_token";
             case TRAKT_EXPIRES_AT -> "trakt_expires_at";
+            case TRAKT_CREATED_AT -> "trakt_created_at";
             case TRAKT_USERNAME -> "trakt_username";
             case TRAKT_SLUG -> "trakt_slug";
             case TRAKT_PKCE_VERIFIER -> "trakt_pkce_verifier";
@@ -179,6 +181,31 @@ public final class ProviderKeys {
                     + Base64.encodeToString(cipher.doFinal(normalized.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
             return edit.putString(name, encoded).commit();
         } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    static synchronized boolean saveTraktSession(Context context, java.util.Map<String, String> values) {
+        SharedPreferences.Editor encrypted = preferences(context).edit();
+        SharedPreferences.Editor legacy = unifiedTraktPrefs(context).edit();
+        try {
+            for (var entry : values.entrySet()) {
+                String name = entry.getKey();
+                String value = normalizeValue(name, entry.getValue());
+                String legacyKey = unifiedKeyFor(name);
+                legacy.remove(legacyKey);
+                if (value.isEmpty()) {
+                    encrypted.remove(name);
+                } else {
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.ENCRYPT_MODE, key(true));
+                    cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
+                    encrypted.putString(name, Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":"
+                            + Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP));
+                }
+            }
+            return legacy.commit() && encrypted.commit();
+        } catch (GeneralSecurityException | IOException | RuntimeException unavailable) {
             return false;
         }
     }

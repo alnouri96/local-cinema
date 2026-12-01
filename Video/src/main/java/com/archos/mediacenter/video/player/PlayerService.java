@@ -746,13 +746,9 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
 
     private String mCinemaSelectedSubtitleName;
     private volatile boolean mCinemaManualSubtitle;
-    private Uri mCinemaAutoAttempt;
-    private volatile int mCinemaSubtitleEpoch;
-    private volatile String mCinemaAutoState="idle";
     private volatile String mCinemaSubtitleDiagnostic="not initialized";
     private volatile String mCinemaAudioDiagnostic="not initialized";
     public void rememberManualSubtitleChoice() {
-        mCinemaSubtitleEpoch++;
         com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.clearEmbedded(this,mUri);
         mCinemaManualSubtitle = true;
         mCinemaSelectedSubtitleName = null;
@@ -1436,8 +1432,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
      * @param videoInfo
      */
     public void setVideoInfo(VideoDbInfo videoInfo){
-        mCinemaSubtitleEpoch++;
-        mCinemaAutoAttempt = null; mCinemaAutoState="idle";
         mCinemaSelectedSubtitleName = null;
         mCinemaManualSubtitle = false;
         if (videoInfo != null && videoInfo.uri != null) {
@@ -1493,7 +1487,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     }
     @Override
     public void onDestroy(){
-        mCinemaSubtitleEpoch++;
         super.onDestroy();
         if (log.isDebugEnabled()) log.debug("onDestroy");
         saveVideoStateIfReady();
@@ -1890,22 +1883,26 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
             int centralMode = com.meedx.providers.UnifiedSubtitleConfig.preferredSubtitleMode(this);
             boolean preferSourceOnly = (explicit == -3)
                     || (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE);
+            boolean preferEmbeddedOnly = (explicit == -4)
+                    || (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_EMBEDDED);
             boolean centralOff = (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_OFF);
             if (centralOff) {
                 mVideoInfo.subtitleTrack = nbTrack;
                 mVideoInfo.subtitleLanguage = null;
                 mHideSubtitles = true;
                 mCinemaManualSubtitle = true;
-            } else if (explicit != -2 && !preferSourceOnly) {
+            } else if (explicit != -2 && !preferSourceOnly && !preferEmbeddedOnly) {
                 int target=nbTrack,ordinal=0;boolean valid=explicit==-1;for(int i=0;i<nbTrack;i++){if(!vMetadata.getSubtitleTrack(i).isExternal){if(ordinal++==explicit){target=i;valid=true;break;}}}if(valid){mVideoInfo.subtitleTrack=target;mVideoInfo.subtitleLanguage=null;mCinemaManualSubtitle=true;if(explicit>=0)mHideSubtitles=false;}
             }
             int noneTrack = nbTrack; // here it tracks mVideoInfo.subtitleTrack that are the tracks of the video (not the none from menu)
             boolean cinemaArabicSelected=false;
-            // Explicit per-file choices win; otherwise honor UnifiedSubtitleConfig.autoSelectPriority
+            // Explicit per-file choices win; otherwise honor UnifiedSubtitleConfig.autoPriorityOrder
             if (!mCinemaManualSubtitle) {
                 int autoPrio = preferSourceOnly
                         ? com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_SOURCE_FIRST
-                        : com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this);
+                        : (preferEmbeddedOnly
+                                ? com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST
+                                : com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this));
                 String prefLang = com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this);
                 String prefIso2 = com.archos.mediacenter.video.leanback.cinema.CinemaLanguagePreferences.toIso2(prefLang);
                 mSubsFavoriteLanguage = prefIso2.isEmpty() ? "ara" : prefIso2;
@@ -1936,7 +1933,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                                 mHideSubtitles = false;
                                 mCinemaSelectedSubtitleName = null;
                                 cinemaArabicSelected = true;
-                                mCinemaSubtitleEpoch++;
                                 break outerPick;
                             }
                         }
@@ -2076,8 +2072,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                 } else {
                     if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: setSubtitleTrack done to track {}", mVideoInfo.subtitleTrack);
                 }
-                if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtitleDelay = {}", mVideoInfo.subtitleDelay);
-                mPlayer.setSubtitleDelay(mVideoInfo.subtitleDelay);
                 if (mVideoInfo.subtitleRatio >= 0) {
                     mPlayer.setSubtitleRatio(mVideoInfo.subtitleRatio);
                 }
@@ -2102,38 +2096,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         if(mPlayerFrontend!=null) {
             if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtitletrack onSubtitleMetadataUpdated {} -> {}", newSubtitleTrack, mVideoInfo.subtitleTrack);
             mPlayerFrontend.onSubtitleMetadataUpdated(vMetadata, newSubtitleTrack);
-        }
-
-        if (!mCinemaManualSubtitle && !mIsPreparingSubs && !mUri.equals(mCinemaAutoAttempt)) {
-            int explicitMode = com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.embedded(this, mVideoInfo.uri);
-            int centralMode = com.meedx.providers.UnifiedSubtitleConfig.preferredSubtitleMode(this);
-            boolean onlineDirect = com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this)
-                    == com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_ONLINE_DIRECT;
-            boolean onlineAllowed = com.meedx.providers.UnifiedSubtitleConfig.autoSubtitlesEnabled(this)
-                    && explicitMode != -3
-                    && centralMode != com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE
-                    && centralMode != com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_OFF;
-            boolean hasPreferredLanguage = false;
-            for (int i = 0; i < nbTrack; i++) {
-                VideoMetadata.SubtitleTrack track = vMetadata.getSubtitleTrack(i);
-                if (com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitles.matchesPreferredLanguage(this, track.language, track.name))
-                    hasPreferredLanguage = true;
-                if (track.isExternal && track.path != null && com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitles.matchesPreferredLanguage(this, extractLanguageCode(getSubLanguageFromSubPathAndVideoPath(getApplicationContext(), track.path, vMetadata.getFile().getPath())), null))
-                    hasPreferredLanguage = true;
-            }
-            mCinemaAutoAttempt = mUri;
-            if ((onlineDirect || !hasPreferredLanguage) && onlineAllowed) {
-                mCinemaAutoState="searching";
-                final Uri requested=mUri; final long videoId=mVideoInfo.id; final int epoch=mCinemaSubtitleEpoch;
-                java.util.concurrent.CompletableFuture.runAsync(()->{
-                    try {
-                        var outcome=com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitles.fetch(this,requested,videoId,()->epoch==mCinemaSubtitleEpoch&&requested.equals(mUri)&&!mCinemaManualSubtitle);
-                        var saved=outcome.saved();
-                        if(epoch==mCinemaSubtitleEpoch)mCinemaAutoState=outcome.reason();
-                        if(saved!=null)mHandler.post(()->{if(epoch==mCinemaSubtitleEpoch&&requested.equals(mUri)&&!mCinemaManualSubtitle){reloadDownloadedSubtitle(saved.uri());android.widget.Toast.makeText(this,saved.besideVideo()?"Subtitle saved beside video":"Subtitle saved in app storage (source not writable)",android.widget.Toast.LENGTH_LONG).show();}});
-                    } catch(Exception failure) { if(epoch==mCinemaSubtitleEpoch)mCinemaAutoState="unavailable"; mHandler.post(()->{if(epoch==mCinemaSubtitleEpoch&&requested.equals(mUri))android.widget.Toast.makeText(this,"Automatic subtitle search unavailable. Open Subsource to review results.",android.widget.Toast.LENGTH_LONG).show();}); }
-                });
-            }
         }
 
         // Cache the AVOS metadata result for future playback within 10 second TTL
@@ -2196,7 +2158,7 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         return mVideoInfo;
     }
     @Override protected void dump(java.io.FileDescriptor fd,java.io.PrintWriter writer,String[] args){
-        if(com.archos.mediacenter.video.BuildConfig.DEBUG){writer.println("NOVA_CINEMA_SUBTITLE "+mCinemaSubtitleDiagnostic+"; auto="+mCinemaAutoState);writer.println("NOVA_CINEMA_AUDIO "+mCinemaAudioDiagnostic);}
+        if(com.archos.mediacenter.video.BuildConfig.DEBUG){writer.println("NOVA_CINEMA_SUBTITLE "+mCinemaSubtitleDiagnostic+"; auto=managed-by-player");writer.println("NOVA_CINEMA_AUDIO "+mCinemaAudioDiagnostic);}
     }
 
     /**

@@ -1,15 +1,17 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
@@ -20,378 +22,301 @@ import java.util.Locale;
 
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.dp;
-import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.rounded;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.text;
 
-/**
- * Semi-transparent, compact Live Timing Overlay Bar anchored at the very top of the video screen
- * so users can adjust subtitle timing in real time without obscuring the video or bottom subtitles.
- *
- * Ergonomics:
- * - Opens with focus on the live stepper pill: D-pad Left/Right adjusts ±0.1s immediately on screen,
- *   OK resets to 0.0s.
- * - D-pad Down moves to the quick buttons row (-0.5s · -0.1s · Current/Reset · +0.1s · +0.5s)
- *   in physical Left-to-Right order; D-pad Up returns to the live stepper pill.
- * - Back closes the bar and saves the session timing without stopping playback.
- */
+/** Top-center subtitle offset control shared by both playback engines. */
 public final class CinemaSubtitleTimingOverlay {
     public static final long MIN_DELAY_MS = -60_000L;
     public static final long MAX_DELAY_MS = 60_000L;
-    private static final int STEP_FINE_MS = 100;
-    private static final int STEP_COARSE_MS = 500;
+    private static final int STEP_MS = 100;
+    private static final int GOLD = 0xFFE5A93B;
+    private static final int SOFT_WHITE = 0xE6FFFFFF;
 
     public interface Listener {
-        void onDelayChanged(long newDelayMs);
-        void onDismissed(long finalDelayMs);
+        /** Positive offsets delay subtitles. Negative offsets advance them. */
+        void onOffsetChanged(long offsetMs);
+    }
+
+    /** A short press opens subtitles. Holding Captions opens the offset control. */
+    public static final class CaptionsShortcut {
+        private boolean openedOffset;
+
+        public boolean handle(KeyEvent event, Runnable openSubtitles, Runnable openOffset) {
+            if (event.getKeyCode() != KeyEvent.KEYCODE_CAPTIONS) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    openedOffset = false;
+                } else if (!openedOffset) {
+                    openedOffset = true;
+                    openOffset.run();
+                }
+            } else if (event.getAction() == KeyEvent.ACTION_UP && !openedOffset && !event.isCanceled()) {
+                openSubtitles.run();
+            }
+            return true;
+        }
     }
 
     private final Activity activity;
-    private final ViewGroup hostRoot;
-    private final LinearLayout container;
-    private final LinearLayout liveStepperRow;
-    private final TextView leftArrowTv;
-    private final TextView liveValueTv;
-    private final TextView rightArrowTv;
-    private final TextView[] quickButtons = new TextView[5];
-
+    private final LinearLayout panel;
+    private final LinearLayout controls;
+    private final TextView status;
+    private final TextView leftArrow;
+    private final TextView rightArrow;
+    private final OffsetRail rail;
+    private final android.util.SparseLongArray capturedKeys = new android.util.SparseLongArray();
+    private final Runnable clearGlow = () -> setArrowGlow(0);
     private Listener listener;
-    private long currentDelayMs;
+    private long offsetMs;
     private boolean showing;
-    private boolean swallowNextBackUp;
-    private boolean stepperFocused = true;
-    private int focusedQuickIndex = 2;
+    private View previousFocus;
 
-    public CinemaSubtitleTimingOverlay(Activity activity, ViewGroup hostRoot) {
+    public CinemaSubtitleTimingOverlay(Activity activity, ViewGroup root) {
         this.activity = activity;
-        this.hostRoot = hostRoot;
-        boolean ar = arabic(activity);
+        boolean rtl = arabic(activity);
+        panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        panel.setPadding(dp(activity, 16), dp(activity, 9), dp(activity, 16), dp(activity, 7));
+        panel.setBackground(surface(0xD9171717, 14, 0x4DE5A93B));
+        panel.setElevation(dp(activity, 12));
+        panel.setVisibility(View.GONE);
 
-        container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setGravity(Gravity.CENTER_HORIZONTAL);
-        container.setClipChildren(false);
-        container.setClipToPadding(false);
-        container.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 12));
-        container.setBackground(panelSurface(activity));
-        container.setElevation(dp(activity, 12));
-        container.setVisibility(View.GONE);
-        container.setClickable(true);
+        LinearLayout heading = new LinearLayout(activity);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        TextView title = text(activity, 14, true);
+        title.setText(rtl ? "إزاحة الترجمة" : "Subtitle offset");
+        title.setTextColor(SOFT_WHITE);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        status = text(activity, 13, true);
+        status.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-2, -2);
+        statusParams.setMarginStart(dp(activity, 12));
+        heading.addView(status, statusParams);
 
-        // Header line: icon + title + compact key hint
-        LinearLayout header = new LinearLayout(activity);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        controls = new LinearLayout(activity);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        controls.setFocusable(true);
+        controls.setOnClickListener(v -> setOffset(0));
+        controls.setContentDescription(rtl
+                ? "اليسار للتقديم، اليمين للتأخير، موافق للتصفير"
+                : "Left to advance, right to delay, OK to reset");
+        panel.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        leftArrow = arrow("<", -STEP_MS);
+        controls.addView(leftArrow, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 36)));
+        rail = new OffsetRail(activity, rtl);
+        controls.addView(rail, new LinearLayout.LayoutParams(0, dp(activity, 36), 1f));
+        rightArrow = arrow(">", STEP_MS);
+        controls.addView(rightArrow, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 36)));
+        TextView closeHint = text(activity, 10, false);
+        closeHint.setText(rtl ? "اضغط رجوع للإغلاق" : "Press Back to close");
+        closeHint.setTextColor(0xB3FFFFFF);
+        closeHint.setGravity(Gravity.END);
+        panel.addView(closeHint, new LinearLayout.LayoutParams(-1, -2));
 
-        ImageView icon = new ImageView(activity);
-        icon.setImageResource(R.drawable.cinema_ic_timer);
-        icon.setColorFilter(CinemaTokens.GOLD);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(activity, 16), dp(activity, 16));
-        iconLp.setMarginEnd(dp(activity, 8));
-        header.addView(icon, iconLp);
-
-        TextView titleTv = text(activity, 14, true);
-        titleTv.setText(activity.getString(R.string.cinema_sub_timing_shortcut));
-        titleTv.setTextColor(Color.WHITE);
-        header.addView(titleTv);
-
-        TextView hintTv = text(activity, 11, false);
-        hintTv.setText("  ·  " + activity.getString(R.string.cinema_sub_timing_overlay_hint));
-        hintTv.setTextColor(0xFFD0D0D8);
-        header.addView(hintTv);
-
-        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-2, -2);
-        headerLp.bottomMargin = dp(activity, 8);
-        container.addView(header, headerLp);
-
-        // Row 1: Direct Left/Right live stepper pill (LTR physical alignment so Left = minus, Right = plus)
-        liveStepperRow = new LinearLayout(activity);
-        liveStepperRow.setOrientation(LinearLayout.HORIZONTAL);
-        liveStepperRow.setGravity(Gravity.CENTER);
-        liveStepperRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        liveStepperRow.setFocusable(true);
-        liveStepperRow.setClickable(true);
-        liveStepperRow.setPadding(dp(activity, 16), dp(activity, 7), dp(activity, 16), dp(activity, 7));
-
-        leftArrowTv = text(activity, 14, true);
-        leftArrowTv.setText("◀  " + formatDeltaShort(activity, -STEP_FINE_MS));
-        leftArrowTv.setPadding(dp(activity, 6), 0, dp(activity, 14), 0);
-        leftArrowTv.setClickable(true);
-        leftArrowTv.setOnClickListener(v -> adjustBy(-STEP_FINE_MS, true));
-        liveStepperRow.addView(leftArrowTv);
-
-        liveValueTv = text(activity, 18, true);
-        liveValueTv.setGravity(Gravity.CENTER);
-        liveValueTv.setMinWidth(dp(activity, 108));
-        liveValueTv.setPadding(dp(activity, 10), 0, dp(activity, 10), 0);
-        liveStepperRow.addView(liveValueTv);
-
-        rightArrowTv = text(activity, 14, true);
-        rightArrowTv.setText(formatDeltaShort(activity, STEP_FINE_MS) + "  ▶");
-        rightArrowTv.setPadding(dp(activity, 14), 0, dp(activity, 6), 0);
-        rightArrowTv.setClickable(true);
-        rightArrowTv.setOnClickListener(v -> adjustBy(STEP_FINE_MS, false));
-        liveStepperRow.addView(rightArrowTv);
-
-        liveStepperRow.setOnClickListener(v -> resetDelay());
-
-        LinearLayout.LayoutParams stepperLp = new LinearLayout.LayoutParams(-2, -2);
-        stepperLp.bottomMargin = dp(activity, 8);
-        container.addView(liveStepperRow, stepperLp);
-
-        // Row 2: Quick step buttons in physical Left-to-Right order: -0.5s · -0.1s · Current(Reset) · +0.1s · +0.5s
-        LinearLayout quickRow = new LinearLayout(activity);
-        quickRow.setOrientation(LinearLayout.HORIZONTAL);
-        quickRow.setGravity(Gravity.CENTER);
-        quickRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        quickRow.setClipChildren(false);
-        quickRow.setClipToPadding(false);
-
-        final int[] deltas = {-STEP_COARSE_MS, -STEP_FINE_MS, 0, STEP_FINE_MS, STEP_COARSE_MS};
-        for (int i = 0; i < 5; i++) {
-            final int idx = i;
-            final int delta = deltas[i];
-            TextView btn = text(activity, 13, true);
-            btn.setGravity(Gravity.CENTER);
-            btn.setSingleLine(true);
-            btn.setFocusable(true);
-            btn.setClickable(true);
-            btn.setMinWidth(dp(activity, idx == 2 ? 128 : 78));
-            btn.setPadding(dp(activity, 12), dp(activity, 7), dp(activity, 12), dp(activity, 7));
-            if (delta != 0) {
-                btn.setText(formatDeltaShort(activity, delta));
-            }
-            btn.setOnClickListener(v -> {
-                stepperFocused = false;
-                focusedQuickIndex = idx;
-                updateVisualFocus();
-                if (delta == 0) resetDelay();
-                else adjustBy(delta, delta < 0);
-            });
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
-            if (idx > 0) bLp.leftMargin = dp(activity, 8);
-            quickRow.addView(btn, bLp);
-            quickButtons[i] = btn;
-        }
-        container.addView(quickRow, new LinearLayout.LayoutParams(-2, -2));
-
-        attachToHost();
-        updateValueTexts();
-        updateVisualFocus();
-    }
-
-    private void attachToHost() {
-        if (hostRoot == null) return;
+        int width = Math.min(dp(activity, 446),
+                activity.getResources().getDisplayMetrics().widthPixels - dp(activity, 24));
         int topMargin = dp(activity, 20);
-        if (hostRoot instanceof FrameLayout) {
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            lp.topMargin = topMargin;
-            hostRoot.addView(container, lp);
-        } else if (hostRoot instanceof RelativeLayout) {
-            RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
-            lp.topMargin = topMargin;
-            hostRoot.addView(container, lp);
+        if (root instanceof FrameLayout) {
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            params.topMargin = topMargin;
+            root.addView(panel, params);
+        } else if (root instanceof RelativeLayout) {
+            RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            params.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            params.topMargin = topMargin;
+            root.addView(panel, params);
         } else {
-            hostRoot.addView(container, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(panel, new ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }
 
-    public void show(long initialDelayMs, Listener listener) {
+    private TextView arrow(String symbol, int step) {
+        TextView arrow = text(activity, 18, true);
+        arrow.setText(symbol);
+        arrow.setTextColor(SOFT_WHITE);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setOnClickListener(v -> adjust(step, false));
+        arrow.setFocusable(false);
+        return arrow;
+    }
+
+    public void show(long initialOffsetMs, Listener listener) {
+        if (!showing) previousFocus = activity.getCurrentFocus();
         this.listener = listener;
-        this.currentDelayMs = clamp(initialDelayMs);
-        this.showing = true;
-        this.swallowNextBackUp = false;
-        this.stepperFocused = true;
-        this.focusedQuickIndex = 2;
-        updateValueTexts();
-        updateVisualFocus();
-        container.setVisibility(View.VISIBLE);
-        container.bringToFront();
-        container.setAlpha(0f);
-        container.animate().alpha(1f).setDuration(140).start();
-        liveStepperRow.post(liveStepperRow::requestFocus);
+        offsetMs = clamp(initialOffsetMs);
+        showing = true;
+        updateStatus();
+        rail.moveTo(offsetMs, false);
+        setArrowGlow(0);
+        panel.setVisibility(View.VISIBLE);
+        panel.bringToFront();
+        controls.requestFocus();
     }
 
     public void dismiss() {
         if (!showing) return;
         showing = false;
-        container.animate().cancel();
-        container.setVisibility(View.GONE);
-        Listener cb = listener;
-        long finalDelay = currentDelayMs;
-        if (cb != null) cb.onDismissed(finalDelay);
+        panel.removeCallbacks(clearGlow);
+        rail.cancelAnimation();
+        panel.setVisibility(View.GONE);
+        listener = null;
+        if (previousFocus != null && previousFocus.isShown()) previousFocus.requestFocus();
+        previousFocus = null;
     }
 
     public boolean isShowing() {
         return showing;
     }
 
-    public long getCurrentDelayMs() {
-        return currentDelayMs;
-    }
-
-    /**
-     * Call from Activity.dispatchKeyEvent() before player OSD / seek / back handlers.
-     * Returns true when the event is consumed by the Live Timing Overlay Bar.
-     */
     public boolean handleKeyEvent(KeyEvent event) {
-        if (event == null) return false;
         int code = event.getKeyCode();
         int action = event.getAction();
-
-        // Swallow matching ACTION_UP right after Back closed the bar so playback never exits.
-        if (!showing) {
-            if (swallowNextBackUp && isBackKey(code)) {
-                if (action == KeyEvent.ACTION_UP) swallowNextBackUp = false;
-                return true;
-            }
-            return false;
-        }
-
-        // Let volume and dedicated hardware media keys pass through untouched.
-        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-                || code == KeyEvent.KEYCODE_VOLUME_MUTE || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-            return false;
-        }
-
-        if (isBackKey(code) || code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_CAPTIONS) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                swallowNextBackUp = true;
-                dismiss();
+        int keyIndex = capturedKeys.indexOfKey(code);
+        boolean captured = keyIndex >= 0 && capturedKeys.valueAt(keyIndex) == event.getDownTime();
+        if (action == KeyEvent.ACTION_UP && captured) {
+            capturedKeys.delete(code);
+            if (showing && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                setArrowGlow(0);
             }
             return true;
         }
+        if (!showing) return captured;
 
-        if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if (action == KeyEvent.ACTION_DOWN) {
-                boolean left = code == KeyEvent.KEYCODE_DPAD_LEFT;
-                if (stepperFocused) {
-                    adjustBy(left ? -STEP_FINE_MS : STEP_FINE_MS, left);
-                } else {
-                    focusedQuickIndex = Math.max(0, Math.min(quickButtons.length - 1,
-                            focusedQuickIndex + (left ? -1 : 1)));
-                    updateVisualFocus();
-                }
-            }
-            return true;
-        }
+        boolean close = code == KeyEvent.KEYCODE_BACK;
+        boolean otherMenu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_CAPTIONS
+                || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BUTTON_B;
+        boolean direction = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean reset = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean vertical = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN;
+        if (!close && !direction && !reset && !vertical && !otherMenu) return false;
+        if (action != KeyEvent.ACTION_DOWN) return true;
 
-        if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-            if (action == KeyEvent.ACTION_DOWN && stepperFocused) {
-                stepperFocused = false;
-                focusedQuickIndex = 2;
-                updateVisualFocus();
-            }
-            return true;
-        }
-
-        if (code == KeyEvent.KEYCODE_DPAD_UP) {
-            if (action == KeyEvent.ACTION_DOWN && !stepperFocused) {
-                stepperFocused = true;
-                updateVisualFocus();
-            }
-            return true;
-        }
-
-        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
-                || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (stepperFocused) {
-                    resetDelay();
-                } else {
-                    quickButtons[focusedQuickIndex].performClick();
-                }
-            }
-            return true;
-        }
-
-        return false;
+        capturedKeys.put(code, event.getDownTime());
+        if (close && event.getRepeatCount() == 0) dismiss();
+        else if (direction) adjust(code == KeyEvent.KEYCODE_DPAD_LEFT ? -STEP_MS : STEP_MS, true);
+        else if (reset && event.getRepeatCount() == 0) setOffset(0);
+        return true;
     }
 
-    private static boolean isBackKey(int code) {
-        return code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BUTTON_B;
+    private void adjust(int step, boolean heldByRemote) {
+        setOffset(offsetMs + step);
+        setArrowGlow(step);
+        panel.removeCallbacks(clearGlow);
+        if (!heldByRemote) panel.postDelayed(clearGlow, 180L);
     }
 
-    private void adjustBy(int deltaMs, boolean pulseLeft) {
-        long next = clamp(currentDelayMs + deltaMs);
-        currentDelayMs = next;
-        updateValueTexts();
-        pulseArrow(pulseLeft ? leftArrowTv : rightArrowTv);
-        if (listener != null) listener.onDelayChanged(currentDelayMs);
-    }
-
-    private void resetDelay() {
-        currentDelayMs = 0L;
-        updateValueTexts();
-        if (listener != null) listener.onDelayChanged(0L);
-    }
-
-    private void pulseArrow(TextView arrow) {
-        if (arrow == null) return;
-        arrow.animate().cancel();
-        arrow.setScaleX(1.16f);
-        arrow.setScaleY(1.16f);
-        arrow.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
-    }
-
-    private void updateValueTexts() {
-        String formatted = formatDelaySeconds(activity, currentDelayMs);
-        liveValueTv.setText(formatted);
-        if (currentDelayMs == 0L) {
-            quickButtons[2].setText(formatted);
-        } else {
-            quickButtons[2].setText(activity.getString(R.string.cinema_sub_timing_reset_label, formatted));
+    private void setOffset(long candidate) {
+        long next = clamp(candidate);
+        if (next != offsetMs) {
+            offsetMs = next;
+            updateStatus();
+            rail.moveTo(offsetMs, true);
+            if (listener != null) listener.onOffsetChanged(offsetMs);
         }
     }
 
-    private void updateVisualFocus() {
-        int rad = dp(activity, 10);
-        if (stepperFocused) {
-            liveStepperRow.setBackground(rounded(0xFFE5A93B, rad, 0xFFFFE08A));
-            liveValueTv.setTextColor(0xFF141517);
-            leftArrowTv.setTextColor(0xFF141517);
-            rightArrowTv.setTextColor(0xFF141517);
-            liveStepperRow.requestFocus();
-        } else {
-            liveStepperRow.setBackground(rounded(0xB3222329, rad, 0x886A5B36));
-            liveValueTv.setTextColor(0xFFE5A93B);
-            leftArrowTv.setTextColor(0xFFD8D8DF);
-            rightArrowTv.setTextColor(0xFFD8D8DF);
-        }
-
-        for (int i = 0; i < quickButtons.length; i++) {
-            TextView btn = quickButtons[i];
-            boolean focused = !stepperFocused && focusedQuickIndex == i;
-            if (focused) {
-                btn.setBackground(rounded(0xFFE5A93B, dp(activity, 9), 0xFFFFE08A));
-                btn.setTextColor(0xFF141517);
-                btn.requestFocus();
-            } else {
-                boolean isReset = (i == 2);
-                btn.setBackground(rounded(isReset ? 0xCC26241E : 0xCC22232A, dp(activity, 9),
-                        isReset ? 0x99E5A93B : 0x66524B3A));
-                btn.setTextColor(isReset ? 0xFFE5A93B : Color.WHITE);
-            }
-        }
+    private void setArrowGlow(int direction) {
+        leftArrow.setTextColor(direction < 0 ? GOLD : SOFT_WHITE);
+        rightArrow.setTextColor(direction > 0 ? GOLD : SOFT_WHITE);
     }
 
-    private static GradientDrawable panelSurface(Context c) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(0xCC171717);
-        d.setCornerRadius(dp(c, 16));
-        d.setStroke(dp(c, 1.5f), 0xCCE5A93B);
-        return d;
+    private void updateStatus() {
+        status.setText(formatOffsetStatus(activity, offsetMs));
+        status.setTextColor(offsetMs == 0 ? Color.WHITE : GOLD);
+    }
+
+    static String formatOffsetStatus(Context context, long offsetMs) {
+        boolean rtl = arabic(context);
+        String seconds = String.format(Locale.US, "%.3f", Math.abs(offsetMs) / 1000.0);
+        String label = offsetMs > 0 ? (rtl ? "متأخرة بمقدار: " : "Delayed by: ")
+                : offsetMs < 0 ? (rtl ? "متقدمة بمقدار: " : "Ahead by: ")
+                : (rtl ? "متزامنة: " : "Synced: ");
+        return label + "\u2066" + seconds + (rtl ? "\u2069 ث" : "s\u2069");
+    }
+
+    private GradientDrawable surface(int fill, int radiusDp, int stroke) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(activity, radiusDp));
+        drawable.setStroke(dp(activity, 1), stroke);
+        return drawable;
     }
 
     private static long clamp(long ms) {
         return Math.max(MIN_DELAY_MS, Math.min(MAX_DELAY_MS, ms));
+    }
+
+    private static final class OffsetRail extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String zeroLabel;
+        private final float density;
+        private final float labelSize;
+        private ValueAnimator animation;
+        private float fraction;
+
+        OffsetRail(Context context, boolean rtl) {
+            super(context);
+            zeroLabel = rtl ? "0.000 ث" : "0.000s";
+            density = getResources().getDisplayMetrics().density;
+            labelSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 9,
+                    getResources().getDisplayMetrics());
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void moveTo(long offsetMs, boolean animate) {
+            // Spread small timing changes near zero while keeping the full ±60 s range.
+            float target = (float) Math.copySign(
+                    Math.log1p(Math.abs(offsetMs) / 250d) / Math.log1p(MAX_DELAY_MS / 250d), offsetMs);
+            cancelAnimation();
+            if (animate) {
+                animation = ValueAnimator.ofFloat(fraction, target).setDuration(95L);
+                animation.addUpdateListener(value -> {
+                    fraction = (float) value.getAnimatedValue();
+                    invalidate();
+                });
+                animation.start();
+            } else {
+                fraction = target;
+                invalidate();
+            }
+        }
+
+        void cancelAnimation() {
+            if (animation != null) animation.cancel();
+            animation = null;
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float inset = 7 * density;
+            float end = getWidth() - inset;
+            if (end <= inset) return;
+            float center = getWidth() / 2f;
+            float y = 14 * density;
+            float radius = 3 * density;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x26111111);
+            canvas.drawRoundRect(inset, y - radius, end, y + radius, radius, radius, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(density);
+            paint.setColor(0x66FFFFFF);
+            canvas.drawRoundRect(inset, y - radius, end, y + radius, radius, radius, paint);
+            canvas.drawLine(center, y - 5 * density, center, y + 6 * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(GOLD);
+            canvas.drawCircle(center + (center - inset) * fraction, y, 5 * density, paint);
+            paint.setColor(SOFT_WHITE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(labelSize);
+            canvas.drawText(zeroLabel, center, 32 * density, paint);
+        }
     }
 
     /** Formats a subtitle timing offset cleanly with explicit LRE/PDF BiDi isolation: e.g. "0.0 ث", "+0.3 ث", "-0.5s". */
@@ -402,10 +327,6 @@ public final class CinemaSubtitleTimingOverlay {
         if (abs.equals("0.0")) sign = "";
         String isolated = "\u202A" + sign + abs + "\u202C";
         return context.getString(R.string.cinema_sub_timing_sec_unit, isolated);
-    }
-
-    private static String formatDeltaShort(Context context, int deltaMs) {
-        return formatDelaySeconds(context, deltaMs);
     }
 
     /** Formats the top menu shortcut title including the active timing offset. */

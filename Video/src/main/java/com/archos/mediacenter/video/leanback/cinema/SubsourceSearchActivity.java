@@ -20,7 +20,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.preference.PreferenceManager;
 
 import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.browser.adapters.mappers.VideoCursorMapper;
@@ -457,6 +456,14 @@ public class SubsourceSearchActivity extends LeanbackActivity {
                 } else if (!intentTitle.isEmpty() && (rawDisplayTitle.isEmpty() || "video".equalsIgnoreCase(rawDisplayTitle))) {
                     rawDisplayTitle = UnifiedSubtitleEngine.cleanRawTitle(stripEpisodeSuffix(intentTitle));
                 }
+                if (season < 0 || episode <= 0) {
+                    Uri media = video != null ? video.getFileUri() : getIntent().getData();
+                    var number = media == null ? null : SubtitleMatch.episodeNumber(media.getPath(), season);
+                    if (number != null && (isSeries || number.season() >= 0)) {
+                        if (season < 0) season = number.season();
+                        if (episode <= 0) episode = number.episode();
+                    }
+                }
                 if (season > 0 || episode > 0) isSeries = true;
 
                 UnifiedSubtitleEngine.ResolvedQuery rq = UnifiedSubtitleEngine.resolveQuery(
@@ -763,19 +770,27 @@ public class SubsourceSearchActivity extends LeanbackActivity {
         status.setText(l("جارٍ تنزيل الترجمة من ", "Downloading subtitle from ") + cand.sourceBadge + "…");
         io.execute(() -> {
             try {
-                List<UnifiedSubtitleEngine.SubtitleFile> files = UnifiedSubtitleEngine.download(
-                        getApplicationContext(), cand, season, episode);
+                List<UnifiedSubtitleEngine.SubtitleFile> files = UnifiedSubtitleEngine.downloadPack(
+                        getApplicationContext(), cand);
+                Uri target = video != null ? video.getFileUri() : getIntent().getData();
+                var preferred = SubtitleStorage.bestEpisodeFile(files,
+                        target == null ? "" : target.getLastPathSegment(), cand.releaseName, season, episode);
+                boolean pack = SubtitleStorage.isSeasonPack(files, cand.releaseName, season, episode);
                 handler.post(() -> {
                     busy = false;
                     if (isDestroyed() || isFinishing()) return;
-                    if (files.size() == 1) {
-                        saveDownloadedFile(files.get(0), cand, translateToArabic);
+                    if (pack || (preferred != null && (episode > 0 || files.size() == 1))) {
+                        saveDownloadedFile(preferred, files, cand, translateToArabic);
+                    } else if (episode > 0) {
+                        status.setText(l("هذا التنزيل لا يحتوي على ترجمة الحلقة الحالية.",
+                                "This download has no matching subtitle for the current episode."));
                     } else {
                         String[] names = new String[files.size()];
                         for (int i = 0; i < files.size(); i++) names[i] = files.get(i).name;
                         dialog(this)
                                 .setTitle(l("اختر ملف الحلقة أو الفيلم", "Choose the subtitle file"))
-                                .setItems(names, (d, which) -> saveDownloadedFile(files.get(which), cand, translateToArabic))
+                                .setItems(names, (d, which) ->
+                                        saveDownloadedFile(files.get(which), files, cand, translateToArabic))
                                 .setNegativeButton(R.string.addon_back, null)
                                 .show();
                     }
@@ -794,6 +809,7 @@ public class SubsourceSearchActivity extends LeanbackActivity {
     }
 
     private void saveDownloadedFile(UnifiedSubtitleEngine.SubtitleFile file,
+                                    List<UnifiedSubtitleEngine.SubtitleFile> files,
                                     UnifiedSubtitleEngine.Candidate cand,
                                     boolean translateToArabic) {
         Uri targetVideo = video != null ? video.getFileUri() : getIntent().getData();
@@ -802,18 +818,17 @@ public class SubsourceSearchActivity extends LeanbackActivity {
             return;
         }
         busy = true;
-        status.setText(translateToArabic
+        status.setText(translateToArabic && file != null
                 ? getString(R.string.cinema_sub_translating_ar, 0)
                 : l("جارٍ حفظ الترجمة وتطبيقها…", "Saving and applying subtitle…"));
         io.execute(() -> {
             try {
-                byte[] payload = file.utf8Bytes;
-                String saveName = file.name;
+                UnifiedSubtitleEngine.SubtitleFile selected = file;
                 String saveLang = cand.languageCanon;
                 String saveSource = cand.sourceBadge;
-                if (translateToArabic) {
+                if (translateToArabic && file != null) {
                     byte[] translated = SubtitleArabicTranslator.translateToArabicSrt(
-                            payload, file.extension,
+                            file.utf8Bytes, file.extension,
                             pct -> handler.post(() -> {
                                 if (!isDestroyed() && !isFinishing()) {
                                     status.setText(getString(R.string.cinema_sub_translating_ar, pct));
@@ -830,29 +845,31 @@ public class SubsourceSearchActivity extends LeanbackActivity {
                         });
                         return;
                     }
-                    payload = translated;
-                    saveName = file.name.replaceFirst("(?i)\\.(srt|vtt|ass|ssa)$", "") + ".ar.srt";
+                    String saveName = file.name.replaceFirst("(?i)\\.(srt|vtt|ass|ssa)$", "") + ".ar.srt";
+                    selected = new UnifiedSubtitleEngine.SubtitleFile(saveName, "srt", translated);
                     saveLang = "arabic";
                     saveSource = cand.sourceBadge + " → العربية";
                 }
                 try (SubtitleStorage storage = new SubtitleStorage(this)) {
-                    long subId = 0L;
-                    try { subId = Long.parseLong(cand.externalId); } catch (Exception ignored) {}
-                    SubtitleStorage.Entry entry = new SubtitleStorage.Entry(saveName, payload);
-                    SubtitleStorage.Saved saved = storage.save(targetVideo, entry, subId,
-                            saveLang, saveSource, () -> !isDestroyed());
-                    if (subId > 0L) CinemaAutoSubtitles.remember(this, targetVideo, subId);
-                    PreferenceManager.getDefaultSharedPreferences(this).edit()
-                            .putString(SubtitleStorage.preferenceKey(targetVideo) + "_subsource_release", cand.releaseName)
-                            .apply();
+                    var result = storage.installDownload(targetVideo, selected, files, cand.releaseName,
+                            saveLang, saveSource, cand.languageCanon, cand.sourceBadge, season, episode, true,
+                            () -> !isDestroyed() && !isFinishing());
+                    String appliedLanguage = saveLang;
+                    String appliedSource = saveSource;
                     handler.post(() -> {
                         busy = false;
                         if (isDestroyed() || isFinishing()) return;
-                        Toast.makeText(this, translateToArabic
-                                ? getString(R.string.cinema_sub_translated_ar_ok)
-                                : l("تم تحميل وتفعيل الترجمة من ", "Subtitle applied from ") + cand.sourceBadge + " ✓",
-                                Toast.LENGTH_SHORT).show();
-                        setResult(Activity.RESULT_OK, new Intent().setData(saved.uri()));
+                        CinemaAutoSubtitleFetcher.showInstalled(this, targetVideo, result,
+                                appliedLanguage, appliedSource, false);
+                        if (result.current() == null) {
+                            status.setText(l("لا توجد ترجمة مطابقة للحلقة الحالية.",
+                                    "No subtitle matches the current episode."));
+                            return;
+                        }
+                        setResult(Activity.RESULT_OK, new Intent()
+                                .setData(result.current().uri())
+                                .putExtra(CinemaSubtitleCodec.EXTRA_CACHED_SUB_PATH,
+                                        result.decoded().cachedFile().getAbsolutePath()));
                         finish();
                     });
                 }

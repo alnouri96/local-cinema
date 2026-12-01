@@ -4,6 +4,11 @@ import android.view.KeyEvent;
 
 /** Remote seek steps shared by the native and adaptive TV players. */
 public final class CinemaDpadSeek {
+    public static boolean isVolumeKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE;
+    }
+
     private long lastStepAt;
 
     public static boolean isHorizontal(int keyCode) {

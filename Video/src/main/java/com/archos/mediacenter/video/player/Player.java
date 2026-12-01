@@ -260,10 +260,14 @@ public class Player implements IPlayerControl,
     private int mLastExistState = -1;
 
 
+    private int mSubtitleDelayMs;
+    private int mSubtitleTimingTrack = -1;
+    private boolean mSubtitleTimelineAligned = true;
+    private float mSubtitlePlaybackSpeed = 1f;
+
     private class ResumeCtx {
         private int     mSeek;
         private int     mSubtitleTrack;
-        private int     mSubtitleDelay;
         private int     mSubtitleRatioN;
         private int     mSubtitleRatioD;
         private int     mAudioTrack;
@@ -277,7 +281,6 @@ public class Player implements IPlayerControl,
         public void reset() {
             mSeek = -1;
             mSubtitleTrack = -1;
-            mSubtitleDelay = 0;
             mSubtitleRatioN = -1;
             mSubtitleRatioD = -1;
             mAudioTrack = -1;
@@ -292,8 +295,8 @@ public class Player implements IPlayerControl,
             if (log.isDebugEnabled()) log.debug("onPrepared: subtitleTrack={}", mSubtitleTrack);
             if (mSubtitleTrack != -1)
                 mMediaPlayer.setSubtitleTrack(mSubtitleTrack);
-            if (mSubtitleDelay != 0)
-                mMediaPlayer.setSubtitleDelay(mSubtitleDelay);
+            if (mSubtitleDelayMs != 0)
+                mMediaPlayer.setSubtitleDelay(mSubtitleDelayMs);
             if (mSubtitleRatioN != -1 && mSubtitleRatioD != -1)
                 mMediaPlayer.setSubtitleRatio(mSubtitleRatioN, mSubtitleRatioD);
             if ((mAudioFilter != 0) || (mNightModeOn != 0))
@@ -316,9 +319,6 @@ public class Player implements IPlayerControl,
         public void setSubtitleTrack(int subtitleTrack) {
             if (log.isDebugEnabled()) log.debug("setSubtitleTrack: {}", subtitleTrack);
             mSubtitleTrack = subtitleTrack;
-        }
-        public void setSubtitleDelay(int subtitleDelay) {
-            mSubtitleDelay = subtitleDelay;
         }
         public void setAudioTrack(int audioTrack) {
             if (log.isDebugEnabled()) log.debug("setAudioTrack: {}", audioTrack);
@@ -430,6 +430,10 @@ public class Player implements IPlayerControl,
 
     public void setVideoURI(Uri uri, Map<String, String> extraMap) {
         reset();
+        mSubtitleDelayMs = 0;
+        mSubtitleTimingTrack = -1;
+        mSubtitleTimelineAligned = true;
+        mSubtitlePlaybackSpeed = 1f;
         mUri = uri;
         mExtraMap = extraMap;
         String scheme = mUri.getScheme();
@@ -892,23 +896,40 @@ public class Player implements IPlayerControl,
     public boolean setSubtitleTrack(int stream) {
         if (log.isDebugEnabled()) log.debug("setSubtitleTrack: select stream {}", stream);
         if (isInPlaybackState()) {
-            return mMediaPlayer.setSubtitleTrack(stream);
+            if (!mMediaPlayer.setSubtitleTrack(stream)) return false;
         } else {
             mResumeCtx.setSubtitleTrack(stream);
-            return true;
         }
+        if (mSubtitleTimingTrack != stream) {
+            mSubtitleTimingTrack = stream;
+            if (mSubtitleDelayMs != 0) setSubtitleDelay(0);
+        }
+        return true;
     }
 
     public int checkCurrentFileExists(){
         return  mMediaPlayer!=null?mMediaPlayer.doesCurrentFileExists():mLastExistState;
     }
 
+    public int getSubtitleDelayMs() {
+        return mSubtitleDelayMs;
+    }
+
     public void setSubtitleDelay(int delay) {
+        mSubtitleDelayMs = delay;
         if (isInPlaybackState()) {
             mMediaPlayer.setSubtitleDelay(delay);
-        } else {
-            mResumeCtx.setSubtitleDelay(delay);
         }
+    }
+
+    long getSubtitleCueStartMs(Subtitle subtitle, long positionMs) {
+        // AVOS has already removed the container start time and included the requested delay.
+        // After a speed change, its cue timestamps use a different clock origin than getCurrentPosition().
+        return mSubtitleTimelineAligned && subtitle.getPosition() >= 0 ? subtitle.getPosition() : positionMs;
+    }
+
+    long getSubtitleCueDurationMs(Subtitle subtitle) {
+        return Math.round(subtitle.getDuration() * (double) mSubtitlePlaybackSpeed);
     }
 
     /**
@@ -965,6 +986,8 @@ public class Player implements IPlayerControl,
     };
 
     public void setAvSpeed(float speed) {
+        mSubtitlePlaybackSpeed = speed;
+        if (speed != 1f) mSubtitleTimelineAligned = false;
         if (isInPlaybackState()) {
             mMediaPlayer.setAvSpeed(speed);
         } else {

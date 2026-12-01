@@ -622,7 +622,7 @@ public class CustomApplication extends Application implements DefaultLifecycleOb
             if (mContext == null) log.warn("onCreate: mContext null!!!");
             if (jcifsUtils == null) jcifsUtils = JcifsUtils.getInstance(mContext);
             if (webdavUtils == null) webdavUtils = WebdavUtils.getInstance(mContext);
-            if (smbjUtils == null) smbjUtils = smbjUtils.getInstance(mContext);
+            if (smbjUtils == null) smbjUtils = SmbjUtils.getInstance(mContext);
             if (sshjUtils == null) sshjUtils = sshjUtils.getInstance(mContext);
             if (fileUtilsQ == null) fileUtilsQ = FileUtilsQ.getInstance(mContext);
         }).start();

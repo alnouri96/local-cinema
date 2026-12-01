@@ -48,7 +48,6 @@ public final class UnifiedSubtitleEngine {
     private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     private static final Pattern YEAR_PATTERN = Pattern.compile("(?:^|[\\s._(-])((?:19|20)\\d{2})(?=$|[\\s._)-])");
-    private static final Pattern SE_PATTERN = Pattern.compile("(?i)S(\\d{1,2})[\\s._-]*E(\\d{1,3})");
     private static final Pattern NON_LATIN = Pattern.compile("[\\p{InArabic}\\p{InCJK_Unified_Ideographs}\\p{InHangul_Syllables}\\p{InHiragana}\\p{InKatakana}\\p{InCyrillic}\\p{InHebrew}\\p{InDevanagari}]");
     private static final Pattern YIFY_ROW = Pattern.compile(
             "data-id=\"(\\d+)\"[\\s\\S]{0,650}?<span class=\"sub-lang\">([^<]+)</span>[\\s\\S]{0,420}?href=\"(/subtitles/[^\"]+)\"[\\s\\S]{0,220}?subtitle\\s*</span>\\s*([^<]+)<");
@@ -120,11 +119,17 @@ public final class UnifiedSubtitleEngine {
         public final String name;
         public final String extension;
         public final byte[] utf8Bytes;
+        public final String archivePath;
 
         public SubtitleFile(String name, String extension, byte[] utf8Bytes) {
+            this(name, extension, utf8Bytes, name);
+        }
+
+        private SubtitleFile(String name, String extension, byte[] utf8Bytes, String archivePath) {
             this.name = name;
             this.extension = extension;
             this.utf8Bytes = utf8Bytes;
+            this.archivePath = archivePath;
         }
     }
 
@@ -213,19 +218,22 @@ public final class UnifiedSubtitleEngine {
     private static String cleanSingleSegmentTitle(String raw, boolean fromPipe) {
         if (raw == null) return "";
         String t = normalizePipesAndBidi(raw).trim()
-                .replaceFirst("(?i)\\.(mp4|mkv|avi|webm|mov|m4v|ts|wmv)$", "")
+                .replaceFirst("(?i)\\.(mp4|mkv|avi|webm|mov|m4v|ts|m2ts|iso|wmv)$", "")
                 .replaceAll("\\[[^\\]]*\\]|\\{[^}]*\\}", " ")
                 .replaceAll("\\((?:فيلم|مسلسل|انمي|أنمي|movie|series|film)?\\s*(?:19|20)\\d{2}\\)", " ")
-                .replaceAll("(?i)(?:^|\\s|\\b)(?:2160p|1440p|1080p|720p|480p|360p|4K|8K|WEB[- .]?DL|WEBRip|Blu[- .]?Ray|BDRip|HDRip|HDTV|DVDRip|BRRip|HEVC|AVC|H\\.?26[45]|X\\.?26[45]|AV1|10bit|AAC|AC3|DTS|HDR10\\+?|HDR|SDR)(?:\\b|\\s|$).*", "")
-                .replaceAll("^(?:فيلم|فیلم|مسلسل|سریال|أنمي|انمي)\\s+", "")
                 .replace('.', ' ')
                 .replace('_', ' ')
                 .replace('|', ' ')
                 .replaceAll("\\s+", " ")
                 .trim();
+        t = t.replaceAll("(?i)(?:^|\\s)(?:2160p|1440p|1080[pi]|720p|576p|480p|360p|4K|8K|UHD|FHD|QHD|REMUX|BDREMUX|WEB[- ]?DL|WEBRip|Blu[- ]?Ray|BDRip|BRRip|HDRip|HDTV|DVDRip|DVDScr|IMAX|HYBRID|PROPER|REPACK|INTERNAL|EXTENDED|UNRATED|THEATRICAL|DIRECTORS[- ]?CUT|HEVC|AVC|VC[- ]?1|H\\s?26[45]|X\\s?26[45]|AV1|10bit|8bit|HDR10\\+?|HDR|DoVi|Dolby[- ]?Vision|DV|SDR|TrueHD|Atmos|DTS[- ]?HD|DTS[- ]?X|DTS|DDP?\\s?5?\\s?1?|EAC3|AC3|AAC|FLAC|LPCM)(?:\\b|\\s|$).*", "").trim();
+        t = t.replaceAll("^(?:فيلم|فیلم|مسلسل|سریال|أنمي|انمي)\\s+", "").trim();
         if (fromPipe) {
             t = t.replaceFirst("(?i)\\s+(?:Movie|Film|Series)$", "").trim();
-            t = t.replaceFirst("\\s+(?:19|20)\\d{2}$", "").trim();
+        }
+        String withoutTrailingYear = t.replaceFirst("\\s+(?:19|20)\\d{2}(?:\\s+[-–—].*)?$", "").trim();
+        if (!withoutTrailingYear.isEmpty()) {
+            t = withoutTrailingYear;
         }
         return t;
     }
@@ -261,21 +269,23 @@ public final class UnifiedSubtitleEngine {
         int season = knownSeason;
         int episode = knownEpisode;
         if (display.length() > 0 && (season <= 0 || episode <= 0)) {
-            Matcher se = SE_PATTERN.matcher(display);
-            if (se.find()) {
-                if (season <= 0) season = Integer.parseInt(se.group(1));
-                if (episode <= 0) episode = Integer.parseInt(se.group(2));
+            SubtitleMatch.EpisodeNumber number = SubtitleMatch.episodeNumber(display, season);
+            if (number != null && (knownSeries || number.season() >= 0)) {
+                if (season <= 0) season = number.season();
+                if (episode <= 0) episode = number.episode();
             }
         }
         boolean isSeries = knownSeries || season > 0 || episode > 0;
         int year = knownYear;
         if (year <= 0 && !display.isEmpty()) {
             Matcher ym = YEAR_PATTERN.matcher(display);
-            if (ym.find()) {
+            while (ym.find()) {
                 try { year = Integer.parseInt(ym.group(1)); } catch (Exception ignored) {}
             }
         }
-        String cleaned = cleanRawTitle(display.replaceAll("(?i)S\\d{1,2}[\\s._-]*E\\d{1,3}.*$", "").trim());
+        String cleaned = cleanRawTitle(isSeries
+                ? display.replaceAll("(?i)(?:^|[\\s._-])(?:s\\d{1,2}[\\s._-]*e|\\d{1,2}x)\\d{1,3}.*$", "").trim()
+                : display);
         String imdb = (knownImdb != null && knownImdb.matches("tt[0-9]+")) ? knownImdb : "";
         String englishTitle = !englishHint.isBlank() && !containsNonLatin(englishHint) ? englishHint : cleaned;
         boolean translated = false;
@@ -772,7 +782,7 @@ public final class UnifiedSubtitleEngine {
         String releaseRef = (vp.filename() != null && !vp.filename().isBlank()) ? vp.filename() : query.englishTitle;
         long searchStartMs = System.currentTimeMillis();
         long addonDeadlineMs = searchStartMs + 5000L;     // Strict 5.0s max wall-clock budget for Stremio subtitle add-ons
-        long standardDeadlineMs = searchStartMs + 11000L; // Shared wall-clock budget for built-in/API sources
+        long standardDeadlineMs = searchStartMs + 20000L; // Subsource can need a title lookup and a subtitle request.
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(12, Math.max(2, runnable.size())));
         record RunningSource(String srcId, Future<List<Candidate>> future) {}
         List<RunningSource> running = new ArrayList<>(runnable.size());
@@ -795,7 +805,11 @@ public final class UnifiedSubtitleEngine {
                         dedup.putIfAbsent(key, c);
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (InterruptedException interrupted) {
+                pool.shutdownNow();
+                Thread.currentThread().interrupt();
+                return Collections.emptyList();
+            } catch (Exception ignored) {
                 rs.future().cancel(true);
             }
         }
@@ -1198,8 +1212,10 @@ public final class UnifiedSubtitleEngine {
                 String mImdb = m.optString("imdbId", "").trim();
                 String mTitle = m.optString("title", "").trim();
                 if (!matchesSearchTarget(q, mImdb, mTitle, mTitle)) continue;
+                int candidateSeason = m.optInt("season", -1);
+                if (q.isSeries && q.season > 0 && candidateSeason > 0 && candidateSeason != q.season) continue;
                 if (movieId < 0) movieId = id;
-                boolean rightSeason = !q.isSeries || q.season <= 0 || m.optInt("season", -1) == q.season;
+                boolean rightSeason = !q.isSeries || q.season <= 0 || candidateSeason == q.season;
                 boolean rightImdb = !useImdb || imdbDigitsMatch(q.imdbId, mImdb);
                 if (rightImdb && rightSeason) { movieId = id; break; }
             }
@@ -1373,13 +1389,25 @@ public final class UnifiedSubtitleEngine {
 
     /** Downloads and unpacks any {@link Candidate} into one or more clean UTF-8 subtitle files. */
     public static List<SubtitleFile> download(Context context, Candidate candidate, int season, int episode) throws Exception {
+        List<SubtitleFile> all = downloadPack(context, candidate);
+        if (season < 0 || episode <= 0) return all;
+        List<SubtitleFile> matched = new ArrayList<>();
+        for (SubtitleFile file : all) {
+            SubtitleMatch.EpisodeNumber number = SubtitleMatch.episodeNumber(file.archivePath, season);
+            if (number != null && number.season() == season && number.episode() == episode) matched.add(file);
+        }
+        return matched.isEmpty() ? all : matched;
+    }
+
+    /** Keeps every valid archive entry so the TV can install a season in one download. */
+    public static List<SubtitleFile> downloadPack(Context context, Candidate candidate) throws Exception {
         if (candidate == null) throw new IOException("No subtitle selected");
         byte[] raw;
         if ("subsource".equals(candidate.downloadKind)) {
             String key = UnifiedSubtitleConfig.resolveSubsourceKey(context);
             if (key.isEmpty()) throw new IOException("Subsource API key missing");
             raw = httpGetBytes(candidate.downloadUrl, UA, Map.of("X-API-Key", key, "Accept", "application/zip"), 12000, 20000, 20 * 1024 * 1024);
-            return unpackZip(raw, season, episode);
+            return unpackZip(raw);
         }
         if ("opensubtitles_api".equals(candidate.downloadKind)) {
             String key = ProviderKeys.get(context, ProviderKeys.OPEN_SUBTITLES).trim();
@@ -1396,7 +1424,7 @@ public final class UnifiedSubtitleEngine {
             Map<String, String> headers = candidate.referer.isEmpty() ? null : Map.of("Referer", candidate.referer);
             raw = httpGetBytes(candidate.downloadUrl, BROWSER_UA, headers, 10000, 18000, 20 * 1024 * 1024);
             if (raw.length >= 2 && raw[0] == 'P' && raw[1] == 'K') {
-                return unpackZip(raw, season, episode);
+                return unpackZip(raw);
             }
             return List.of(toSubtitleFile(candidate.releaseName, raw));
         }
@@ -1405,11 +1433,11 @@ public final class UnifiedSubtitleEngine {
             byte[] unzipped = gunzip(raw);
             return List.of(toSubtitleFile(candidate.releaseName, unzipped));
         }
-        raw = httpGetBytes(candidate.downloadUrl, UA, null, 8000, 15000, 4 * 1024 * 1024);
+        raw = httpGetBytes(candidate.downloadUrl, UA, null, 8000, 15000, 20 * 1024 * 1024);
         if (raw.length >= 2 && raw[0] == 'P' && raw[1] == 'K') {
-            return unpackZip(raw, season, episode);
+            return unpackZip(raw);
         }
-        return List.of(toSubtitleFile(candidate.releaseName, raw));
+        return List.of(toSubtitleFile(candidate.releaseName, gunzip(raw)));
     }
 
     /** Live-tests a single provider against a known title and returns latency & live count. */
@@ -1484,7 +1512,7 @@ public final class UnifiedSubtitleEngine {
             }
         }
         text = text.replace("\uFEFF", "");
-        if (!text.contains("-->") && !text.contains("Dialogue:") && !text.contains("[Script Info]")) {
+        if (text.indexOf('\0') >= 0 || (!text.contains("-->") && !text.contains("Dialogue:") && !text.contains("[Script Info]"))) {
             throw new IOException("Invalid text subtitle");
         }
         return text.getBytes(StandardCharsets.UTF_8);
@@ -1501,38 +1529,31 @@ public final class UnifiedSubtitleEngine {
         else if (lower.endsWith(".ass")) ext = "ass";
         else if (lower.endsWith(".ssa")) ext = "ssa";
         else if (!lower.endsWith(".srt")) leaf = leaf + ".srt";
-        return new SubtitleFile(leaf, ext, clean);
+        return new SubtitleFile(leaf, ext, clean, name == null ? leaf : name);
     }
 
-    private static List<SubtitleFile> unpackZip(byte[] archive, int season, int episode) throws IOException {
+    private static List<SubtitleFile> unpackZip(byte[] archive) throws IOException {
         List<SubtitleFile> all = new ArrayList<>();
-        List<SubtitleFile> matchedEp = new ArrayList<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
             ZipEntry entry;
             int count = 0;
-            while ((entry = zip.getNextEntry()) != null && ++count <= 256) {
-                if (entry.isDirectory()) continue;
+            int remaining = 24 * 1024 * 1024;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (++count > 256) throw new IOException("Too many archive entries");
                 String name = entry.getName().replace('\\', '/');
-                if (name.startsWith("/") || name.contains("../")) continue;
                 String leaf = name.substring(name.lastIndexOf('/') + 1);
                 String lower = leaf.toLowerCase(Locale.ROOT);
-                if (!lower.matches(".*\\.(srt|vtt|ass|ssa)$")) continue;
-                byte[] bytes = readAll(zip, 4 * 1024 * 1024);
+                byte[] bytes = readAll(zip, Math.min(remaining, 4 * 1024 * 1024));
+                remaining -= bytes.length;
+                if (entry.isDirectory() || name.startsWith("/") || name.contains("../") || name.contains(":")
+                        || !lower.matches(".*\\.(srt|vtt|ass|ssa)$")) continue;
                 try {
-                    SubtitleFile sf = toSubtitleFile(leaf, bytes);
-                    all.add(sf);
-                    if (season > 0 && episode > 0) {
-                        Matcher m = SE_PATTERN.matcher(leaf);
-                        if (m.find() && Integer.parseInt(m.group(1)) == season && Integer.parseInt(m.group(2)) == episode) {
-                            matchedEp.add(sf);
-                        }
-                    }
+                    all.add(toSubtitleFile(name, bytes));
                 } catch (IOException ignored) {}
             }
         }
-        List<SubtitleFile> result = !matchedEp.isEmpty() ? matchedEp : all;
-        if (result.isEmpty()) throw new IOException("No supported subtitle files in archive");
-        return result;
+        if (all.isEmpty()) throw new IOException("No supported ZIP subtitle files");
+        return all;
     }
 
     private static byte[] gunzip(byte[] data) throws IOException {
@@ -1556,15 +1577,20 @@ public final class UnifiedSubtitleEngine {
 
     private static byte[] httpGetBytes(String url, String userAgent, Map<String, String> headers,
                                        int connectMs, int readMs, int maxBytes) throws IOException {
-        String current = url;
+        URL origin = new URL(url);
+        URL current = origin;
         for (int hop = 0; hop < 5; hop++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            HttpURLConnection conn = (HttpURLConnection) current.openConnection();
             conn.setConnectTimeout(connectMs);
             conn.setReadTimeout(readMs);
             conn.setInstanceFollowRedirects(false);
             if (userAgent != null) conn.setRequestProperty("User-Agent", userAgent);
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
+                    if ("X-API-Key".equalsIgnoreCase(e.getKey())
+                            && (!origin.getHost().equalsIgnoreCase(current.getHost())
+                            || !origin.getProtocol().equalsIgnoreCase(current.getProtocol())
+                            || origin.getPort() != current.getPort())) continue;
                     conn.setRequestProperty(e.getKey(), e.getValue());
                 }
             }
@@ -1573,7 +1599,7 @@ public final class UnifiedSubtitleEngine {
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
                     if (loc == null || loc.isBlank()) throw new IOException("HTTP " + code);
-                    current = new URL(new URL(current), loc.trim()).toString();
+                    current = new URL(current, loc.trim());
                     continue;
                 }
                 if (code != 200) throw new IOException("HTTP " + code);

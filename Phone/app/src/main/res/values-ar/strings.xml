@@ -444,7 +444,7 @@
     <!-- About dialog -->
     <string name="about_title">حول التطبيق</string>
     <string name="about_third_party_notice">يستخدم مركز التحميل شيفرة من LibreTorrent مرخّصة بموجب GNU GPL، الإصدار الثالث أو أي إصدار لاحق.</string>
-    <string name="about_description">تطوير MEEDX</string>
+    <string name="about_description">تطبيق الهاتف المرافق لـ Local Cinema TV. يتيح لك الاقتران للتحكم بالتشغيل وبث الوسائط وإدارة إعدادات الشاشة. من تطوير MEEDX.</string>
     <string name="feed_do_not_download_immediately">لا تقم بالتنزيل مباشرة</string>
     <string name="feeds_backup_selection_dialog_title">اختر ملف النسخ الاحتياطي</string>
     <string name="feed_item_open_article_url">فتح المقال</string>

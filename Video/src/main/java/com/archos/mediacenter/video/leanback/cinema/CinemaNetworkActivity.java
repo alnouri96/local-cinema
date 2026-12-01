@@ -265,7 +265,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         sectionsColumn.setClipChildren(false);
         sectionsColumn.setClipToPadding(false);
         int pad = dp(this, 12);
-        sectionsColumn.setPadding(pad, pad, pad, dp(this, 28));
+        sectionsColumn.setPaddingRelative(dp(this, 16), pad, dp(this, 16), dp(this, 28));
         scrollViewport.addView(sectionsColumn, new FrameLayout.LayoutParams(-1, -2));
 
         // Section 1: Indexed Library Folders
@@ -624,7 +624,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         card.setTag(cardKey);
         card.setOnFocusChangeListener((v, hasFocus) -> {
             nameTv.setTextColor(hasFocus ? GOLD : TEXT_WHITE);
-            v.animate().scaleX(hasFocus ? 1.02f : 1f).scaleY(hasFocus ? 1.02f : 1f)
+            v.animate().scaleX(hasFocus ? 1.01f : 1f).scaleY(hasFocus ? 1.02f : 1f)
                     .setDuration(motion(this) ? 100 : 0).start();
             if (hasFocus && !pendingReturnRestore) {
                 focusedCardKey = cardKey;
@@ -807,7 +807,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
             browserListContainer.setClipChildren(false);
             browserListContainer.setClipToPadding(false);
             int pad = dp(this, 12);
-            browserListContainer.setPadding(pad, pad, pad, dp(this, 24));
+            browserListContainer.setPaddingRelative(dp(this, 16), pad, dp(this, 16), dp(this, 24));
             bScroll.addView(browserListContainer, new FrameLayout.LayoutParams(-1, -2));
 
             root.addView(browserOverlay, new FrameLayout.LayoutParams(-1, -1));
@@ -987,7 +987,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
             nameTv.setTextColor(hasFocus ? ON_GOLD : TEXT_WHITE);
             metaTv.setTextColor(hasFocus ? 0xFF2D230E : TEXT_MUTED);
             if (icon.getDrawable() != null) icon.getDrawable().setTint(hasFocus ? ON_GOLD : GOLD);
-            v.animate().scaleX(hasFocus ? 1.018f : 1f).scaleY(hasFocus ? 1.018f : 1f)
+            v.animate().scaleX(hasFocus ? 1.01f : 1f).scaleY(hasFocus ? 1.018f : 1f)
                     .setDuration(motion(this) ? 95 : 0).start();
         });
 
@@ -1029,6 +1029,16 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
     // Dark/Gold SMB/NAS Share Authentication & Manual Server Dialogs
     // =========================================================================
 
+    private android.widget.CheckBox saveServerCheckbox(LinearLayout form) {
+        var box = new android.widget.CheckBox(this);
+        box.setText(l("حفظ بيانات الخادم وإعدادات SMB ومزامنتها مع الهاتف",
+                "Save server details and SMB settings and sync with phone"));
+        box.setTextColor(android.graphics.Color.WHITE);
+        box.setChecked(true);
+        form.addView(box);
+        return box;
+    }
+
     private void showShareAuthDialog(Uri shareUri, Runnable onAuthenticated) {
         if (shareUri == null) return;
         Credential existing = controller.getSavedCredential(shareUri);
@@ -1057,6 +1067,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         pasteLp.topMargin = dp(this, 8);
         form.addView(pasteBadge, pasteLp);
 
+        var save = saveServerCheckbox(form);
         AlertDialog dlg = CinemaUi.dialog(this)
                 .setTitle(l("بيانات الدخول للمشاركة", "Share Credentials"))
                 .setView(form)
@@ -1067,7 +1078,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                             userEt.getText().toString(),
                             passEt.getText().toString(),
                             domainEt.getText().toString(),
-                            true);
+                            save.isChecked());
                     if (onAuthenticated != null) onAuthenticated.run();
                 })
                 .create();
@@ -1125,6 +1136,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         pasteLp.topMargin = dp(this, 8);
         form.addView(pasteBadge, pasteLp);
 
+        var save = saveServerCheckbox(form);
         AlertDialog dlg = CinemaUi.dialog(this)
                 .setTitle(l("إضافة اتصال بخادم شبكة", "Connect to Network Server"))
                 .setView(formScroll)
@@ -1148,7 +1160,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                             userEt.getText().toString(),
                             passEt.getText().toString(),
                             "",
-                            true);
+                            save.isChecked());
                     Uri built = controller.connectAndSaveManualServer(spec);
                     if (built != null) {
                         if (afterConnect != null) afterConnect.run();

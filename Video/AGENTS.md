@@ -8,6 +8,8 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
 ### 1. Playback Engine & Nova Quarantine Boundary (`leanback/cinema/` & `player/`) — *Engine v2 Ready*
 
 - **Engine Routing & Boundaries (`leanback/cinema/`):**
+  - `CinemaRemoteSeek.java` — Media3 remote key acceleration, numeric mapping and deferred seek.
+  - `CinemaLibraryPlayback.java` — Media3 library identity, season navigation and activity result forwarding.
   - `CinemaPlaybackRouter.java` — Single entry point for launching local/SMB movies, season episodes, VOD/addon/torrent streams, and Live TV channels + canonical bookmark constants (`BOOKMARK_COMPLETED`, `BOOKMARK_UNKNOWN`).
   - `CinemaEngineBoundary.java` — Isolates HDMI display mode/refresh-rate matching (`cinema_display_mode`, `cinema_display_delay_ms`), HDR/RAM hardware profiling, aspect constants, and `VideoMetadata` probing.
   - `CinemaNovaLegacyPrefs.java` — Quarantines legacy Nova `SharedPreferences` keys (`ui_lang`, `enable_dynamic_audio_delay`, `playback_speed`, `pref_smbj`, `PlayerActivity.KEY_SUBTITLE_*`, `pref_dual_sub_position`) and legacy Nova preference/list screens away from modern Cinema UI.
@@ -33,6 +35,7 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
 - `CinemaSeriesActivity.java` — Series & multi-season browser, season pills, episode progress cards, and binge playback.
 - `CinemaMediaMoreDialog.java` — Unified `#171717` / `#E5A93B` «More / Technical Details & Media Actions» modal replacing Nova's legacy `VideoInfoActivity` / `VideoDetailsActivity` / `TvshowActivity` across Details, Series, Home, Watchlist, and `PlayerActivity`.
 - `CinemaWatchlistActivity.java`, `CinemaWatchStore.java`, `CinemaMediaTime.java` — Watchlist & Watched poster grids, local/Phone/Trakt watch-state DB & sync store, and in-memory/DB resume position tracker.
+- `CinemaCollections.java`, `res/drawable/cinema_heart.xml` — Favorites and Watchlist edits, shared media identity matching, and gold poster badges.
 - `CinemaActorActivity.java`, `CinemaTrailersActivity.java`, `CinemaYouTubeLauncher.java`, `CinemaDiscover.java` — Cast filmography & add-on stream lookup, trailers row/screen, SmartTube/YouTube launcher, and curated discovery rows.
 - `CinemaWeatherWidget.java`, `CinemaUi.java`, `CinemaTokens.java` — Home clock/weather widget, shared `#171717`/`#E5A93B` D-pad UI primitives, and design tokens.
 
@@ -52,9 +55,11 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
 ### 5. Unified Subtitles & Preferred Audio (`leanback/cinema/`)
 
 - `CinemaSubtitleHubDialog.java`, `CinemaSubtitleAppearancePanel.java`, `CinemaSubtitleColorPickerDialog.java`, `CinemaSubtitleTimingOverlay.java` — Unified live & pre-play Subtitle Hub, live appearance/opacity/outline controls, 9-color text / 5-color outline dialog, and translucent live timing offset bar.
+- `CinemaSubtitleRenderersFactory.java` tracks Media3 subtitle timing on the playback clock and applies the session offset in the text renderer.
 - `CinemaSubtitleSyncBridge.java` — Syncs `UnifiedSubtitleConfig` with legacy TV prefs (`CinemaNovaLegacyPrefs`) and broadcasts changes to paired Phones.
 - `CinemaAutoSubtitleFetcher.java`, `CinemaAutoSubtitles.java`, `SubtitleSources.java`, `SubtitleStorage.java`, `CinemaSubtitleLabels.java`, `CinemaSubtitleCodec.java` — One-tap auto-fetch, background matcher, seed builder, persistent video-to-subtitle binding DB, Arabic/RTL label formatter, and charset/encoding normalizer.
 - `SubsourceSearchActivity.java`, `SubsourceSettingsActivity.java`, `SubsourceClient.java`, `OpenSubtitleSearch.java` — Smart interactive subtitle search UI, Unified Subtitle Settings screen, Subsource API client, and OpenSubtitles client.
+- `res/values/cinema_smb_subtitles.xml` and `res/values-ar/cinema_smb_subtitles.xml` — SMB fallback and season-pack storage messages.
 - `CinemaLanguagePreferences.java` & `CinemaPreferredAudio.java` — Primary/secondary subtitle language helpers and preferred audio track auto-selector.
 
 ### 6. Stremio Add-ons, Live TV & Ambient Art Mode (`leanback/cinema/`)
@@ -67,6 +72,7 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
 
 - `CinemaSettingsActivity.java` & `CinemaCacheMaintenance.java` — Grouped `#171717`/`#E5A93B` TV Settings hub (with strict language deduplication: App & Poster languages in `Language & Priorities`, Audio priority exclusively in `Playback, Audio & Subtitles`, and Preferred Subtitle Language exclusively in `SubsourceSettingsActivity`) and safe cache analyzer/self-maintenance cleaner.
 - `CinemaLinkServer.java` (WS `8765`, HTTP `8766`), `CinemaPhoneLink.java`, `CinemaPhoneLinkActivity.java`, `CinemaTextImportActivity.java` — Bidirectional Phone WebSocket/HTTP server (remote, cast, Trakt/Add-on/Subtitle/Backup sync, deterministic `tv_settings_updated_at` + `tv_settings_hash` tracking across all API keys/OMDb/Stremio add-on configs & order/SMB shares & credentials/Home rows/Family Watch, and instant `TV_SETTINGS_CHANGED` push to connected Phones), QR pairing UI, and text paste receiver.
+- **About & Licenses** in `CinemaSettingsActivity.java` uses `shared-updater/src/com/meedx/updates/ProjectLicenses.java` for library details and bundled font notices.
 - `TvPermissionsWizardDialog.java`, `TvLocalAdbBridge.java`, `TvRemoteAccessibilityService.java`, `TvRemoteImeService.java`, `TvRemotePermissionKeeper.java`, `TvBackgroundConnectionService.java`, `TvBootReceiver.java` — Onboarding permissions wizard, hybrid Local ADB + Accessibility + IME remote input services, TCL/OEM background sleep guard, and boot starter.
 
 ### 8. Quarantined Legacy Nova Packages (Do Not Expand)

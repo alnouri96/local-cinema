@@ -1,59 +1,62 @@
 package com.archos.mediacenter.video.leanback.cinema;
 
+import android.content.ComponentName;
+import android.content.Context;
 import android.inputmethodservice.InputMethodService;
-import android.os.SystemClock;
-import android.view.KeyCharacterMap;
+import android.os.Build;
+import android.provider.Settings;
+import android.view.inputmethod.InputMethodManager;
 import android.view.KeyEvent;
 
-/** Optional key delivery while Android has attached this input method to an editor. */
+/** Legacy input method retained so the TV can restore its regular keyboard after an upgrade. */
 public final class TvRemoteImeService extends InputMethodService {
-    private static TvRemoteImeService current;
-
     @Override public boolean onEvaluateInputViewShown() { return false; }
 
     @Override public void onStartInput(android.view.inputmethod.EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
-        current = this;
+        if (Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()) return;
+        restoreTvKeyboard(this);
     }
 
-    @Override public void onFinishInput() {
-        if (current == this) current = null;
-        super.onFinishInput();
-    }
-
-    @Override public void onDestroy() {
-        if (current == this) current = null;
-        super.onDestroy();
-    }
-
-    static boolean edit(int move, int delete, String text) {
-        if (current == null) return false;
-        var connection = current.getCurrentInputConnection();
-        if (connection == null) return false;
-        if (move == 0 && delete == 0) return text.isEmpty() || connection.commitText(text, 1);
-        var snapshot = connection.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
-        if (snapshot == null || snapshot.text == null || snapshot.selectionEnd < 0) return false;
-        int start = Math.max(0, Math.min(snapshot.text.length(), snapshot.selectionEnd + move));
-        int end = Math.min(snapshot.text.length(), start + delete);
-        connection.beginBatchEdit();
+    /** Repairs a previous selection of the Remote Keys IME without changing an active TV keyboard. */
+    static void restoreTvKeyboard(Context context) {
+        if (context == null) return;
+        var resolver = context.getContentResolver();
+        String selected = Settings.Secure.getString(resolver, Settings.Secure.DEFAULT_INPUT_METHOD);
+        var remote = new ComponentName(context, TvRemoteImeService.class);
+        if (selected == null || !remote.equals(ComponentName.unflattenFromString(selected))) return;
+        var manager = context.getSystemService(InputMethodManager.class);
+        if (manager == null) return;
         try {
-            if (!connection.setSelection(snapshot.startOffset + start, snapshot.startOffset + end)) return false;
-            return delete == 0 && text.isEmpty() || connection.commitText(text, 1);
-        } finally {
-            connection.endBatchEdit();
+            for (var method : manager.getEnabledInputMethodList()) {
+                if (remote.equals(method.getComponent()) || !isKeyboard(method)) continue;
+                // Respect a change made in system settings while looking up enabled keyboards.
+                if (selected.equals(Settings.Secure.getString(resolver, Settings.Secure.DEFAULT_INPUT_METHOD))) {
+                    Settings.Secure.putString(resolver, Settings.Secure.DEFAULT_INPUT_METHOD, method.getId());
+                }
+                return;
+            }
+        } catch (SecurityException ignored) {
+            // Only Android or an app with WRITE_SECURE_SETTINGS can change the selected keyboard.
         }
     }
 
-    static boolean send(int key) {
-        if (current == null) return false;
-        var connection = current.getCurrentInputConnection();
-        if (connection == null) return false;
-        long time = SystemClock.uptimeMillis();
-        int flags = KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
-        boolean accepted = connection.sendKeyEvent(new KeyEvent(time, time, KeyEvent.ACTION_DOWN,
-                key, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags));
-        connection.sendKeyEvent(new KeyEvent(time, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
-                key, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags));
-        return accepted;
+    private static boolean isKeyboard(android.view.inputmethod.InputMethodInfo method) {
+        if (method.getSubtypeCount() == 0) return true;
+        for (int i = 0; i < method.getSubtypeCount(); i++) {
+            var subtype = method.getSubtypeAt(i);
+            if (!subtype.isAuxiliary() && "keyboard".equalsIgnoreCase(subtype.getMode())) return true;
+        }
+        return false;
     }
+
+    // Let Android handle physical keys, including repeated volume presses.
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        return super.onKeyUp(keyCode, event);
+    }
+
 }

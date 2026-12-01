@@ -435,6 +435,10 @@ public final class CinemaNetworkController implements NetworkScannerServiceVideo
     public Credential getSavedCredential(Uri uri) {
         if (uri == null) return null;
         try {
+            if ("smb".equalsIgnoreCase(uri.getScheme()) || "smbj".equalsIgnoreCase(uri.getScheme())) {
+                String address = SambaDiscovery.getIpFromShareName(uri.getHost());
+                return NetworkCredentialsDatabase.getInstance().getSmbCredential(uri, address == null ? uri.getHost() : address);
+            }
             Credential exact = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
             if (exact != null) return exact;
             if (uri.getHost() != null) {
@@ -458,7 +462,7 @@ public final class CinemaNetworkController implements NetworkScannerServiceVideo
         else NetworkCredentialsDatabase.getInstance().addCredential(cred);
 
         if (uri.getHost() != null) {
-            String hostRoot = (uri.getScheme() != null ? uri.getScheme() : "smb") + "://" + uri.getHost() + "/";
+            String hostRoot = uri.buildUpon().encodedPath("/").clearQuery().fragment(null).build().toString();
             Credential hostCred = new Credential(
                     username == null ? "" : username.trim(),
                     password == null ? "" : password,
@@ -487,6 +491,8 @@ public final class CinemaNetworkController implements NetworkScannerServiceVideo
         String uriStr = scheme + "://" + host + (port > 0 ? ":" + port : "") + path;
         Uri uri = Uri.parse(uriStr);
 
+        saveCredentialsForUri(uri, user, spec.password(), spec.domain(), spec.savePassword());
+        if (!spec.savePassword()) return uri;
         PreferenceManager.getDefaultSharedPreferences(appContext).edit()
                 .putInt("NET_LATEST_TYPE", spec.protocolIndex())
                 .putString("NET_LATEST_ADDRESS", host)
@@ -496,7 +502,6 @@ public final class CinemaNetworkController implements NetworkScannerServiceVideo
                 .putString("NET_LATEST_PATH", path)
                 .apply();
 
-        saveCredentialsForUri(uri, user, spec.password(), spec.domain(), spec.savePassword());
         String shortcutName = FileUtils.getName(uri);
         if (shortcutName == null || shortcutName.isBlank()) shortcutName = host;
         final String finalName = shortcutName;

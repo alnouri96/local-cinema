@@ -30,13 +30,12 @@ import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
 
 import com.hierynomus.mssmb2.SMBApiException;
 import com.hierynomus.protocol.commons.EnumWithValue;
-import com.hierynomus.security.bc.BCSecurityProvider;
+
 import com.hierynomus.smbj.SMBClient;
 import com.hierynomus.smbj.SmbConfig;
 import com.hierynomus.smbj.auth.AuthenticationContext;
 import com.hierynomus.smbj.common.SMBRuntimeException;
 import com.hierynomus.smbj.connection.Connection;
-import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException;
 import com.hierynomus.smbj.session.Session;
 import com.hierynomus.smbj.share.DiskShare;
 
@@ -84,15 +83,27 @@ public class SmbjUtils {
     private SmbjUtils(Context context) {
         mContext = context;
         if (log.isDebugEnabled()) log.debug("SmbjUtils: initializing contexts");
-        smbConfig = SmbConfig.builder().withSecurityProvider(new BCSecurityProvider()).withMultiProtocolNegotiate(true).withSigningRequired(false)
+        smbConfig = SmbConfig.builder().withSecurityProvider(new SmbSigningProvider()).withMultiProtocolNegotiate(true)
+                .withSigningEnabled(true).withSigningRequired(false)
                 .build();
     }
 
+    private NetworkCredentialsDatabase.Credential credential(Uri uri) {
+        NetworkCredentialsDatabase.Credential saved = NetworkCredentialsDatabase.getInstance().getSmbCredential(uri);
+        return saved != null ? saved : new NetworkCredentialsDatabase.Credential("", "",
+                buildKeyFromUri(uri).toString(), "", true);
+    }
+
     public synchronized void getSmbConnection(Uri uri) throws IOException, SMBApiException {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
-        if (cred == null)
-            cred = new NetworkCredentialsDatabase.Credential("anonymous", "", buildKeyFromUri(uri).toString(), "", true);
         String server = uri.getHost();
+        if (server == null) throw new IOException("Missing SMB server");
+        String serverIP = SambaDiscovery.getIpFromShareName(server);
+        if (serverIP == null) {
+            serverIP = JcifsUtils.getInstance(mContext).getBaseContextOnly(true)
+                    .getNameServiceClient().getByName(server).getHostAddress();
+            SambaDiscovery.registerShareNameIP(server, serverIP);
+        }
+        NetworkCredentialsDatabase.Credential cred = credential(uri);
         String password = cred.getPassword();
         String username = cred.getUsername();
         String domain = cred.getDomain();
@@ -103,30 +114,26 @@ public class SmbjUtils {
             SMBClient smbClient;
             if (smbConfig != null) smbClient = new SMBClient(smbConfig);
             else smbClient = new SMBClient();
-            String serverIP = SambaDiscovery.getIpFromShareName(server);
-            if (serverIP == null)
-                serverIP = JcifsUtils.getInstance(mContext).getBaseContextOnly(true).getNameServiceClient().getByName(server).getHostAddress();
             if (log.isTraceEnabled()) log.trace("getSmbConnection: {} -> {}", server, serverIP);
             smbConnection = (port != -1) ? smbClient.connect(serverIP, port) : smbClient.connect(serverIP);
-            smbjConnections.put(cred, smbConnection);
+
             // check that auth information is valid
             if (username == null || password == null) {
                 log.error("getSmbConnection: username or password is null for uri {}", uri);
                 throw new IOException("Invalid credentials: username or password is null");
             }
             // need to regenerate smbSession in this case too
-            AuthenticationContext ac = new AuthenticationContext(username, password.toCharArray(), domain);
-            if (ac == null) {
-                log.error("getSmbConnection: AuthenticationContext is null for uri {}", uri);
-                throw new IOException("Failed to create AuthenticationContext");
-            }
+            AuthenticationContext ac = password.isEmpty() && (username.isEmpty() || "anonymous".equalsIgnoreCase(username))
+                    ? AuthenticationContext.anonymous() : new AuthenticationContext(username, password.toCharArray(), domain);
             Session smbSession;
             try {
                 smbSession = smbConnection.authenticate(ac);
-            } catch (SMB2GuestSigningRequiredException e) {
-                log.error("getSmbConnection: caught SMB2GuestSigningRequiredException {} for uri {} -> throwing IOException instead", e.getMessage(), uri);
-                throw new IOException("getSmbConnection: SMB2GuestSigningRequiredException");
+            } catch (RuntimeException e) {
+                smbConnection.close(true);
+                throw new IOException("SMB session authentication failed", e);
             }
+            log.info("Authenticated SMB session using {}", smbConnection.getNegotiatedProtocol().getDialect());
+            smbjConnections.put(cred, smbConnection);
             smbjSessions.put(cred, smbSession);
         }
     }
@@ -135,9 +142,7 @@ public class SmbjUtils {
      * Reset cached share/session/connection for a URI and close existing resources.
      */
     public synchronized void resetConnection(Uri uri) {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
-        if (cred == null)
-            cred = new NetworkCredentialsDatabase.Credential("anonymous", "", buildKeyFromUri(uri).toString(), "", true);
+        NetworkCredentialsDatabase.Credential cred = credential(uri);
         DiskShare share = smbjShares.remove(cred);
         if (share != null) {
             try {
@@ -194,18 +199,16 @@ public class SmbjUtils {
     }
 
     public synchronized DiskShare getSmbShare(Uri uri) throws IOException, SMBApiException {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
-        if (cred == null)
-            cred = new NetworkCredentialsDatabase.Credential("anonymous", "", buildKeyFromUri(uri).toString(), "", true);
+        getSmbConnection(uri);
+        NetworkCredentialsDatabase.Credential cred = credential(uri);
         String shareName = getShareName(uri);
-        getSmbConnection(uri); // be sure to be connected
         // shareName can be null when asking for smbj://server/
         if (shareName == null) {
             log.warn("getSmbShare: returning null shareName for uri {}", uri);
-            return null;
+            throw new IOException("A disk share name is required");
         }
         DiskShare smbShare = smbjShares.get(cred);
-        if (smbShare == null || !shareName.equals(getShareName(Uri.parse(cred.getUriString()))) || !smbShare.isConnected()) {
+        if (smbShare == null || !shareName.equalsIgnoreCase(smbShare.getSmbPath().getShareName()) || !smbShare.isConnected()) {
             if (log.isTraceEnabled()) log.trace("getSmbShare: smbShare is null or not connected for {}", shareName);
             // ensures that there is a valid connection and regenerate session if not connected
             getSmbConnection(uri);
@@ -218,6 +221,7 @@ public class SmbjUtils {
                 } catch (SMBRuntimeException e) {
                     if (e.getCause() instanceof SocketException) {
                         // Try to reconnect
+                        resetConnection(uri);
                         getSmbConnection(uri);
                         smbSession = smbjSessions.get(cred);
                         if (smbSession != null) {
@@ -261,7 +265,7 @@ public class SmbjUtils {
      * Used when a protocol error (TransportException) indicates connection is compromised.
      */
     public synchronized void invalidateShare(Uri uri) {
-        NetworkCredentialsDatabase.Credential cred = NetworkCredentialsDatabase.getInstance().getCredential(uri.toString());
+        NetworkCredentialsDatabase.Credential cred = credential(uri);
         if (cred != null) {
             DiskShare share = smbjShares.remove(cred);
             if (share != null) {

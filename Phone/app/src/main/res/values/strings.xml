@@ -612,7 +612,7 @@
     <!-- About dialog -->
     <string name="about_title">About</string>
     <string name="about_third_party_notice">Download Center uses code from LibreTorrent, licensed under GNU GPL v3 or later.</string>
-    <string name="about_description">Developed by MEEDX</string>
+    <string name="about_description">Local Cinema Manager is the phone companion for Local Cinema TV. Pair to control playback, cast media and manage TV settings. Developed by MEEDX.</string>
     <string name="about_changelog">Changelog</string>
     <string name="perm_denied_warning_android_r">Access all files permission is required to download torrents and access .torrent files in arbitrary folders. Without this permission, Local Cinema Manager will only have access to a limited number of folders. Are you sure you want to deny this permission\?</string>
     <string name="torrents">Torrents</string>
@@ -778,7 +778,7 @@
     <string name="addon_collapse_installed">Hide installed add-ons</string>
     <string name="cinema_tv_favorite_channels_count">Favorite TV channels: %1$d</string>
     <string name="cinema_open_source_free">Open source and 100% free</string>
-    <string name="cinema_about_licenses">About and licenses</string>
+    <string name="cinema_about_licenses">About &amp; Licenses</string>
     <string name="cinema_source_code">Source code</string>
     <string name="cinema_third_party_licenses">Third-party licenses</string>
     <string name="cinema_project_link_unavailable">This device could not open the link.</string>

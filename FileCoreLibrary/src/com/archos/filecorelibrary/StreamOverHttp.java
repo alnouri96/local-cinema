@@ -59,9 +59,9 @@ public class StreamOverHttp {
 
 	private String fileMimeType;
 	private static final int BUFFER_SIZE = 8192;
-	private static final int SMB_READ_AHEAD_BUFFER_SIZE = 512 * 1024;
-	private static final int SMB_COPY_BUFFER_SIZE = 64 * 1024;
+	private static final int SMB_COPY_BUFFER_SIZE = 256 * 1024;
 	private ServerSocket serverSocket;
+    private boolean singleFile;
 	private Thread mainThread;
 	private MetaFile2 mMetaFile;
 
@@ -101,10 +101,15 @@ public class StreamOverHttp {
 		mainThread.start();
 	}
     public StreamOverHttp(final Uri uri, final String forceMimeType) throws IOException{
+        this(uri, forceMimeType, false);
+    }
+
+    public StreamOverHttp(Uri uri, String forceMimeType, boolean loopbackOnly) throws IOException {
 		mUri = uri;
 		mName = FileUtils.getName(mUri);
         fileMimeType = forceMimeType!=null ? forceMimeType : "*/*";
-        serverSocket = new ServerSocket(0);
+        singleFile = loopbackOnly;
+        serverSocket = loopbackOnly ? new ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1")) : new ServerSocket(0);
         mainThread = new Thread(new Runnable(){
             public void run(){
                 try {
@@ -205,7 +210,12 @@ public class StreamOverHttp {
 		public void run(){
 			try {
 				openInputStream();
-				handleResponse(socket);
+                if (is == null) {
+                    if (socket.isClosed()) return;
+                    sendError(socket, HTTP_INTERNALERROR, "Cannot open media source");
+                    return;
+                }
+                handleResponse(socket);
 			} catch(IOException e) {
 				caughtException(e, "StreamOverHttp:HttpSession", "IOException while running for " + mUri);
 			} finally {
@@ -226,14 +236,28 @@ public class StreamOverHttp {
 
 		private void openInputStream() throws IOException{
 			boolean isAskingPoster = false;
-			boolean needsToStream = false;
+
 			long startFrom = 0;
 			mPre = new Properties();
 			mInS = socket.getInputStream();
 			String path=null;
 			if(mInS != null){
 				byte[] buf = new byte[BUFFER_SIZE];
-				mRlen = mInS.read(buf, 0, buf.length);
+                BufferedInputStream request = new BufferedInputStream(mInS, BUFFER_SIZE);
+                int count = 0;
+                int lineLength = 0;
+                while (count < buf.length) {
+                    int next = request.read();
+                    if (next < 0) return;
+                    buf[count++] = (byte) next;
+                    if (next == '\n') {
+                        if (lineLength == 0) break;
+                        lineLength = 0;
+                    } else if (next != '\r') {
+                        lineLength++;
+                    }
+                }
+                mRlen = count;
 				ByteArrayInputStream hbis = new ByteArrayInputStream(buf, 0, mRlen);
 				BufferedReader hin = new BufferedReader(new InputStreamReader(hbis));
 				try {
@@ -241,12 +265,20 @@ public class StreamOverHttp {
 					if((encodedPath=decodeHeader(socket, hin, mPre))!=null){
 						String range = mPre.getProperty("range");
 						if(range!=null) {
-							range = range.substring(6);
+                            if (!range.matches("bytes=[0-9]+-[0-9]*")) {
+                                sendError(socket, HTTP_416, null);
+                                return;
+                            }
+                            range = range.substring(6);
 
 							int minus = range.indexOf('-');
 							String startR = range.substring(0, minus);
-							startFrom = Long.parseLong(startR);
-							needsToStream = true;
+							try {
+                                startFrom = Long.parseLong(startR);
+                            } catch (NumberFormatException invalidOffset) {
+                                sendError(socket, HTTP_416, null);
+                                return;
+                            }
 						}
 						path = Uri.decode(encodedPath);
 					}
@@ -297,7 +329,7 @@ public class StreamOverHttp {
 						if(!isResourcePoster(mPosterLocalUri))
 							metaFile2 = MetaFile2Factory.getMetaFileForUrl(mPosterLocalUri);
 					} else {
-						if (!mName.equals(name)) {
+						if (!singleFile && !mName.equals(name)) {
 							List<MetaFile2> subs = getSubtitleList(mUri);
 							String extension = MimeUtils.getExtension(path);
 							for (MetaFile2 sub : subs) {
@@ -363,35 +395,8 @@ public class StreamOverHttp {
 
 		private void handleResponse(Socket socket) throws TransportException {
 			try {
-				InputStream inS = socket.getInputStream();
-				if(inS == null&&mInS==null)
-					return;
-				else if(inS == null)
-					inS = mInS; //we have already touched the stream
-
-				byte[] buf = new byte[BUFFER_SIZE];
-				int rlen =mRlen;
-				if(mRlen<0)
-					rlen= inS.read(buf, 0, buf.length);
-				if(rlen < 0&&mRlen<0)
-					return;
-				else if (rlen < 0)
-					rlen = mRlen; // we already have the length (ssh)
-
-				// Create a BufferedReader for parsing the header.
-				ByteArrayInputStream hbis = new ByteArrayInputStream(buf, 0, rlen);
-				BufferedReader hin = new BufferedReader(new InputStreamReader(hbis));
-				Properties pre = new Properties();
-
-				// Decode the header into params and header java properties
-				boolean decode = decodeHeader(socket, hin, pre)!=null;
-				if(!decode&&mPre==null)
-					return;
-				else if(!decode)
-					pre = mPre; // properties have already been decoded (ssh)
-
-				String range = pre.getProperty("range");
-
+                byte[] buf = new byte[BUFFER_SIZE];
+                String range = mPre.getProperty("range");
 				Properties headers = new Properties();
 				if(length!=-1)
 					headers.put("Content-Length", String.valueOf(length));
@@ -420,12 +425,11 @@ public class StreamOverHttp {
 							caughtException(nfe, "StreamOverHttp:handleResponse", "NumberFormatException");
 						}
 					}
-					if(startFrom >= length){
+					if(length >= 0 && startFrom >= length){
 						sendError(socket, HTTP_416, null);
-						inS.close();
 						return;
 					}
-					if(endAt < 0)
+					if(endAt < 0 || (length > 0 && endAt >= length))
 						endAt = length - 1;
 					sendCount = (endAt - startFrom + 1);
 					if (log.isDebugEnabled()) log.debug("handleResponse: startFrom = {} + endAt={} sendCount={} (length = {})", startFrom, endAt, sendCount, length);
@@ -450,9 +454,6 @@ public class StreamOverHttp {
 				} catch(Throwable t) {
 					caughtException(t, "StreamOverHttp:handleResponse", "Throwable");
 				}
-			} catch(InterruptedException ie) {
-				// thrown by sendError, ignore and exit the thread
-				caughtException(ie, "StreamOverHttp:handleResponse", "InterruptedException");
 			}
 		}
 
@@ -570,8 +571,12 @@ public class StreamOverHttp {
 			if(count<0)
 				break;
 			if (log.isDebugEnabled()) log.debug("copyStream: looping tmpBuf is of length {} writing count {}", tmpBuf.length, count);
-			out.write(tmpBuf, 0, count); // TODO MARC CRASH HERE
-			out.flush();
+			try {
+                out.write(tmpBuf, 0, count);
+            } catch (java.net.SocketException cancelledRequest) {
+                // A cancelled HTTP range owns only this stream and socket.
+                return;
+            }
 			maxSize -= count;
 		}
 	}
@@ -586,14 +591,13 @@ public class StreamOverHttp {
 	 */
 	private void sendResponse(Socket socket, String status, String mimeType, Properties header, InputStream isInput, long sendCount, byte[] buf, String errMsg) throws IOException {
 		if (log.isDebugEnabled()) log.debug("sendResponse");
-		BufferedInputStream bin = null;
+		InputStream body = isInput;
 		final boolean smbStream = isSmbStream();
-		final int inputBufferSize = smbStream ? SMB_READ_AHEAD_BUFFER_SIZE : BUFFER_SIZE * 10;
 		try {
 			OutputStream out = socket.getOutputStream();
 			PrintWriter pw = new PrintWriter(out);
-			if (isInput != null)
-				bin = new BufferedInputStream(isInput, inputBufferSize);
+			if (isInput != null && !smbStream)
+				body = new BufferedInputStream(isInput, BUFFER_SIZE * 10);
 			{
 				String retLine = "HTTP/1.0 " + status + " \r\n";
 				pw.print(retLine);
@@ -617,7 +621,7 @@ public class StreamOverHttp {
 			if(isInput != null) {
 				byte[] copyBuf = (smbStream && buf != null && buf.length < SMB_COPY_BUFFER_SIZE)
 						? new byte[SMB_COPY_BUFFER_SIZE] : buf;
-				copyStream(bin, out, copyBuf, sendCount);
+				copyStream(body, out, copyBuf, sendCount);
 			}
 			else if(errMsg!=null) {
 				pw.print(errMsg);
@@ -633,12 +637,7 @@ public class StreamOverHttp {
 			} catch(Throwable t) {
 				caughtException(t, "StreamOverHttp:sendResponse", "Throwable closing socket");
 			}
-			if (bin != null)
-				try{
-					bin.close();
-				} catch(Throwable t) {
-					caughtException(t, "StreamOverHttp:sendResponse", "Throwable closing bin");
-				}
+            // HttpSession closes the input handle exactly once in its finally block.
 		}
 	}
 }

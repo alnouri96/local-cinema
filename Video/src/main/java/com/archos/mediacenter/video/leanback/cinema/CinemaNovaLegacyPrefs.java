@@ -77,12 +77,6 @@ public final class CinemaNovaLegacyPrefs {
         return KEY_LEGACY_SMBJ.equals(key);
     }
 
-    public static void enforceStableSmbTransport(SharedPreferences.Editor editor) {
-        if (editor != null) {
-            editor.putBoolean(KEY_LEGACY_SMBJ, false);
-        }
-    }
-
     public static void enableLegacyPlaybackSpeedPref(SharedPreferences.Editor editor) {
         if (editor != null) {
             editor.putBoolean(KEY_LEGACY_PLAYBACK_SPEED, true);
@@ -93,7 +87,7 @@ public final class CinemaNovaLegacyPrefs {
     public static LegacySubtitleSnapshot readLegacySubtitleSnapshot(SharedPreferences sp) {
         int size = sp.getInt(PlayerActivity.KEY_SUBTITLE_SIZE, 36);
         int vpos = sp.getInt(PlayerActivity.KEY_SUBTITLE_VPOS, 64);
-        int color = sp.getInt(PlayerActivity.KEY_SUBTITLE_COLOR, Color.WHITE);
+        int color = sp.getInt(PlayerActivity.KEY_SUBTITLE_COLOR, UnifiedSubtitleConfig.DEFAULT_TEXT_COLOR);
         boolean bg = sp.getBoolean(PlayerActivity.KEY_SUBTITLE_BG, false);
         int bgOp = sp.getInt(PlayerActivity.KEY_SUBTITLE_BG_OPACITY, 75);
         int outlineLvl = sp.getInt(PlayerActivity.KEY_SUBTITLE_OUTLINE_LEVEL,
@@ -101,6 +95,10 @@ public final class CinemaNovaLegacyPrefs {
         int outlineCol = sp.getInt(PlayerActivity.KEY_SUBTITLE_OUTLINE_COLOR, Color.BLACK);
         int dualPos = sp.getInt(KEY_DUAL_SUB_POSITION, 1);
         return new LegacySubtitleSnapshot(size, vpos, color, bg, bgOp, outlineLvl, outlineCol, dualPos);
+    }
+
+    public static int readLegacySecondarySubtitleSize(SharedPreferences sp) {
+        return sp.getInt("cinema_secondary_size", -1);
     }
 
     /** Mirrors {@link UnifiedSubtitleConfig} into legacy Nova player SharedPreferences keys. */

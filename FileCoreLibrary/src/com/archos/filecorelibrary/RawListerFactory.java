@@ -38,7 +38,7 @@ public class RawListerFactory {
     public static RawLister getRawListerForUrl(Uri uri) {
 
         if ("smb".equals(uri.getScheme())) {
-            if (isSMBjEnabled()) return new SmbjRawLister(uri);
+            if (isSMBjEnabled() && !uri.getPathSegments().isEmpty()) return new SmbjRawLister(uri);
             else return new JcifsRawLister(uri);
         }
         else if ("ftp".equals(uri.getScheme()) || "ftps".equals(uri.getScheme())) {

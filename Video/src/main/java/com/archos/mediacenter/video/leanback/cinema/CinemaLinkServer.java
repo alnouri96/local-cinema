@@ -119,7 +119,7 @@ public final class CinemaLinkServer extends WebSocketServer {
         String[] storeNames = {
                 "cinema_link", "meedx_stremio_addons", "cinema_addons_order", "cinema_addon_state",
                 "meedx_provider_keys", "trakt_sync_prefs", "subsource_secure", "omdb_secure",
-                "unified_subtitle_config", "live_tv_prefs", "live_channel_favorites"
+                "meedx_unified_subtitles", "live_tv_prefs", "live_channel_favorites"
         };
         var defSp = androidx.preference.PreferenceManager.getDefaultSharedPreferences(app);
         defSp.registerOnSharedPreferenceChangeListener(tvPrefsChangeListener);
@@ -184,6 +184,7 @@ public final class CinemaLinkServer extends WebSocketServer {
                         .put("type", "TV_SETTINGS_CHANGED")
                         .put("tv_settings_updated_at", now)
                         .put("tv_settings_hash", newHash)
+                        .put("subtitle_config", com.meedx.providers.UnifiedSubtitleConfig.exportSyncJson(libraryContext))
                         .toString();
                 for (WebSocket ws : phones.values()) {
                     if (ws != null && ws.isOpen()) {
@@ -548,7 +549,9 @@ public final class CinemaLinkServer extends WebSocketServer {
         }
         boolean lightweightReconnect = command.optBoolean("lightweight_reconnect", false);
         android.util.Log.i("CinemaLink", "Phone registered" + (lightweightReconnect ? " (lightweight reconnect)" : ""));
+        CinemaSubtitleSyncBridge.ensureBootstrapped(libraryContext);
         TvRemotePermissionKeeper.ensureAccessibilityEnabled(libraryContext);
+        main.post(() -> TvRemoteImeService.restoreTvKeyboard(libraryContext));
         TvLocalAdbBridge.reconnectIfEnabledAsync(libraryContext);
         socket.send(new JSONObject().put("type", "CONNECTED").put("name", android.os.Build.MODEL)
                 .put("controller", id.equals(prefs.getString("active", "")))
@@ -558,6 +561,7 @@ public final class CinemaLinkServer extends WebSocketServer {
                 .put("remote_tier", TvRemotePermissionKeeper.tierName(libraryContext))
                 .put("tv_settings_updated_at", prefs.getLong(PREF_TV_SETTINGS_UPDATED_AT, 0L))
                 .put("tv_settings_hash", prefs.getString(PREF_TV_SETTINGS_HASH, ""))
+                .put("subtitle_config", com.meedx.providers.UnifiedSubtitleConfig.exportSyncJson(libraryContext))
                 .toString());
         broadcastRemoteStatus(libraryContext);
         main.post(() -> sendPlayback(socket));
@@ -587,10 +591,6 @@ public final class CinemaLinkServer extends WebSocketServer {
         try {
             var obj = new JSONObject().put("type", "API_KEYS_SYNC");
             String tid = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_ID);
-            String tsec = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_SECRET);
-            String tacc = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_ACCESS_TOKEN);
-            String tref = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_REFRESH_TOKEN);
-            String texp = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_EXPIRES_AT);
             String tuser = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_USERNAME);
             String tslug = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TRAKT_SLUG);
             String sub = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.SUBSOURCE);
@@ -601,10 +601,6 @@ public final class CinemaLinkServer extends WebSocketServer {
             String tmdb = com.meedx.providers.ProviderKeys.get(context, com.meedx.providers.ProviderKeys.TMDB);
 
             if (!tid.isBlank()) obj.put("trakt_id", tid);
-            if (!tsec.isBlank()) obj.put("trakt_secret", tsec);
-            if (!tacc.isBlank()) obj.put("trakt_access_token", tacc);
-            if (!tref.isBlank()) obj.put("trakt_refresh_token", tref);
-            if (!texp.isBlank()) obj.put("trakt_expires_at", texp);
             if (!tuser.isBlank()) obj.put("trakt_username", tuser);
             if (!tslug.isBlank()) obj.put("trakt_slug", tslug);
             if (!sub.isBlank()) obj.put("subsource_key", sub);
@@ -1016,7 +1012,7 @@ public final class CinemaLinkServer extends WebSocketServer {
             JSONObject incomingSubCfg = command.optJSONObject("subtitle_config");
             boolean subCfgApplied = false;
             if (incomingSubCfg != null) {
-                subCfgApplied = com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(libraryContext, incomingSubCfg, true);
+                subCfgApplied = com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(libraryContext, incomingSubCfg, false);
                 if (subCfgApplied) {
                     CinemaSubtitleSyncBridge.applyUnifiedToTvPrefs(libraryContext);
                     saveDualSubtitlePosition(libraryContext,
@@ -1072,8 +1068,11 @@ public final class CinemaLinkServer extends WebSocketServer {
         JSONObject cfg = command.optJSONObject("subtitle_config");
         if (cfg == null) return;
         syncIo.execute(() -> {
-            com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(libraryContext, cfg, true);
-            CinemaSubtitleSyncBridge.applyUnifiedToTvPrefs(libraryContext);
+            if (!com.meedx.providers.UnifiedSubtitleConfig.importSyncJson(libraryContext, cfg, false)) {
+                broadcastSubtitleConfig(libraryContext);
+                return;
+            }
+            CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(libraryContext);
             int dualPos = com.meedx.providers.UnifiedSubtitleConfig.dualSubPosition(libraryContext);
             saveDualSubtitlePosition(libraryContext, dualPos);
             libraryContext.sendBroadcast(new android.content.Intent(ACTION_API_SYNC_UPDATED)
@@ -1097,48 +1096,36 @@ public final class CinemaLinkServer extends WebSocketServer {
         });
     }
 
+    public static void disconnectTraktAccount(android.content.Context context) {
+        disconnectTraktAccount(context, System.currentTimeMillis());
+    }
+
+    private static void disconnectTraktAccount(android.content.Context context, long requestedAt) {
+        var prefs = context.getSharedPreferences("trakt_sync_prefs", android.content.Context.MODE_PRIVATE);
+        prefs.edit().putLong("tv_trakt_unlinked_at", Math.max(requestedAt,
+                prefs.getLong("tv_trakt_unlinked_at", 0L))).commit();
+        com.meedx.providers.TraktSyncClient.signOut(context);
+        com.archos.mediacenter.utils.trakt.Trakt.resetProviderSession(context);
+        context.sendBroadcast(new android.content.Intent(ACTION_WATCH_SYNC_UPDATED).setPackage(context.getPackageName()));
+    }
+
+    private boolean acceptTraktSession(JSONObject session, boolean explicit) {
+        if (session == null || libraryContext == null) return false;
+        var prefs = libraryContext.getSharedPreferences("trakt_sync_prefs", android.content.Context.MODE_PRIVATE);
+        long unlinkedAt = prefs.getLong("tv_trakt_unlinked_at", 0L);
+        if (!explicit && unlinkedAt > 0 && session.optLong("trakt_created_at", 0L) <= unlinkedAt / 1000L) return false;
+        if (!com.meedx.providers.TraktSyncClient.importSession(libraryContext, session)) return false;
+        prefs.edit().remove("tv_trakt_unlinked_at").apply();
+        com.archos.mediacenter.utils.trakt.Trakt.resetProviderSession(libraryContext);
+        libraryContext.sendBroadcast(new android.content.Intent(ACTION_WATCH_SYNC_UPDATED)
+                .setPackage(libraryContext.getPackageName()));
+        CinemaWatchStore.syncWithTraktAsync(libraryContext);
+        return true;
+    }
+
     private void applyApiKeysSyncBlocking(JSONObject command) {
         if (libraryContext == null || command == null) return;
-        boolean traktChanged = false;
-        String traktId = com.meedx.providers.TraktSyncClient.normalizeClientId(command.optString("trakt_id", ""));
-        if (!traktId.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_ID, traktId);
-            traktChanged = true;
-        }
-        if (command.has("trakt_secret")) {
-            String traktSecret = command.optString("trakt_secret", "").trim();
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_SECRET, traktSecret);
-            traktChanged = true;
-        }
-        String access = command.optString("trakt_access_token", "").trim();
-        if (!access.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_ACCESS_TOKEN, access);
-            traktChanged = true;
-        }
-        String refresh = command.optString("trakt_refresh_token", "").trim();
-        if (!refresh.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_REFRESH_TOKEN, refresh);
-            traktChanged = true;
-        }
-        String expires = command.optString("trakt_expires_at", "").trim();
-        if (!expires.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_EXPIRES_AT, expires);
-            traktChanged = true;
-        }
-        String username = command.optString("trakt_username", "").trim();
-        if (!username.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_USERNAME, username);
-            traktChanged = true;
-        }
-        String slug = command.optString("trakt_slug", "").trim();
-        if (!slug.isEmpty()) {
-            com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.TRAKT_SLUG, slug);
-            traktChanged = true;
-        }
-        if (command.optBoolean("trakt_signout", false)) {
-            com.meedx.providers.TraktSyncClient.signOut(libraryContext);
-            traktChanged = true;
-        }
+        acceptTraktSession(command, false);
         if (command.has("opensubtitles_key")) {
             String osKey = command.optString("opensubtitles_key", "").trim();
             com.meedx.providers.ProviderKeys.save(libraryContext, com.meedx.providers.ProviderKeys.OPEN_SUBTITLES, osKey);
@@ -1175,12 +1162,6 @@ public final class CinemaLinkServer extends WebSocketServer {
             } catch (Exception ignored) {}
         }
         com.meedx.providers.TraktSyncClient.migrateAndCleanCredentials(libraryContext);
-        if (traktChanged) {
-            com.archos.mediacenter.utils.trakt.Trakt.resetProviderSession(libraryContext);
-            if (com.meedx.providers.TraktSyncClient.isConnected(libraryContext)) {
-                CinemaWatchStore.syncWithTraktAsync(libraryContext);
-            }
-        }
     }
 
     private static JSONObject exportTvSmbSharesJson(android.content.Context app) {
@@ -1630,10 +1611,10 @@ public final class CinemaLinkServer extends WebSocketServer {
         java.util.Iterator<String> keys = src.keys();
         while (keys.hasNext()) {
             String key = keys.next();
-            if (CinemaNovaLegacyPrefs.isLegacySmbjKey(key)) continue;
             JSONObject wrapper = src.optJSONObject(key);
             if (wrapper == null) continue;
             String t = wrapper.optString("t", "");
+            if (CinemaNovaLegacyPrefs.isLegacySmbjKey(key) && !"b".equals(t)) continue;
             switch (t) {
                 case "b" -> ed.putBoolean(key, wrapper.optBoolean("v", false));
                 case "i" -> ed.putInt(key, wrapper.optInt("v", 0));
@@ -1653,7 +1634,6 @@ public final class CinemaLinkServer extends WebSocketServer {
                 }
             }
         }
-        CinemaNovaLegacyPrefs.enforceStableSmbTransport(ed);
         ed.apply();
     }
 
@@ -1739,6 +1719,20 @@ public final class CinemaLinkServer extends WebSocketServer {
             }
             if ("API_KEYS_SYNC".equals(type)) {
                 handleApiKeysSync(command);
+                return;
+            }
+            if ("TRAKT_SESSION_SYNC".equals(type)) {
+                syncIo.execute(() -> {
+                    if (libraryContext == null || phones.get(id) != socket) return;
+                    long unlink = command.optLong("unlink_at", 0L);
+                    if (unlink > 0L) disconnectTraktAccount(libraryContext, Math.min(unlink, System.currentTimeMillis()));
+                    else acceptTraktSession(command.optJSONObject("session"), command.optBoolean("explicit"));
+                    try {
+                        if (socket.isOpen()) socket.send(new JSONObject().put("type", "TRAKT_SESSION_ACK")
+                                .put("unlink_at", unlink)
+                                .put("trakt_connected", com.meedx.providers.TraktSyncClient.isConnected(libraryContext)).toString());
+                    } catch (Exception ignored) {}
+                });
                 return;
             }
             if ("SUBTITLE_CONFIG_SYNC".equals(type)) {
@@ -2149,13 +2143,23 @@ public final class CinemaLinkServer extends WebSocketServer {
                     }
                     sendPlayback(socket);
                 });
-            } else if ("KEY".equals(type) || "KEY_HOLD".equals(type)) {
-                int key = command.getInt("key");
+            } else if ("KEY".equals(type) || "KEY_HOLD".equals(type)
+                    || "VOL_UP".equals(type) || "VOL_DOWN".equals(type) || "MUTE".equals(type)) {
+                int key = switch (type) {
+                    case "VOL_UP" -> android.view.KeyEvent.KEYCODE_VOLUME_UP;
+                    case "VOL_DOWN" -> android.view.KeyEvent.KEYCODE_VOLUME_DOWN;
+                    case "MUTE" -> android.view.KeyEvent.KEYCODE_VOLUME_MUTE;
+                    default -> command.getInt("key");
+                };
                 boolean held = "KEY_HOLD".equals(type) || (key == 23 && command.optBoolean("held"));
                 android.util.Log.d("TV_REMOTE_RX", type + " " + key + " held=" + held);
                 String transport = command.optString("remote_transport");
                 main.post(() -> {
                     if (!activeRemote(socket)) return;
+                    if (adjustRemoteVolume(key)) {
+                        sendPlayback(socket);
+                        return;
+                    }
                     if ("adb".equals(transport) && TvLocalAdbBridge.isReady()) {
                         dispatchAdbKeyWithAccFallback(key, held);
                         return;
@@ -2789,6 +2793,20 @@ public final class CinemaLinkServer extends WebSocketServer {
         return true;
     }
 
+    private boolean adjustRemoteVolume(int key) {
+        int adjustment = switch (key) {
+            case android.view.KeyEvent.KEYCODE_VOLUME_UP -> android.media.AudioManager.ADJUST_RAISE;
+            case android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> android.media.AudioManager.ADJUST_LOWER;
+            case android.view.KeyEvent.KEYCODE_VOLUME_MUTE -> android.media.AudioManager.ADJUST_TOGGLE_MUTE;
+            default -> android.media.AudioManager.ADJUST_SAME;
+        };
+        if (adjustment == android.media.AudioManager.ADJUST_SAME) return false;
+        var audio = libraryContext.getSystemService(android.media.AudioManager.class);
+        if (audio != null) audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                adjustment, android.media.AudioManager.FLAG_SHOW_UI);
+        return true;
+    }
+
     private boolean dispatchKey(int key, boolean held) {
         return dispatchKey(key, held, true);
     }
@@ -2800,15 +2818,6 @@ public final class CinemaLinkServer extends WebSocketServer {
             long time = android.os.SystemClock.uptimeMillis();
             audio.dispatchMediaKeyEvent(new android.view.KeyEvent(time, time, 0, key, 0));
             audio.dispatchMediaKeyEvent(new android.view.KeyEvent(time, time, 1, key, 0));
-            return true;
-        }
-        if (key == 24 || key == 25 || key == 164) {
-            var audio = libraryContext.getSystemService(android.media.AudioManager.class);
-            audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
-                    key == 24 ? android.media.AudioManager.ADJUST_RAISE
-                    : key == 25 ? android.media.AudioManager.ADJUST_LOWER
-                    : android.media.AudioManager.ADJUST_TOGGLE_MUTE,
-                    android.media.AudioManager.FLAG_SHOW_UI);
             return true;
         }
         if (key == android.view.KeyEvent.KEYCODE_HOME) {
@@ -2837,10 +2846,6 @@ public final class CinemaLinkServer extends WebSocketServer {
             return true;
         }
         if (key == android.view.KeyEvent.KEYCODE_MENU) {
-            if (activity instanceof CinemaHlsActivity hls && activity.hasWindowFocus()) {
-                hls.openSubtitleMenuFromRemote();
-                return true;
-            }
             if (activity != null && activity.hasWindowFocus()) {
                 long t = android.os.SystemClock.uptimeMillis();
                 boolean handled = activity.dispatchKeyEvent(new android.view.KeyEvent(t, t, 0, key, 0));
@@ -2884,8 +2889,6 @@ public final class CinemaLinkServer extends WebSocketServer {
                 dispatchAdbKeyWithAccFallback(key, held);
                 return true;
             }
-            if (!held && (key >= 19 && key <= 23 || key == 4 || key == 66)
-                    && TvRemoteImeService.send(key)) return true;
             return TvRemoteAccessibilityService.dispatch(key, held);
         }
         if (key == android.view.KeyEvent.KEYCODE_BACK) {
@@ -3018,7 +3021,7 @@ public final class CinemaLinkServer extends WebSocketServer {
             }
             value.replace(start, end, text);
             field.setSelection(Math.min(value.length(), start + text.length()));
-        } else if (!TvRemoteImeService.edit(move, delete, text)) {
+        } else {
             TvRemoteAccessibilityService.editText(move, delete, text);
         }
     }

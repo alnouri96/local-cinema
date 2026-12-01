@@ -260,7 +260,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         files.setId(View.generateViewId());
         files.setClipChildren(false);
         files.setClipToPadding(false);
-        files.setPadding(dp(this, 8), dp(this, 12), dp(this, 8), dp(this, 16));
+        files.setPaddingRelative(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 16));
         files.setItemAnimator(null);
         adapter = new Files();
         files.setAdapter(adapter);
@@ -1206,7 +1206,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
                 GradientDrawable ring = rounded(Color.TRANSPARENT, dp(CinemaFileBrowserActivity.this, 12), 0);
                 ring.setStroke(dp(CinemaFileBrowserActivity.this, 3), CinemaTokens.GOLD);
                 view.setForeground(focused ? ring : null);
-                view.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f)
+                view.animate().scaleX(focused ? 1.01f : 1f).scaleY(focused ? 1.04f : 1f)
                         .setDuration(motion(CinemaFileBrowserActivity.this) ? CinemaTokens.FOCUS_MS : 0).start();
                 if (focused) selected = entry.uri();
             });

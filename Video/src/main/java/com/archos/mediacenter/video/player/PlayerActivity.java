@@ -79,6 +79,11 @@ import com.archos.filecorelibrary.FileUtils;
 import com.archos.mediacenter.utils.MediaUtils;
 import com.archos.mediacenter.utils.videodb.IndexHelper;
 import com.archos.mediacenter.utils.videodb.VideoDbInfo;
+import com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitleFetcher;
+import com.archos.mediacenter.video.leanback.cinema.SubtitleStorage;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleSyncBridge;
 import com.archos.mediacenter.video.CustomApplication;
 import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.UiChoiceDialog;
@@ -87,6 +92,8 @@ import com.archos.mediacenter.video.browser.PermissionChecker;
 import com.archos.mediacenter.video.browser.TorrentObserverService;
 import com.archos.mediacenter.video.info.VideoInfoActivity;
 import com.archos.mediacenter.video.info.VideoInfoCommonClass;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay;
+import com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices;
 import com.archos.mediacenter.video.leanback.settings.VideoSettingsActivity;
 import com.archos.mediacenter.video.leanback.wizard.SubtitlesWizardActivity;
 import com.archos.mediacenter.video.player.TrackInfoController.TrackInfoListener;
@@ -119,6 +126,8 @@ import com.archos.mediascraper.ScrapeDetailResult;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.meedx.providers.UnifiedSubtitleConfig;
 
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
@@ -332,8 +341,24 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
     private SurfaceController   mSurfaceController;
     private SubtitleManager     mSubtitleManager = null;
     private CinemaSecondarySubtitle mCastPrimarySubtitle;
+    private String mAppliedSecondaryChoice = "";
+    private volatile int mSecondarySubtitleRequest;
+    private String mAppliedSecondaryLanguage = "";
+    private String mAppliedPrimaryChoice = "";
+    private int mAppliedDefaultSubtitleMode = Integer.MIN_VALUE;
+    private Uri mPrimaryModeMedia;
+    private volatile int mPrimarySubtitleRequest;
+    private java.util.List<String> mAppliedSecondaryOrder = java.util.List.of();
     private CinemaSecondarySubtitle mSecondarySubtitle;
-    private com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay mSubtitleTimingOverlay;
+    private CinemaSubtitleTimingOverlay mSubtitleTimingOverlay;
+    private volatile boolean mPrimarySubtitleEnabled = true;
+    private final CinemaSubtitleHubDialog.FontDocumentPicker mSubtitleFontPicker =
+            new CinemaSubtitleHubDialog.FontDocumentPicker(this);
+    private CinemaSubtitleHubDialog.Builder mOpenSubtitleHubControls;
+    private android.graphics.Typeface mPrimaryCaptionTypeface = android.graphics.Typeface.DEFAULT_BOLD;
+    private android.graphics.Typeface mSecondaryCaptionTypeface = android.graphics.Typeface.DEFAULT_BOLD;
+    private final CinemaSubtitleTimingOverlay.CaptionsShortcut mCaptionsShortcut =
+            new CinemaSubtitleTimingOverlay.CaptionsShortcut();
     private AdaptiveSubtitleContrast mAdaptiveSubtitleContrast;
     private View                mProgressView;
     private TextView            mBufferView;
@@ -341,8 +366,23 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
     private Uri                 mStreamingUri;
     public void applyPhoneSubtitleStyle(String action, int value) {
         if (action == null) return;
+        if ("appearance_refresh".equals(action)) {
+            reloadUnifiedSubtitleAppearance();
+            return;
+        }
+        if (java.util.Set.of("size", "position", "color", "background", "bg_opacity", "outline", "outline_color")
+                .contains(action)) {
+            com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleAppearancePanel
+                    .defaultConfigStyleCallback(this).onAction(action, value);
+            reloadUnifiedSubtitleAppearance();
+            return;
+        }
         if ("sub_clear_secondary".equals(action)) {
+            mSecondarySubtitleRequest++;
             if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
+            mAppliedSecondaryChoice = "off";
+            com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.saveSubtitle(
+                    this, cinemaSubtitleMediaUri(), true, mAppliedSecondaryChoice);
             refreshSubtitleTVMenu();
             return;
         }
@@ -358,8 +398,9 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
         boolean handledPrimary = mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues()
                 && mCastPrimarySubtitle.applyStyle(action, value);
-        if (mSecondarySubtitle != null && mSecondarySubtitle.hasCues()) {
-            if (!"color".equals(action)) mSecondarySubtitle.applyStyle(action, value);
+        if (mSecondarySubtitle != null && mSecondarySubtitle.hasCues()
+                && ("visible".equals(action) || action.startsWith("delay"))) {
+            mSecondarySubtitle.applyStyle(action, value);
         }
         if (handledPrimary) {
             if (("delay".equals(action) || "delay_reset".equals(action) || "reset".equals(action)) && mSubtitleDelayMenuItem != null) {
@@ -370,26 +411,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
         if (mSubtitleManager == null) return;
         switch (action) {
-            case "color" -> {
-                if (mAdaptiveSubtitleContrast != null) mAdaptiveSubtitleContrast.setEnabled(false);
-                mSubtitleManager.setColor(value);
-                if (mPreferences != null) mPreferences.edit().putInt(KEY_SUBTITLE_COLOR, value).apply();
-            }
-            case "size" -> {
-                int nextSz = Math.max(10, Math.min(100, mSubtitleManager.getSize() + value));
-                mSubtitleManager.setSize(nextSz);
-                if (mPreferences != null) mPreferences.edit().putInt(KEY_SUBTITLE_SIZE, nextSz).apply();
-            }
-            case "position" -> {
-                int nextPos = Math.max(0, Math.min(255, mSubtitleManager.getVerticalPosition() + value));
-                mSubtitleManager.setVerticalPosition(nextPos);
-                if (mPreferences != null) mPreferences.edit().putInt(KEY_SUBTITLE_VPOS, nextPos).apply();
-                if (mSecondarySubtitle != null && mSecondarySubtitle.hasCues()) mSecondarySubtitle.refreshLayout();
-            }
             case "delay" -> setSubtitleDelay(value);
             case "delay_reset" -> {
-                if (mVideoInfo != null && mVideoInfo.subtitleDelay != 0) {
-                    setSubtitleDelay(-mVideoInfo.subtitleDelay);
+                if (mVideoInfo != null && (int) getCurrentSubtitleDelayMs() != 0) {
+                    setSubtitleDelay(-(int) getCurrentSubtitleDelayMs());
                 }
             }
             case "reset" -> {
@@ -412,72 +437,8 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                             .putBoolean(KEY_SUBTITLE_OUTLINE, false)
                             .apply();
                 }
-                if (mVideoInfo != null) setSubtitleDelay(-mVideoInfo.subtitleDelay);
+                if (mVideoInfo != null) setSubtitleDelay(-(int) getCurrentSubtitleDelayMs());
                 if (mSecondarySubtitle != null && mSecondarySubtitle.hasCues()) mSecondarySubtitle.refreshLayout();
-            }
-            case "background" -> {
-                boolean curBg = mPreferences != null
-                        ? mPreferences.getBoolean(KEY_SUBTITLE_BG, mSubtitleManager.isPhoneBackground())
-                        : mSubtitleManager.isPhoneBackground();
-                boolean nextBg = !curBg;
-                int bgOp = mPreferences != null
-                        ? mPreferences.getInt(KEY_SUBTITLE_BG_OPACITY, com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(this))
-                        : mSubtitleManager.getPhoneBgOpacity();
-                if (nextBg && bgOp == 0) bgOp = 70;
-                mSubtitleManager.setPhoneBackground(nextBg, bgOp);
-                if (mPreferences != null) {
-                    mPreferences.edit()
-                            .putBoolean(KEY_SUBTITLE_BG, nextBg)
-                            .putInt(KEY_SUBTITLE_BG_OPACITY, com.meedx.providers.UnifiedSubtitleConfig.normalizeBgOpacity(bgOp))
-                            .apply();
-                }
-            }
-            case "bg_opacity" -> {
-                int curOp = mPreferences != null
-                        ? mPreferences.getInt(KEY_SUBTITLE_BG_OPACITY, mSubtitleManager.getPhoneBgOpacity())
-                        : mSubtitleManager.getPhoneBgOpacity();
-                int nextOp = value >= 0
-                        ? com.meedx.providers.UnifiedSubtitleConfig.normalizeBgOpacity(value)
-                        : com.meedx.providers.UnifiedSubtitleConfig.nextBgOpacity(curOp);
-                boolean enableBg = nextOp > 0;
-                mSubtitleManager.setPhoneBackground(enableBg, nextOp);
-                if (mPreferences != null) {
-                    mPreferences.edit()
-                            .putBoolean(KEY_SUBTITLE_BG, enableBg)
-                            .putInt(KEY_SUBTITLE_BG_OPACITY, nextOp)
-                            .apply();
-                }
-            }
-            case "outline" -> {
-                int curLvl = mPreferences != null
-                        ? mPreferences.getInt(KEY_SUBTITLE_OUTLINE_LEVEL, mSubtitleManager.getOutlineLevel())
-                        : mSubtitleManager.getOutlineLevel();
-                int nextLvl = value >= 0
-                        ? Math.max(0, Math.min(3, value))
-                        : com.meedx.providers.UnifiedSubtitleConfig.nextOutlineLevel(curLvl);
-                mSubtitleManager.setOutlineLevel(nextLvl);
-                if (mPreferences != null) {
-                    mPreferences.edit()
-                            .putInt(KEY_SUBTITLE_OUTLINE_LEVEL, nextLvl)
-                            .putBoolean(KEY_SUBTITLE_OUTLINE, nextLvl > 0)
-                            .apply();
-                }
-            }
-            case "outline_color" -> {
-                int normCol = com.meedx.providers.UnifiedSubtitleConfig.normalizeOutlineColor(value);
-                mSubtitleManager.setOutlineColor(normCol);
-                int curLvl = mPreferences != null
-                        ? mPreferences.getInt(KEY_SUBTITLE_OUTLINE_LEVEL, mSubtitleManager.getOutlineLevel())
-                        : mSubtitleManager.getOutlineLevel();
-                int nextLvl = curLvl == 0 ? 2 : curLvl;
-                mSubtitleManager.setOutlineLevel(nextLvl);
-                if (mPreferences != null) {
-                    mPreferences.edit()
-                            .putInt(KEY_SUBTITLE_OUTLINE_COLOR, normCol)
-                            .putInt(KEY_SUBTITLE_OUTLINE_LEVEL, nextLvl)
-                            .putBoolean(KEY_SUBTITLE_OUTLINE, nextLvl > 0)
-                            .apply();
-                }
             }
             case "visible" -> mSubtitleManager.togglePhoneVisibility();
         }
@@ -485,6 +446,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     /** Reloads subtitle appearance from UnifiedSubtitleConfig when synced live from Phone. */
     public void reloadUnifiedSubtitleAppearance() {
+        reloadCaptionTypefaces();
         int sz = com.meedx.providers.UnifiedSubtitleConfig.textSize(this);
         int vp = com.meedx.providers.UnifiedSubtitleConfig.vpos(this);
         int col = com.meedx.providers.UnifiedSubtitleConfig.textColor(this);
@@ -503,6 +465,33 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mSubtitleManager.setPhoneBackground(bg, bgOp);
         }
         applyPhoneSubtitleStyle("dual_position", dualPos);
+        if (mPlayer != null && mPlayer.getVideoMetadata() != null) {
+            restorePrimarySubtitleChoice(mPlayer.getVideoMetadata());
+            loadPreferredDualSubtitle(mPlayer.getVideoMetadata());
+        }
+        if (mOpenSubtitleHubControls != null) mOpenSubtitleHubControls.refreshTrackRows();
+    }
+
+    private void reloadCaptionTypefaces() {
+        mPrimaryCaptionTypeface = CinemaSubtitleSyncBridge.subtitleTypeface(this, false);
+        mSecondaryCaptionTypeface = CinemaSubtitleSyncBridge.subtitleTypeface(this, true);
+        if (mSubtitleManager != null) {
+            Subtitle3DTextView.applyCaptionTypeface(mSubtitleManager.visibleCaption(), mPrimaryCaptionTypeface);
+        }
+        if (mCastPrimarySubtitle != null) {
+            Subtitle3DTextView.applyCaptionTypeface(mCastPrimarySubtitle.view(), mPrimaryCaptionTypeface);
+        }
+        if (mSecondarySubtitle != null) {
+            Subtitle3DTextView.applyCaptionTypeface(mSecondarySubtitle.view(), mSecondaryCaptionTypeface);
+        }
+        if (mRootView != null) mRootView.invalidate();
+    }
+
+    private void setPrimarySubtitleEnabled(boolean enabled) {
+        mPrimarySubtitleEnabled = enabled;
+        if (mSubtitleManager != null) mSubtitleManager.setPhoneVisibility(enabled);
+        if (mCastPrimarySubtitle != null) mCastPrimarySubtitle.view().setAlpha(enabled ? 1f : 0f);
+        if (mRootView != null) mRootView.invalidate();
     }
 
     private void clearConflictingSecondarySubtitle(VideoMetadata meta, int primaryTrackIndex) {
@@ -519,8 +508,20 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         String secLang = mSecondarySubtitle.getTrackLangCanon();
         boolean samePath = !primaryPath.isEmpty() && primaryPath.equalsIgnoreCase(secPath);
         boolean sameLang = !primaryLang.isEmpty() && primaryLang.equals(secLang);
-        if (samePath || sameLang) {
+        boolean sameTrack = false;
+        if (!primary.isExternal) {
+            int ordinal = 0;
+            for (int i = 0; i < primaryTrackIndex; i++) {
+                var previous = meta.getSubtitleTrack(i);
+                if (previous != null && !previous.isExternal) ordinal++;
+            }
+            sameTrack = mAppliedSecondaryChoice.equals("track:" + ordinal);
+        }
+        if (samePath || sameTrack || (sameLang && "online".equals(mAppliedSecondaryChoice))) {
             mSecondarySubtitle.clear();
+            mAppliedSecondaryChoice = "off";
+            com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices
+                    .saveSubtitle(this, cinemaSubtitleMediaUri(), true, "off");
         }
     }
 
@@ -550,47 +551,78 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         mPlayerController.rearmAutoHide(PlayerController.SUBTITLE_HIDE_TIMEOUT);
     }
 
+    private Uri cinemaSubtitleMediaUri() {
+        if (mUri == null) return null;
+        Uri file = VideoUtils.getFileUriFromMediaLibPath(mUri.toString());
+        return file != null ? file : mUri;
+    }
+
     public void selectCinemaSecondarySubtitleTrack(int trackIndex) {
-        if (mPlayer == null || mVideoInfo == null) return;
+        selectCinemaSecondarySubtitleTrack(trackIndex, true);
+    }
+
+    private void selectCinemaSecondarySubtitleTrack(int trackIndex, boolean enableDual) {
         if (trackIndex < 0) {
-            if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
-            refreshSubtitleTVMenu();
-            rearmHudAutoHideAfterSubtitle(false);
+            applyPhoneSubtitleStyle("sub_clear_secondary", 0);
             return;
         }
-        var meta = mPlayer.getVideoMetadata();
-        var track = meta != null ? meta.getSubtitleTrack(trackIndex) : null;
-        if (track == null || mSecondarySubtitle == null) return;
-        if (track.isExternal && track.path != null && !track.path.isBlank()) {
-            String videoPath = meta.getFile() != null ? meta.getFile().getPath() : (mUri != null ? mUri.toString() : "");
-            String secLabel = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                    .formatExternalCompactLabel(mContext, track, videoPath);
-            String secLang = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                    .resolveExternalLanguageCanonical(mContext, track, videoPath);
-            mSecondarySubtitle.setTrackMeta(secLabel, track.path, secLang);
-            mSecondarySubtitle.setVideo(mUri);
-            mSecondarySubtitle.load(Uri.parse(track.path));
-            refreshSubtitleTVMenu();
-            rearmHudAutoHideAfterSubtitle(false);
-            return;
+        if (mPlayer == null || mVideoInfo == null || mSecondarySubtitle == null
+                || mVideoInfo.subtitleTrack == trackIndex) return;
+        VideoMetadata metadata = mPlayer.getVideoMetadata();
+        if (metadata == null || trackIndex >= metadata.getSubtitleTrackNb()) return;
+        var track = metadata.getSubtitleTrack(trackIndex);
+        if (track == null) return;
+        int ordinal = 0;
+        for (int i = 0; i < trackIndex; i++) {
+            var candidate = metadata.getSubtitleTrack(i);
+            if (candidate != null && !candidate.isExternal) ordinal++;
         }
-        if (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues()) {
-            int pos = trackIndex + 1;
-            if (mPlayer.setSubtitleTrack(positionToPlayerSubtitleTrack(pos, mVideoInfo.nbSubtitles))) {
-                if (mSubtitleManager != null) mSubtitleManager.clear();
-                mVideoInfo.subtitleTrack = trackIndex;
-                if (mSubtitleInfoController != null) mSubtitleInfoController.setTrack(pos);
-                setSubtitleVpos("remoteSelectDual");
+        if (track.isExternal && (track.path == null || track.path.isBlank())) return;
+        String choice = track.isExternal ? "file:" + track.path : "track:" + ordinal;
+        if (enableDual) CinemaTrackChoices.saveSecondary(this, cinemaSubtitleMediaUri(), choice);
+        else CinemaTrackChoices.saveSubtitle(this, cinemaSubtitleMediaUri(), true, choice);
+        if (UnifiedSubtitleConfig.dualSubtitlesEnabled(this)) applySecondaryChoice(metadata, choice);
+        rearmHudAutoHideAfterSubtitle(false);
+    }
+
+    private void applySecondaryChoice(VideoMetadata metadata, String choice) {
+        if (mSecondarySubtitle == null || choice.equals(mAppliedSecondaryChoice)) return;
+        mSecondarySubtitleRequest++;
+        mSecondarySubtitle.setVideo(mUri);
+        mSecondarySubtitle.clear();
+        mAppliedSecondaryChoice = choice;
+        if (choice.startsWith("file:")) {
+            Uri file = Uri.parse(choice.substring(5));
+            String label = file.getLastPathSegment();
+            mSecondarySubtitle.setTrackMeta(label, file.toString(), "");
+            mSecondarySubtitle.load(file);
+        } else if (choice.startsWith("track:")) {
+            int ordinal;
+            try { ordinal = Integer.parseInt(choice.substring(6)); } catch (NumberFormatException invalid) { return; }
+            int index = 0;
+            for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                var track = metadata.getSubtitleTrack(i);
+                if (track == null || track.isExternal || index++ != ordinal) continue;
+                if (mVideoInfo != null && mVideoInfo.subtitleTrack == i) return;
+                var label = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels.formatEmbeddedLabel(this, track);
+                var lang = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
+                        .resolveEmbeddedLanguageCanonical(track.language, track.name);
+                mSecondarySubtitle.setTrackMeta(label, "", lang);
+                mSecondarySubtitle.loadEmbedded(isHttpCastUri(mStreamingUri) ? mStreamingUri : cinemaSubtitleMediaUri(),
+                        ordinal, () -> mPlayer != null && mPlayer.isPlaying(),
+                        () -> PlayerService.sPlayerService == null ? 1d : PlayerService.sPlayerService.getAudioSpeed());
+                break;
             }
-            refreshSubtitleTVMenu();
-            rearmHudAutoHideAfterSubtitle(false);
-            return;
+        } else if ("online".equals(choice)) {
+            mSecondarySubtitle.setTrackMeta(getString(R.string.cinema_sub_active_secondary), "",
+                    com.meedx.providers.UnifiedSubtitleConfig.secondaryLanguage(this));
+            mSecondarySubtitle.loadOnline(cinemaSubtitleMediaUri(), getCinemaPlaybackTitle(),
+                    getIntent().getStringExtra("imdb_id"), getIntent().getIntExtra("release_year", -1),
+                    getIntent().getIntExtra("season", -1) > 0, getIntent().getIntExtra("season", -1),
+                    getIntent().getIntExtra("episode", -1));
         }
-        android.widget.Toast.makeText(mContext,
-                com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,
-                        "شغّل ترجمة خارجية كأساسية لاستخدام المدمجة كثانوية",
-                        "Select an external/stream subtitle as Primary to pair an embedded Dual track"),
-                android.widget.Toast.LENGTH_LONG).show();
+        mSecondarySubtitle.setDelayMs(getCurrentSubtitleDelayMs());
+        refreshSubtitleTVMenu();
     }
 
     public org.json.JSONArray getCinemaSubtitleTracksJson() {
@@ -633,6 +665,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         if (mPlayer.setSubtitleTrack(positionToPlayerSubtitleTrack(pos, mVideoInfo.nbSubtitles))) {
             if (mSubtitleManager != null) mSubtitleManager.clear();
             mVideoInfo.subtitleTrack = trackIndex;
+            if (mPlayer.getVideoMetadata() != null) rememberPrimaryTrack(mPlayer.getVideoMetadata(), trackIndex);
             clearConflictingSecondarySubtitle(mPlayer.getVideoMetadata(), trackIndex);
             if (mSubtitleInfoController != null) mSubtitleInfoController.setTrack(pos);
             setSubtitleVpos("remoteSelect");
@@ -925,6 +958,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         mResources = getResources();
 
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleSyncBridge.ensureBootstrapped(this);
         requestWindowFeature(Window.FEATURE_ACTION_BAR);
         requestWindowFeature(Window.FEATURE_ACTION_BAR_OVERLAY);
 
@@ -1029,13 +1063,31 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         mAudioInfoController = new TrackInfoController(mContext, getLayoutInflater(), menuAnchor, actionBar);
         mAudioInfoController.setListener(this);
         mSubtitleManager = new SubtitleManager(mContext, (ViewGroup)mRootView, getWindow().getWindowManager(),false);
+        reloadCaptionTypefaces();
         mAdaptiveSubtitleContrast=new AdaptiveSubtitleContrast(mRootView,mSubtitleManager);
         if(mRootView instanceof android.widget.RelativeLayout root) {
             mCastPrimarySubtitle=new CinemaSecondarySubtitle(root,()->mPlayer==null?-1:mPlayer.getCurrentPosition(),true);
             mSecondarySubtitle=new CinemaSecondarySubtitle(root,()->mPlayer==null?-1:mPlayer.getCurrentPosition(),false);
-            mSecondarySubtitle.setPartner(mCastPrimarySubtitle);
-            mCastPrimarySubtitle.setPartner(mSecondarySubtitle);
         }
+        var placement = new Subtitle3DTextView.CaptionPlacement();
+        mRootView.getViewTreeObserver().addOnPreDrawListener(() -> {
+            View cast = mCastPrimarySubtitle == null ? null : mCastPrimarySubtitle.view();
+            View primary = cast != null && SubtitleTextView.captionVisible(cast) ? cast : mSubtitleManager.visibleCaption();
+            View secondary = mSecondarySubtitle == null ? null : mSecondarySubtitle.view();
+            Subtitle3DTextView.applyCaptionTypeface(primary, mPrimaryCaptionTypeface);
+            Subtitle3DTextView.applyCaptionTypeface(secondary, mSecondaryCaptionTypeface);
+            if (secondary != null) {
+                int primaryPosition = UnifiedSubtitleConfig.vpos(this) / 2;
+                int secondaryPosition = UnifiedSubtitleConfig.appearance(this, true).vpos() / 2;
+                boolean dual = mPrimarySubtitleEnabled && mSecondarySubtitle.hasCues()
+                        && UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
+                float density = getResources().getDisplayMetrics().density;
+                placement.update(mRootView, primary, dual ? mSubtitleManager.captionBounds(primary) : null, secondary,
+                        dual, UnifiedSubtitleConfig.dualSubtitleOrder(this),
+                        Math.round(primaryPosition * density), Math.round(secondaryPosition * density));
+            }
+            return true;
+        });
         mSubtitleInfoController = new TrackInfoController(mContext, getLayoutInflater(), menuAnchor, actionBar);
         mSubtitleInfoController.setListener(this);
         mSubtitleInfoController.setAlwayDisplay(true);
@@ -1625,6 +1677,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     protected void onDestroy() {
+        if (mSubtitleTimingOverlay != null) mSubtitleTimingOverlay.dismiss();
         if (mDelegatedToAdaptive) {
             super.onDestroy();
             return;
@@ -1852,6 +1905,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     public void onBackPressed() {
+        if (mSubtitleTimingOverlay != null && mSubtitleTimingOverlay.isShowing()) {
+            mSubtitleTimingOverlay.dismiss();
+            return;
+        }
         if (mPlayerController != null && mPlayerController.dismissPlaybackOverlay()) return;
         super.onBackPressed();
     }
@@ -1860,9 +1917,12 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (CinemaDpadSeek.isVolumeKey(event.getKeyCode())) return super.dispatchKeyEvent(event);
         if (mSubtitleTimingOverlay != null && mSubtitleTimingOverlay.handleKeyEvent(event)) {
             return true;
         }
+        if (!mStopped && ArchosFeatures.isAndroidTV(this) && mCaptionsShortcut.handle(event,
+                this::openUnifiedSubtitleHub, this::showLiveSubtitleTimingOverlay)) return true;
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && mPlayerController != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 consumedOverlayBack = mPlayerController.dismissPlaybackOverlay();
@@ -1879,6 +1939,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (CinemaDpadSeek.isVolumeKey(keyCode)) return super.onKeyUp(keyCode, event);
         boolean handled = false;
         if (!mStopped && (mPlayerController!=null)) {
             // Send key event to PlayerController if it (its place-holder actually) has the focus
@@ -1910,6 +1971,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (CinemaDpadSeek.isVolumeKey(keyCode)) return super.onKeyDown(keyCode, event);
         boolean handled = false;
         // When using DPad, show all the OSD so that focus can move freely
         // from/to ActionBar to/from PlayerController
@@ -2075,11 +2137,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 if (v instanceof TVMenuItem) {
                     tvmenu.unCheckAll();
                     ((TVMenuItem) v).setChecked(true);
-                    PlayerActivity.this.onDelayChange(null, mVideoInfo.subtitleDelay, tvmenu.getItemPostion(v) - 3);
+                    PlayerActivity.this.onDelayChange(null, (int) getCurrentSubtitleDelayMs(), tvmenu.getItemPostion(v) - 3);
                 }
             }
         });
-        tvPicker.init(mVideoInfo.subtitleDelay, new SubtitleDelayPickerAbstract.OnDelayChangedListener() {
+        tvPicker.init((int) getCurrentSubtitleDelayMs(), new SubtitleDelayPickerAbstract.OnDelayChangedListener() {
             @Override
             public void onDelayChanged(SubtitleDelayPickerAbstract view, int delay) {
                 PlayerActivity.this.onDelayChange(null, delay, mVideoInfo.subtitleRatio);
@@ -2243,29 +2305,21 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         if (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues()) {
             return mCastPrimarySubtitle.getDelayMs();
         }
-        return mVideoInfo != null ? mVideoInfo.subtitleDelay : 0L;
+        return mPlayer != null ? -mPlayer.getSubtitleDelayMs() : 0L;
     }
 
-    private void applyLiveSubtitleDelayMs(long newDelayMs, boolean persistToDb) {
+    private void applyLiveSubtitleDelayMs(long newDelayMs) {
         int clamped = (int) Math.max(
                 com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay.MIN_DELAY_MS,
                 Math.min(com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay.MAX_DELAY_MS, newDelayMs));
         if (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues()) {
             mCastPrimarySubtitle.setDelayMs(clamped);
+        } else if (mPlayer != null && mPlayer.getSubtitleDelayMs() != -clamped) {
+            if (mSubtitleManager != null) mSubtitleManager.clear();
+            mPlayer.setSubtitleDelay(-clamped);
         }
         if (mSecondarySubtitle != null && mSecondarySubtitle.hasCues()) {
             mSecondarySubtitle.setDelayMs(clamped);
-        }
-        if (mVideoInfo != null) {
-            boolean changed = mVideoInfo.subtitleDelay != clamped;
-            mVideoInfo.subtitleDelay = clamped;
-            if (changed && mPlayer != null) {
-                if (mSubtitleManager != null) mSubtitleManager.clear();
-                mPlayer.setSubtitleDelay(clamped);
-            }
-            if (persistToDb && mIndexHelper != null) {
-                mIndexHelper.writeVideoInfo(mVideoInfo, mNetworkBookmarksEnabled);
-            }
         }
         if (mSubtitleDelayMenuItem != null) {
             mSubtitleDelayMenuItem.setText(
@@ -2280,30 +2334,24 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mPlayerController.hide();
         }
         if (mSubtitleTimingOverlay == null) {
-            mSubtitleTimingOverlay = new com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay(this, rootGroup);
+            mSubtitleTimingOverlay = new CinemaSubtitleTimingOverlay(this, rootGroup);
         }
-        mSubtitleTimingOverlay.show(getCurrentSubtitleDelayMs(),
-                new com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay.Listener() {
-                    @Override
-                    public void onDelayChanged(long newDelayMs) {
-                        applyLiveSubtitleDelayMs(newDelayMs, false);
-                    }
-
-                    @Override
-                    public void onDismissed(long finalDelayMs) {
-                        applyLiveSubtitleDelayMs(finalDelayMs, true);
-                        if (mPlayerControllerPlaceholder != null) mPlayerControllerPlaceholder.requestFocus();
-                    }
-                });
+        // Nova and the secondary caption clock use positive values to advance captions.
+        mSubtitleTimingOverlay.show(-getCurrentSubtitleDelayMs(), offsetMs -> applyLiveSubtitleDelayMs(-offsetMs));
     }
 
     private void selectNativeTrackFromUi(int trackIndex, String toastLabel, boolean closeMenu) {
-        if (mPlayer == null || mVideoInfo == null) return;
+        mPrimarySubtitleRequest++;
+        selectNativeSubtitleTrack(trackIndex, toastLabel, closeMenu, true);
+    }
+
+    private boolean selectNativeSubtitleTrack(int trackIndex, String toastLabel, boolean closeMenu, boolean manual) {
+        if (mPlayer == null || mVideoInfo == null) return false;
         VideoMetadata meta = mPlayer.getVideoMetadata();
         int nbTrack = meta != null ? meta.getSubtitleTrackNb() : 0;
-        if (trackIndex < 0 || trackIndex >= nbTrack) return;
+        if (trackIndex < 0 || trackIndex >= nbTrack) return false;
         if (mCastPrimarySubtitle != null) mCastPrimarySubtitle.clear();
-        if (PlayerService.sPlayerService != null) PlayerService.sPlayerService.rememberManualSubtitleChoice();
+        if (manual && PlayerService.sPlayerService != null) PlayerService.sPlayerService.rememberManualSubtitleChoice();
         int pos = trackIndex + 1;
         int playerPosition = positionToPlayerSubtitleTrack(pos, nbTrack);
         if (mPlayer.setSubtitleTrack(playerPosition)) {
@@ -2321,18 +2369,41 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             disableSubtitleDelayTVMenuItem(false);
             disableSubtitleSettingsMenuItem(isCurrentSubtrackGfx());
             setSubtitleVpos("selectNativeTrackFromUi");
-            if (mIndexHelper != null) mIndexHelper.writeVideoInfo(mVideoInfo, mNetworkBookmarksEnabled);
+            if (manual && mIndexHelper != null) mIndexHelper.writeVideoInfo(mVideoInfo, mNetworkBookmarksEnabled);
             refreshSubtitleTVMenu();
             if (toastLabel != null && !toastLabel.isBlank() && mPlayerController != null) {
                 mPlayerController.updateToast(getResources().getText(R.string.player_subtitle_track_toast) + " " + toastLabel);
             }
-            rearmHudAutoHideAfterSubtitle(closeMenu);
+            if (manual) rearmHudAutoHideAfterSubtitle(closeMenu);
+            return true;
         }
+        return false;
     }
 
     private void applySubtitleMenuItemDir(TVMenuItem item, boolean ar) {
         if (item == null) return;
         item.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+    }
+
+    private String selectedSecondarySubtitleLabel() {
+        String active = resolveActiveSecondaryDisplayName();
+        if (!active.isBlank()) return active;
+        String saved = CinemaTrackChoices.subtitle(this, cinemaSubtitleMediaUri(), true);
+        if (saved.startsWith("file:")) {
+            String name = Uri.parse(saved.substring(5)).getLastPathSegment();
+            return name == null ? "" : name;
+        }
+        if (!saved.startsWith("track:") || mPlayer == null || mPlayer.getVideoMetadata() == null) return "";
+        int wanted;
+        try { wanted = Integer.parseInt(saved.substring(6)); } catch (NumberFormatException ignored) { return ""; }
+        var metadata = mPlayer.getVideoMetadata();
+        for (int index = 0, ordinal = 0; index < metadata.getSubtitleTrackNb(); index++) {
+            var track = metadata.getSubtitleTrack(index);
+            if (track != null && !track.isExternal && ordinal++ == wanted) {
+                return CinemaSubtitleLabels.formatEmbeddedLabel(this, track);
+            }
+        }
+        return "";
     }
 
     private String resolveActiveSecondaryDisplayName() {
@@ -2344,6 +2415,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
     }
 
     private void refreshSubtitleTVMenu() {
+        if (mOpenSubtitleHubControls != null) mOpenSubtitleHubControls.refreshTrackRows();
         if (mSubtitleTVMenu != null) {
             mSubtitleTVMenu.clean();
             mSubtitleDelayMenuItem = null;
@@ -2429,17 +2501,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                     embeddedItem.setOnClickListener(v -> showEmbeddedSubtitleTracks());
                 }
 
-                if (hasSecondary) {
-                    String secLabel = getString(R.string.cinema_sub_secondary_active_title,
-                            resolveActiveSecondaryDisplayName()) + " ✕";
-                    TVMenuItem secItem = mSubtitleTVMenu.createAndAddTVMenuItem(secLabel, false, false);
-                    applySubtitleMenuItemDir(secItem, ar);
-                    secItem.setOnClickListener(v -> {
-                        if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
-                        refreshSubtitleTVMenu();
-                        rearmHudAutoHideAfterSubtitle(false);
-                    });
-                }
+
                 mSubtitleTVMenu.createAndAddSeparator();
             }
 
@@ -2479,70 +2541,198 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         startActivityForResult(search, 913);
     }
 
-    private boolean selectPreferredTrackNow(boolean sourceOnly) {
+    private boolean selectPreferredTrackNow(boolean external, boolean fallbackToFirst) {
         if (mPlayer == null || mPlayer.getVideoMetadata() == null) return false;
-        VideoMetadata meta = mPlayer.getVideoMetadata();
-        int nb = meta.getSubtitleTrackNb();
-        String videoPath = meta.getFile() != null ? meta.getFile().getPath() : (mUri != null ? mUri.toString() : "");
-        String prefLang = com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this);
-        int prio = sourceOnly
-                ? com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_SOURCE_FIRST
-                : com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this);
-        boolean[] passes = sourceOnly
-                ? new boolean[]{true}
-                : (prio == com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST
-                ? new boolean[]{false, true}
-                : new boolean[]{true, false});
-        for (boolean wantExt : passes) {
-            for (int i = 0; i < nb; i++) {
-                VideoMetadata.SubtitleTrack t = meta.getSubtitleTrack(i);
-                if (t == null || t.isExternal != wantExt) continue;
-                String canon = t.isExternal
-                        ? com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels.resolveExternalLanguageCanonical(mContext, t, videoPath)
-                        : com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(t.language, t.name);
-                if (prefLang.equals(canon)) {
-                    String lbl = t.isExternal
-                            ? com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels.formatExternalCompactLabel(mContext, t, videoPath)
-                            : com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels.formatEmbeddedLabel(mContext, t);
-                    selectNativeTrackFromUi(i, lbl, false);
-                    return true;
+        VideoMetadata metadata = mPlayer.getVideoMetadata();
+        String videoPath = metadata.getFile() != null ? metadata.getFile().getPath() : String.valueOf(mUri);
+        String preferred = UnifiedSubtitleConfig.primaryLanguage(this);
+        int first = -1;
+        for (int index = 0; index < metadata.getSubtitleTrackNb(); index++) {
+            var track = metadata.getSubtitleTrack(index);
+            if (track == null || track.isExternal != external) continue;
+            if (first < 0) first = index;
+            String language = external
+                    ? CinemaSubtitleLabels.resolveExternalLanguageCanonical(mContext, track, videoPath)
+                    : CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(track.language, track.name);
+            if (preferred.equals(language) && selectNativeSubtitleTrack(index, "", false, false)) return true;
+        }
+        return fallbackToFirst && first >= 0 && selectNativeSubtitleTrack(first, "", false, false);
+    }
+
+    private void applyPrimarySubtitleMode(int mode, boolean startup) {
+        mAppliedDefaultSubtitleMode = mode;
+        mPrimaryModeMedia = cinemaSubtitleMediaUri();
+        int request = ++mPrimarySubtitleRequest;
+        switch (mode) {
+            case UnifiedSubtitleConfig.SUB_MODE_OFF -> {
+                if (mCastPrimarySubtitle != null) mCastPrimarySubtitle.clear();
+                if (mPlayer != null) mPlayer.setSubtitleTrack(-1);
+                if (mSubtitleManager != null) mSubtitleManager.clear();
+                if (mSubtitleInfoController != null) mSubtitleInfoController.setTrack(0);
+                if (mVideoInfo != null) {
+                    mVideoInfo.subtitleTrack = mVideoInfo.nbSubtitles;
+                    mVideoInfo.subtitleLanguage = null;
+                }
+                refreshSubtitleTVMenu();
+            }
+            case UnifiedSubtitleConfig.SUB_MODE_EMBEDDED -> selectPreferredTrackNow(false, true);
+            case UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE -> runPrimarySubtitleOrder(
+                    CinemaSubtitleSyncBridge.OFFLINE_SUBTITLE_ORDER, 0, request, startup, true);
+            default -> runPrimarySubtitleOrder(startup ? CinemaSubtitleSyncBridge.PRIMARY_STARTUP_ORDER
+                    : UnifiedSubtitleConfig.autoPriorityOrder(this), 0, request, startup, false);
+        }
+    }
+
+    private boolean primarySubtitleRequestCurrent(int request) {
+        return mPrimarySubtitleEnabled && request == mPrimarySubtitleRequest && !isFinishing() && !isDestroyed();
+    }
+
+    private void runPrimarySubtitleOrder(java.util.List<String> order, int index, int request, boolean startup, boolean offline) {
+        if (!primarySubtitleRequestCurrent(request)) return;
+        for (int i = index; i < order.size(); i++) {
+            switch (order.get(i)) {
+                case UnifiedSubtitleConfig.PRIO_EMBEDDED -> {
+                    if (selectPreferredTrackNow(false, offline)) return;
+                }
+                case UnifiedSubtitleConfig.PRIO_SOURCE -> {
+                    if (selectPreferredTrackNow(true, false)) return;
+                    int next = i + 1;
+                    findPrimarySubtitleBesideVideo(request,
+                            () -> runPrimarySubtitleOrder(order, next, request, startup, offline));
+                    return;
+                }
+                case UnifiedSubtitleConfig.PRIO_ONLINE -> {
+                    if (UnifiedSubtitleConfig.autoSubtitlesEnabled(this)) {
+                        int next = i + 1;
+                        fetchPrimarySubtitle(request, startup,
+                                () -> runPrimarySubtitleOrder(order, next, request, startup, offline));
+                        return;
+                    }
                 }
             }
         }
-        return false;
     }
 
     private void triggerInstantOnlineSubtitleFetch() {
-        Uri fileUri = mUri != null ? VideoUtils.getFileUriFromMediaLibPath(mUri.toString()) : null;
-        String titleNow = (mTitle != null && !mTitle.isBlank()) ? mTitle
-                : (mMovieOrShowName != null ? mMovieOrShowName : "");
-        com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitleFetcher.fetchNow(
-                this, fileUri, titleNow, null, null, -1, false, -1, -1,
+        fetchPrimarySubtitle(++mPrimarySubtitleRequest, false, this::launchUnifiedSubtitleSearch);
+    }
+
+    private int primarySubtitleCoordinate(boolean season) {
+        if (mVideoInfo != null && mVideoInfo.isShow) {
+            return season ? mVideoInfo.scraperSeasonNr : mVideoInfo.scraperEpisodeNr;
+        }
+        return getIntent().getIntExtra(season ? "season" : "episode", -1);
+    }
+
+    private void findPrimarySubtitleBesideVideo(int request, Runnable onMiss) {
+        Uri video = cinemaSubtitleMediaUri();
+        String language = UnifiedSubtitleConfig.primaryLanguage(this);
+        int season = primarySubtitleCoordinate(true);
+        int episode = primarySubtitleCoordinate(false);
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            Uri found = null;
+            if (video != null && primarySubtitleRequestCurrent(request)) {
+                try (var storage = new SubtitleStorage(this)) {
+                    Uri subtitle = null;
+                    try {
+                        subtitle = SubtitleStorage.findPreferredBesideVideo(video, language, season, episode);
+                    } catch (Exception unavailable) {
+                        // A private copy can still be available when the directory cannot be listed.
+                    }
+                    if (subtitle != null) {
+                        storage.bindDiscovered(video, subtitle, () -> primarySubtitleRequestCurrent(request));
+                        found = subtitle;
+                    } else {
+                        Uri saved = storage.lookup(video);
+                        if (SubtitleStorage.matchesLanguage(saved, language)) found = saved;
+                    }
+                } catch (Exception ignored) {}
+            }
+            Uri subtitle = found;
+            mHandler.post(() -> {
+                if (!primarySubtitleRequestCurrent(request)) return;
+                if (subtitle != null && PlayerService.sPlayerService != null) {
+                    PlayerService.sPlayerService.reloadDownloadedSubtitle(subtitle);
+                } else onMiss.run();
+            });
+        });
+    }
+
+    private void fetchPrimarySubtitle(int request, boolean startup, Runnable onNoMatch) {
+        Uri source = cinemaSubtitleMediaUri();
+        String titleNow = mMovieOrShowName != null && !mMovieOrShowName.isBlank() ? mMovieOrShowName
+                : (mTitle == null ? "" : mTitle);
+        CinemaAutoSubtitleFetcher.fetchForPlayback(this, source, mVideoId, titleNow,
+                primarySubtitleCoordinate(true), primarySubtitleCoordinate(false), startup,
+                () -> primarySubtitleRequestCurrent(request),
                 savedUri -> {
                     if (PlayerService.sPlayerService != null) {
                         mSubtitleUpdatePendingAutoHide = true;
                         PlayerService.sPlayerService.reloadDownloadedSubtitle(savedUri);
                     }
                 },
-                this::launchUnifiedSubtitleSearch);
+                onNoMatch);
+    }
+
+    private void setPlaybackSubtitleMode(int mode, int choice) {
+        mAppliedPrimaryChoice = "track:" + choice;
+        CinemaTrackChoices.embedded(this, cinemaSubtitleMediaUri(), choice);
+        applyPrimarySubtitleMode(mode, false);
+        if (mPlayer != null) {
+            loadPreferredDualSubtitle(mPlayer.getVideoMetadata());
+        }
+    }
+
+    private String activePrimarySubtitleLabel(boolean embeddedOnly) {
+        if (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues()) {
+            return embeddedOnly ? "" : UnifiedSubtitleConfig.languageDisplay(UnifiedSubtitleConfig.primaryLanguage(this),
+                    com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic(this))
+                    + " · " + getString(R.string.cinema_sub_loc_from_phone);
+        }
+        if (mPlayer == null || mVideoInfo == null) return "";
+        VideoMetadata metadata = mPlayer.getVideoMetadata();
+        int index = mVideoInfo.subtitleTrack;
+        if (metadata == null || index < 0 || index >= metadata.getSubtitleTrackNb()) return "";
+        var track = metadata.getSubtitleTrack(index);
+        if (track == null) return "";
+        if (!track.isExternal) return CinemaSubtitleLabels.formatEmbeddedLabel(mContext, track);
+        if (embeddedOnly || track.path == null) return "";
+        String name = Uri.parse(track.path).getLastPathSegment();
+        return name == null ? "" : name;
+    }
+
+    private String activeSecondaryEmbeddedLabel() {
+        return mAppliedSecondaryChoice.startsWith("track:") && mSecondarySubtitle != null
+                && mSecondarySubtitle.hasCues() && UnifiedSubtitleConfig.dualSubtitlesEnabled(this)
+                ? selectedSecondarySubtitleLabel() : "";
     }
 
     private void openUnifiedSubtitleHub() {
+        if (mOpenSubtitleHubControls != null) return;
         if (mPlayerController != null && mPlayerController.isTVMenuDisplayed()) {
             mPlayerController.showTVMenu(false);
         }
         boolean ar = com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic(this);
         long delayMs = getCurrentSubtitleDelayMs();
         var hub = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.create(this)
-                .title(getString(R.string.cinema_sub_hub_short))
-                .liveTimingShortcut(delayMs, this::showLiveSubtitleTimingOverlay);
+                .liveTimingShortcut(delayMs, this::showLiveSubtitleTimingOverlay, this::applyLiveSubtitleDelayMs,
+                        () -> mSubtitleTimingOverlay != null && mSubtitleTimingOverlay.isShowing(), this::getCurrentSubtitleDelayMs)
+                .primaryToggle(() -> mPrimarySubtitleEnabled, this::setPrimarySubtitleEnabled,
+                        () -> activePrimarySubtitleLabel(false))
+                .embeddedLabels(() -> activePrimarySubtitleLabel(true), this::activeSecondaryEmbeddedLabel)
+                .fontDocuments(mSubtitleFontPicker)
+                .liveFontRefresh(this::reloadCaptionTypefaces)
+                .onTurnOffPrimary(() -> setPrimarySubtitleEnabled(false));
 
         boolean hasCastPrimary = mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues();
         if (hasCastPrimary) {
             String castLabel = com.meedx.providers.UnifiedSubtitleConfig.languageDisplay(
                     com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this), ar)
                     + " · " + getString(R.string.cinema_sub_loc_from_phone);
-            hub.addTrack(castLabel, true, () -> rearmHudAutoHideAfterSubtitle(false));
+            hub.addTrack(castLabel, true, () -> {
+                setPrimarySubtitleEnabled(true);
+                rearmHudAutoHideAfterSubtitle(false);
+            });
         }
 
         boolean anyTrackActive = hasCastPrimary;
@@ -2557,20 +2747,34 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                             mContext, meta, videoPath, activeIdx, hasCastPrimary);
             for (var ext : extTracks) {
                 if (ext.selected()) anyTrackActive = true;
-                hub.addTrack(ext.label(), ext.selected(), () -> selectNativeTrackFromUi(ext.trackIndex(), ext.label(), false));
+                hub.addTrack(ext.label(), ext.selected(), () -> {
+                    setPrimarySubtitleEnabled(true);
+                    selectNativeTrackFromUi(ext.trackIndex(), ext.label(), false);
+                    if (mVideoInfo != null && mVideoInfo.subtitleTrack == ext.trackIndex()) rememberPrimaryTrack(meta, ext.trackIndex());
+                });
             }
 
+            int embeddedOrdinal = 0;
             for (int i = 0; i < nb; i++) {
                 VideoMetadata.SubtitleTrack track = meta.getSubtitleTrack(i);
                 if (track == null || track.isExternal) continue;
                 final int idx = i;
+                String secondaryChoice = "track:" + embeddedOrdinal++;
                 boolean active = !hasCastPrimary && activeIdx == i;
                 if (active) anyTrackActive = true;
                 final String embLbl = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
                         .formatEmbeddedLabel(mContext, track);
                 String langCanon = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
                         .resolveEmbeddedLanguageCanonical(track.language, track.name);
-                hub.addEmbeddedTrack(embLbl, langCanon, active, () -> selectNativeTrackFromUi(idx, embLbl, false));
+                boolean secondaryActive = mSecondarySubtitle != null && mSecondarySubtitle.hasCues()
+                        && UnifiedSubtitleConfig.dualSubtitlesEnabled(this) && secondaryChoice.equals(mAppliedSecondaryChoice);
+                hub.addEmbeddedTrack(embLbl, langCanon, active, secondaryActive, () -> {
+                    setPrimarySubtitleEnabled(true);
+                    selectNativeTrackFromUi(idx, embLbl, false);
+                    if (mVideoInfo != null && mVideoInfo.subtitleTrack == idx) rememberPrimaryTrack(meta, idx);
+                });
+                hub.addSecondaryEmbeddedTrack(embLbl, langCanon, secondaryActive,
+                        () -> selectCinemaSecondarySubtitleTrack(idx, false));
             }
         }
 
@@ -2579,12 +2783,9 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         String titleNow = (mTitle != null && !mTitle.isBlank()) ? mTitle
                 : (mMovieOrShowName != null ? mMovieOrShowName : "Video");
 
-        if (hasSec) {
-            hub.activeSecondaryTrack(resolveActiveSecondaryDisplayName(), () -> {
-                if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
-                refreshSubtitleTVMenu();
-            });
-        }
+        hub.liveSecondarySelection(() -> UnifiedSubtitleConfig.dualSubtitlesEnabled(this)
+                        && mSecondarySubtitle != null ? selectedSecondarySubtitleLabel() : "",
+                UnifiedSubtitleConfig.dualSubtitlesEnabled(this) && hasSec);
 
         int curSize = mSubtitleManager != null ? mSubtitleManager.getSize()
                 : com.meedx.providers.UnifiedSubtitleConfig.textSize(this);
@@ -2608,48 +2809,16 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 : com.meedx.providers.UnifiedSubtitleConfig.outlineColor(this);
         boolean curVisible = mSubtitleManager == null || mSubtitleManager.isPhoneVisible();
 
-        int activeMode = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.hubModeFromCentral(this);
+        int activeMode = CinemaSubtitleHubDialog.hubModeForMedia(this, cinemaSubtitleMediaUri());
         boolean noMatchYet = !anyTrackActive
                 && activeMode != com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.MODE_OFF;
 
-        hub.subtitleMode(activeMode, noMatchYet,
-                        () -> {
-                            com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.saveCentralMode(
-                                    this, com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_AUTO);
-                            if (mUri != null) com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.embedded(this, mUri, -2);
-                            int prio = com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this);
-                            if (prio == com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_ONLINE_DIRECT) {
-                                triggerInstantOnlineSubtitleFetch();
-                            } else if (!selectPreferredTrackNow(false)) {
-                                if (com.meedx.providers.UnifiedSubtitleConfig.autoSubtitlesEnabled(this)) {
-                                    triggerInstantOnlineSubtitleFetch();
-                                } else {
-                                    android.widget.Toast.makeText(this, R.string.cinema_sub_auto_fetch_none, android.widget.Toast.LENGTH_SHORT).show();
-                                }
-                            }
-                        },
-                        () -> {
-                            com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.saveCentralMode(
-                                    this, com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE);
-                            if (mUri != null) com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.embedded(this, mUri, -3);
-                            if (!selectPreferredTrackNow(true)) {
-                                chooseSubtitles();
-                            }
-                        },
+        var hubDialog = hub.subtitleMode(activeMode, noMatchYet,
+                        () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_AUTO, -2),
+                        () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, -3),
+                        () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_EMBEDDED, -4),
                         this::triggerInstantOnlineSubtitleFetch,
-                        () -> {
-                            com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.saveCentralMode(
-                                    this, com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_OFF);
-                            if (mUri != null) com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.embedded(this, mUri, -1);
-                            clearCastSubtitlesFromRemote();
-                            if (mSubtitleInfoController != null) mSubtitleInfoController.setTrack(0);
-                            if (mVideoInfo != null) {
-                                mVideoInfo.subtitleTrack = mVideoInfo.nbSubtitles;
-                                mVideoInfo.subtitleLanguage = null;
-                                if (mIndexHelper != null) mIndexHelper.writeVideoInfo(mVideoInfo, mNetworkBookmarksEnabled);
-                            }
-                            refreshSubtitleTVMenu();
-                        })
+                        () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_OFF, -1))
                 .onSearchOnline(this::launchUnifiedSubtitleSearch)
                 .onPickMovieSource(fileUri != null ? this::chooseSubtitles : null)
                 .onPickFromPhone(() -> {
@@ -2662,11 +2831,14 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                                     "الهاتف غير متصل الآن", "Phone controller not connected"),
                             android.widget.Toast.LENGTH_LONG).show();
                 })
-                .dualControls(mSecondarySubtitle != null, hasSec,
+                .secondaryPicker(fileUri == null ? null : () -> startActivityForResult(
+                                com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity
+                                        .subtitlePickerIntent(this, fileUri, true), SECONDARY_SUBTITLE_REQUEST))
+                .dualControls(mSecondarySubtitle != null,
                         () -> {
-                            boolean nowOn = com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
-                            if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
-                            if (nowOn && mPlayer != null && mPlayer.getVideoMetadata() != null) {
+                            if (mPlayer != null && mPlayer.getVideoMetadata() != null) {
+                                boolean dualOn = com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
+                                if (dualOn && "online".equals(mAppliedSecondaryChoice)) mAppliedSecondaryChoice = "";
                                 loadPreferredDualSubtitle(mPlayer.getVideoMetadata());
                             }
                             refreshSubtitleTVMenu();
@@ -2677,62 +2849,51 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                         },
                         () -> startActivityForResult(
                                 com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity
-                                        .subtitlePickerIntent(this, fileUri, true),
-                                SECONDARY_SUBTITLE_REQUEST),
-                        () -> {
-                            if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
-                            refreshSubtitleTVMenu();
-                        })
+                                        .subtitlePickerIntent(this, null, true),
+                                SECONDARY_SUBTITLE_REQUEST))
                 .liveAppearance(delayMs, curSize, curColor, curBg, curBgOpacity, curOutlineLevel, curOutlineColor, curVisible, (action, value) -> {
                     applyPhoneSubtitleStyle(action, value);
-                    persistNativeSubtitleStyleToUnified();
+                    if ("reset".equals(action)) {
+                        com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleAppearancePanel
+                                .defaultConfigStyleCallback(this).onAction("reset", 0);
+                        reloadUnifiedSubtitleAppearance();
+                    }
                 })
                 .show();
+        mOpenSubtitleHubControls = hub;
+        hubDialog.setOnDismissListener(dialog -> mOpenSubtitleHubControls = null);
     }
 
-    private void persistNativeSubtitleStyleToUnified() {
-        if (mSubtitleManager == null) return;
-        int sz = mSubtitleManager.getSize();
-        int vp = mSubtitleManager.getVerticalPosition();
-        int col = mPreferences != null ? mPreferences.getInt(KEY_SUBTITLE_COLOR, mSubtitleColorDefault) : android.graphics.Color.WHITE;
-        boolean bg = mPreferences != null && mPreferences.getBoolean(KEY_SUBTITLE_BG, false);
-        int bgOp = mPreferences != null
-                ? com.meedx.providers.UnifiedSubtitleConfig.normalizeBgOpacity(mPreferences.getInt(KEY_SUBTITLE_BG_OPACITY, 70))
-                : mSubtitleManager.getPhoneBgOpacity();
-        int outlineLvl = mPreferences != null
-                ? Math.max(0, Math.min(3, mPreferences.getInt(KEY_SUBTITLE_OUTLINE_LEVEL, mSubtitleManager.getOutlineLevel())))
-                : mSubtitleManager.getOutlineLevel();
-        int outlineCol = mPreferences != null
-                ? com.meedx.providers.UnifiedSubtitleConfig.normalizeOutlineColor(
-                        mPreferences.getInt(KEY_SUBTITLE_OUTLINE_COLOR, mSubtitleManager.getOutlineColor()))
-                : mSubtitleManager.getOutlineColor();
-        long delay = mVideoInfo != null ? mVideoInfo.subtitleDelay : 0L;
-        com.meedx.providers.UnifiedSubtitleConfig.saveAppearance(this, sz, vp, col, bg, bgOp, outlineLvl, outlineCol, delay);
-        com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-    }
-
-    private void showSecondarySubtitleMenu(Uri video){
-        var ui=new String[]{
-                com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,"اختر ملف SRT أو VTT","Choose SRT or VTT file"),
-                com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,"الحجم والموضع","Size and position"),
-                com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,"إيقاف","Off")};
-        com.archos.mediacenter.video.leanback.cinema.CinemaUi.dialog(this)
-                .setTitle(com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,"الترجمة الثانية","Secondary subtitle"))
-                .setItems(ui,(dialog,which)->{
-                    switch(which){
-                        case 0 -> startActivityForResult(new Intent(this,com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity.class)
-                                .putExtra(com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity.EXTRA_FILTER_MODE,
-                                        com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity.FILTER_SUBTITLES_ONLY)
-                                .putExtra("secondary_subtitle",true),SECONDARY_SUBTITLE_REQUEST);
-                        case 1 -> mSecondarySubtitle.showAppearance();
-                        case 2 -> { mSecondarySubtitle.clear(); refreshSubtitleTVMenu(); }
-                    }
-                }).show();
+    private void openCinemaAudioTracks() {
+        if (mPlayer == null || mVideoInfo == null) return;
+        VideoMetadata metadata = mPlayer.getVideoMetadata();
+        if (metadata == null) return;
+        var choices = new java.util.ArrayList<com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.Track>();
+        for (int i = 0; i < metadata.getAudioTrackNb(); i++) {
+            AudioTrack track = metadata.getAudioTrack(i);
+            if (track == null) continue;
+            final int index = i;
+            String label = com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.displayName(this, track.language)
+                    + (track.format == null ? "" : " · " + track.format)
+                    + (track.channels == null ? "" : " · " + track.channels);
+            choices.add(new com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.Track(
+                    label, mVideoInfo.audioTrack == i, () -> {
+                        if (onTrackSelected(mAudioInfoController, index, label, "")) {
+                            mAudioInfoController.setTrack(index);
+                            refreshAudioTracksTVMenu();
+                        }
+                    }));
+        }
+        com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.showTracks(
+                this, choices, this::refreshAudioTracksTVMenu);
     }
 
     private void refreshAudioTracksTVMenu() {
         if (mAudioTracksTVMenu != null) {
             mAudioTracksTVMenu.clean();
+            TVMenuItem audioPicker = mAudioTracksTVMenu.createAndAddTVMenuItem(
+                    getString(R.string.cinema_audio_tracks), false, false);
+            audioPicker.setOnClickListener(v -> openCinemaAudioTracks());
             boolean ar = com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic(this);
             if (mAudioInfoController.getTrackCount() > 0) {
                 mPlayerController.getTVMenuAdapter().setCardViewVisibility(View.VISIBLE, mAudioTracksTVCardView);
@@ -2883,8 +3044,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 public void onClick(View v) {
                     // TODO Auto-generated method stub
                     int pos = mAudioTracksTVMenu.getItemPostion(v);
-                    if (pos != -1) {
-                        if (onTrackSelected(mAudioInfoController, pos, "", "")) {
+                    if (pos == 0) {
+                        openCinemaAudioTracks();
+                    } else if (pos > 0 && mAudioInfoController != null && pos <= mAudioInfoController.getTrackCount()) {
+                        if (onTrackSelected(mAudioInfoController, pos - 1, "", "")) {
                             if (v instanceof Checkable) {
                                 mAudioTracksTVMenu.unCheckAll();
                                 ((Checkable) v).setChecked(true);
@@ -4291,22 +4454,12 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     /* SubtitleDelayPickerDialog.OnDelayChangeListener */
     public void onDelayChange(SubtitleDelayPickerAbstract view, int delay, int ratio) {
-        boolean delayChanged = delay != mVideoInfo.subtitleDelay;
-        boolean ratioChanged = ratio != mVideoInfo.subtitleRatio;
-        mVideoInfo.subtitleDelay = delay;
-        mVideoInfo.subtitleRatio = ratio;
-        if (delayChanged || ratioChanged) {
+        applyLiveSubtitleDelayMs(delay);
+        if (ratio != mVideoInfo.subtitleRatio) {
+            mVideoInfo.subtitleRatio = ratio;
             mSubtitleManager.clear();
-            mPlayer.setSubtitleDelay(mVideoInfo.subtitleDelay);
-            mPlayer.setSubtitleRatio(mVideoInfo.subtitleRatio);
-            if (mSubtitleDelayMenuItem != null) {
-                mSubtitleDelayMenuItem.setText(
-                        com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay.formatCompactShortcutTitle(
-                                this, mVideoInfo.subtitleDelay));
-            }
-            // Save the subtitle delay and ratio to the database for persistence across resume
+            mPlayer.setSubtitleRatio(ratio);
             mIndexHelper.writeVideoInfo(mVideoInfo, mNetworkBookmarksEnabled);
-            if (log.isDebugEnabled()) log.debug("onDelayChange: saved subtitleDelay={} subtitleRatio={} to database", mVideoInfo.subtitleDelay, mVideoInfo.subtitleRatio);
         }
     }
 
@@ -4503,7 +4656,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     public void setSubtitleDelay(int delay) {
         if (mSubtitleInfoController.getTrackCount() > 1 || (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues())) {
-            applyLiveSubtitleDelayMs(getCurrentSubtitleDelayMs() + delay, true);
+            applyLiveSubtitleDelayMs(getCurrentSubtitleDelayMs() + delay);
             if (mPlayerController != null) {
                 mPlayerController.updateToast(getString(R.string.cinema_sub_timing_saved_toast,
                         com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay.formatDelaySeconds(this, getCurrentSubtitleDelayMs())));
@@ -4698,50 +4851,164 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 this, embedded, null, null);
     }
 
+    private void rememberPrimaryTrack(VideoMetadata metadata, int index) {
+        var track = metadata.getSubtitleTrack(index);
+        if (track == null) return;
+        if (track.isExternal) {
+            if (track.path == null || track.path.isBlank()) return;
+            mAppliedPrimaryChoice = "file:" + track.path;
+        } else {
+            int ordinal = 0;
+            for (int i = 0; i < index; i++) {
+                var previous = metadata.getSubtitleTrack(i);
+                if (previous != null && !previous.isExternal) ordinal++;
+            }
+            mAppliedPrimaryChoice = "track:" + ordinal;
+        }
+        com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices
+                .saveSubtitle(this, cinemaSubtitleMediaUri(), false, mAppliedPrimaryChoice);
+    }
+
+    private void restorePrimarySubtitleChoice(VideoMetadata metadata) {
+        if (metadata == null || mVideoInfo == null || mPlayer == null
+                || (mCastPrimarySubtitle != null && mCastPrimarySubtitle.hasCues())
+                || getIntent().getBooleanExtra("suppress_auto_subtitles", false)
+                || getIntent().hasExtra("subtitle_url")) return;
+        Uri media = cinemaSubtitleMediaUri();
+        String choice = CinemaTrackChoices.subtitle(this, media, false);
+        if (choice.startsWith("file:")) {
+            if (!choice.equals(mAppliedPrimaryChoice) && PlayerService.sPlayerService != null) {
+                mAppliedPrimaryChoice = choice;
+                mPrimarySubtitleRequest++;
+                PlayerService.sPlayerService.reloadDownloadedSubtitle(Uri.parse(choice.substring(5)));
+            }
+            return;
+        }
+
+        int ordinal = CinemaTrackChoices.embedded(this, media);
+        if (ordinal < 0) {
+            int mode = CinemaSubtitleSyncBridge.primaryMode(this, media);
+            if (mode != mAppliedDefaultSubtitleMode || !choice.equals(mAppliedPrimaryChoice)
+                    || !java.util.Objects.equals(media, mPrimaryModeMedia)) {
+                mAppliedPrimaryChoice = choice;
+                applyPrimarySubtitleMode(mode, true);
+            }
+            return;
+        }
+        if (choice.equals(mAppliedPrimaryChoice) && !choice.isEmpty()) return;
+        int index = 0;
+        for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+            var track = metadata.getSubtitleTrack(i);
+            if (track == null || track.isExternal || index++ != ordinal) continue;
+            if (i == mVideoInfo.subtitleTrack || selectNativeSubtitleTrack(i, "", false, false)) {
+                mAppliedPrimaryChoice = choice;
+                mPrimarySubtitleRequest++;
+            }
+            return;
+        }
+    }
+
     private void loadPreferredDualSubtitle(VideoMetadata metadata) {
-        if (mSecondarySubtitle == null) return;
+        if (metadata == null || mSecondarySubtitle == null || mVideoInfo == null) return;
         if (!com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(this)) {
-            if (mSecondarySubtitle.hasCues()) {
+            if (!mAppliedSecondaryChoice.isEmpty() || mSecondarySubtitle.hasCues()) {
+                mSecondarySubtitleRequest++;
+                mAppliedSecondaryChoice = "";
                 mSecondarySubtitle.clear();
                 refreshSubtitleTVMenu();
             }
             return;
         }
-        if (metadata == null || mVideoInfo == null || mSecondarySubtitle.hasCues()) return;
-        int nb = metadata.getSubtitleTrackNb();
-        if (mVideoInfo.subtitleTrack < 0 || mVideoInfo.subtitleTrack >= nb) return;
-
-        String wantedSec = com.meedx.providers.UnifiedSubtitleConfig.secondaryLanguage(this);
-        if (wantedSec == null || wantedSec.isBlank()) return;
-
-        String videoPath = metadata.getFile() != null ? metadata.getFile().getPath()
-                : (mUri != null ? mUri.toString() : "");
-        SubtitleTrack primary = metadata.getSubtitleTrack(mVideoInfo.subtitleTrack);
-        String primaryPath = (primary != null && primary.path != null) ? primary.path.trim() : "";
-        String primaryLang = "";
-        if (primary != null) {
-            primaryLang = primary.isExternal
-                    ? com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                            .resolveExternalLanguageCanonical(mContext, primary, videoPath)
-                    : com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                            .resolveEmbeddedLanguageCanonical(primary.language, primary.name);
+        String choice = com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices
+                .subtitle(this, cinemaSubtitleMediaUri(), true);
+        String language = UnifiedSubtitleConfig.secondaryLanguage(this);
+        var order = CinemaSubtitleSyncBridge.secondarySourceOrder(this, false);
+        boolean sourceChanged = !order.equals(mAppliedSecondaryOrder);
+        boolean languageChanged = !language.equals(mAppliedSecondaryLanguage);
+        if ((choice.isEmpty() && (sourceChanged || languageChanged)) || ("online".equals(choice) && languageChanged)) {
+            mSecondarySubtitleRequest++;
+            mSecondarySubtitle.clear();
+            mAppliedSecondaryChoice = "";
         }
-        // Never pair two subtitles of the same language (prevents ghost overlapping Arabic + Arabic)
-        if (!primaryLang.isEmpty() && wantedSec.equals(primaryLang)) return;
+        mAppliedSecondaryLanguage = language;
+        mAppliedSecondaryOrder = order;
+        if (!choice.isEmpty()) {
+            applySecondaryChoice(metadata, choice);
+            return;
+        }
+        if (language.isBlank() || mSecondarySubtitle.hasCues() || !mAppliedSecondaryChoice.isEmpty()) return;
 
-        for (int index = 0; index < nb; index++) {
-            if (index == mVideoInfo.subtitleTrack) continue;
-            var track = metadata.getSubtitleTrack(index);
-            if (track == null || !track.isExternal || track.path == null) continue;
-            if (!track.path.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(srt|vtt|ass|ssa)$")) continue;
-            if (!primaryPath.isEmpty() && primaryPath.equalsIgnoreCase(track.path.trim())) continue;
-            String candidateLang = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                    .resolveExternalLanguageCanonical(mContext, track, videoPath);
-            if (wantedSec.equals(candidateLang)) {
-                selectCinemaSecondarySubtitleTrack(index);
+        int activeIndex = mVideoInfo.subtitleTrack;
+        var primary = activeIndex >= 0 && activeIndex < metadata.getSubtitleTrackNb()
+                ? metadata.getSubtitleTrack(activeIndex) : null;
+        String videoPath = metadata.getFile() != null ? metadata.getFile().getPath() : String.valueOf(mUri);
+        if (primary != null && language.equals(subtitleTrackLanguage(primary, videoPath))) return;
+
+        runNativeSecondaryOrder(metadata, language, order, 0, activeIndex, videoPath);
+    }
+
+    private void runNativeSecondaryOrder(VideoMetadata metadata, String language, java.util.List<String> order,
+                                         int start, int activeIndex, String videoPath) {
+        var primary = activeIndex >= 0 && activeIndex < metadata.getSubtitleTrackNb()
+                ? metadata.getSubtitleTrack(activeIndex) : null;
+        for (int step = start; step < order.size(); step++) {
+            String source = order.get(step);
+            if (UnifiedSubtitleConfig.PRIO_ONLINE.equals(source)) {
+                if (!UnifiedSubtitleConfig.autoSubtitlesEnabled(this)) continue;
+                int next = step + 1;
+                searchNativeSecondaryOnline(language,
+                        () -> runNativeSecondaryOrder(metadata, language, order, next, activeIndex, videoPath));
                 return;
             }
+            boolean external = UnifiedSubtitleConfig.PRIO_SOURCE.equals(source);
+            int ordinal = -1;
+            for (int index = 0; index < metadata.getSubtitleTrackNb(); index++) {
+                var track = metadata.getSubtitleTrack(index);
+                if (track == null) continue;
+                if (!track.isExternal) ordinal++;
+                if (index == activeIndex || track.isExternal != external) continue;
+                if (external && (track.path == null
+                        || (primary != null && track.path.equalsIgnoreCase(primary.path))
+                        || !track.path.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(srt|vtt|ass|ssa)$"))) continue;
+                if (language.equals(subtitleTrackLanguage(track, videoPath))) {
+                    applySecondaryChoice(metadata, external ? "file:" + track.path : "track:" + ordinal);
+                    return;
+                }
+            }
         }
+    }
+
+    private void searchNativeSecondaryOnline(String language, Runnable onMiss) {
+        int request = ++mSecondarySubtitleRequest;
+        mAppliedSecondaryChoice = "online";
+        Uri media = cinemaSubtitleMediaUri();
+        String title = getCinemaPlaybackTitle();
+        String imdb = getIntent().getStringExtra("imdb_id");
+        int year = getIntent().getIntExtra("release_year", -1);
+        int season = getIntent().getIntExtra("season", -1);
+        int episode = getIntent().getIntExtra("episode", -1);
+        new Thread(() -> {
+            var decoded = CinemaSubtitleSyncBridge.fetchNativeSecondarySubtitle(getApplicationContext(), media, title,
+                    imdb, year, season, episode, language, () -> request != mSecondarySubtitleRequest);
+            mHandler.post(() -> {
+                if (request != mSecondarySubtitleRequest || isFinishing() || isDestroyed()
+                        || mSecondarySubtitle == null || !UnifiedSubtitleConfig.dualSubtitlesEnabled(this)) return;
+                if (decoded == null) {
+                    onMiss.run();
+                    return;
+                }
+                mSecondarySubtitle.setTrackMeta(getString(R.string.cinema_sub_active_secondary), "", language);
+                mSecondarySubtitle.loadDecoded(decoded.ext(), decoded.utf8Bytes());
+                mSecondarySubtitle.setDelayMs(getCurrentSubtitleDelayMs());
+                refreshSubtitleTVMenu();
+            });
+        }, "CinemaSecondarySearch").start();
+    }
+
+    private String subtitleTrackLanguage(VideoMetadata.SubtitleTrack track, String videoPath) {
+        return track.isExternal
+                ? CinemaSubtitleLabels.resolveExternalLanguageCanonical(mContext, track, videoPath)
+                : CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(track.language, track.name);
     }
 
     public void applyRemoteSubtitleBytes(String extension, byte[] data) {
@@ -4843,23 +5110,36 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (mSubtitleFontPicker.onActivityResult(requestCode, resultCode, data)) return;
         if(requestCode==SECONDARY_SUBTITLE_REQUEST&&resultCode==Activity.RESULT_OK&&data!=null&&data.getData()!=null&&mSecondarySubtitle!=null){
-            Uri picked = data.getData();
-            String pickedPath = picked.toString();
-            String leaf = picked.getLastPathSegment();
-            String secLabel = (leaf != null && !leaf.isBlank()) ? leaf : getString(R.string.cinema_sub_active_secondary);
-            mSecondarySubtitle.setTrackMeta(secLabel, pickedPath, "");
-            mSecondarySubtitle.setVideo(mUri);
-            mSecondarySubtitle.load(picked);
-            refreshSubtitleTVMenu();
+            String choice = "file:" + data.getData();
+            if (mPlayer != null && mPlayer.getVideoMetadata() != null) {
+                CinemaTrackChoices.saveSubtitle(this, cinemaSubtitleMediaUri(), true, choice);
+                if (UnifiedSubtitleConfig.dualSubtitlesEnabled(this)) {
+                    applySecondaryChoice(mPlayer.getVideoMetadata(), choice);
+                }
+            }
             rearmHudAutoHideAfterSubtitle(true);
         }
         if (requestCode == 913 && resultCode == Activity.RESULT_OK && PlayerService.sPlayerService != null) {
+            setPrimarySubtitleEnabled(true);
+            mPrimarySubtitleRequest++;
+            if (data != null && data.getData() != null) {
+                mAppliedPrimaryChoice = "file:" + data.getData();
+                CinemaTrackChoices.saveSubtitle(this, cinemaSubtitleMediaUri(), false, mAppliedPrimaryChoice);
+            }
             mSubtitleUpdatePendingAutoHide = true;
             PlayerService.sPlayerService.reloadDownloadedSubtitle(data == null ? null : data.getData());
             rearmHudAutoHideAfterSubtitle(true);
         }
         if(requestCode == SUBTITLE_REQUEST && resultCode == Activity.RESULT_OK){
+            setPrimarySubtitleEnabled(true);
+            mPrimarySubtitleRequest++;
+            if (data != null && data.getData() != null) {
+                mAppliedPrimaryChoice = "file:" + data.getData();
+                com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices
+                        .saveSubtitle(this, cinemaSubtitleMediaUri(), false, mAppliedPrimaryChoice);
+            }
             if (log.isDebugEnabled()) log.debug("Get result from SubtitlesDownloaderActivity/SubtitlesWizardActivity");
             mSubtitleUpdatePendingAutoHide = true;
             if (PlayerService.sPlayerService != null) PlayerService.sPlayerService.reloadDownloadedSubtitle(data == null ? null : data.getData());
@@ -5144,6 +5424,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
 
         public void onSeekComplete() {
+            if (mSubtitleManager != null) mSubtitleManager.onSeekComplete();
             com.archos.mediacenter.video.leanback.cinema.CinemaLinkServer.playbackChanged();
             if (mPlayerController != null)
                 mPlayerController.onSeekComplete();
@@ -5245,7 +5526,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
 
         public void onSubtitleMetadataUpdated(VideoMetadata vMetadata, int newSubtitleTrack) {
-            mHandler.post(() -> { if (!isFinishing() && !isDestroyed()) loadPreferredDualSubtitle(vMetadata); });
+            mHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                restorePrimarySubtitleChoice(vMetadata);
+                loadPreferredDualSubtitle(vMetadata);
+            });
             if (mVideoInfo == null) {
                 mNewSubtitleTrack = newSubtitleTrack;
                 mAudioSubtitleNeedUpdate = true;
@@ -5342,7 +5627,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 cinemaPlaybackFilters.observeSubtitle(CinemaSubtitleText.displayText(subtitle.getText()), start, start + subtitle.getDuration());
             }
             if (mSubtitleManager != null)
-                mSubtitleManager.addSubtitle(subtitle);
+                mSubtitleManager.addSubtitle(subtitle, mPlayer);
         }
 
         @Override
@@ -5459,6 +5744,14 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
         @Override
         public void setUri(Uri uri, Uri streamingUri){
+            if (!java.util.Objects.equals(mUri, uri)) {
+                mAppliedPrimaryChoice = "";
+                mAppliedDefaultSubtitleMode = Integer.MIN_VALUE;
+                mPrimaryModeMedia = null;
+                mPrimarySubtitleRequest++;
+                mSecondarySubtitleRequest++;
+                mAppliedSecondaryChoice = "";
+            }
             mUri = uri;
             if(mCastPrimarySubtitle!=null)mCastPrimarySubtitle.setVideo(uri);
             if(mSecondarySubtitle!=null)mSecondarySubtitle.setVideo(uri);

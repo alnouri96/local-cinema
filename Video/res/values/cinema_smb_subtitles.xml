@@ -1,0 +1,10 @@
+<resources>
+    <string name="cinema_sub_smb_tv_fallback">Subtitle enabled from TV storage. The SMB share could not be written to.</string>
+    <string name="cinema_sub_smb_cache_fallback">Subtitle enabled from the TV cache. The SMB share and TV storage could not be written to.</string>
+    <string name="cinema_sub_pack_smb">%1$d in the SMB folder</string>
+    <string name="cinema_sub_pack_beside_video">%1$d beside the videos</string>
+    <string name="cinema_sub_pack_tv">%1$d on TV storage</string>
+    <string name="cinema_sub_pack_cache">%1$d in the TV cache</string>
+    <string name="cinema_sub_pack_saved">Season subtitles saved: %1$s</string>
+    <string name="cinema_sub_pack_incomplete">Some episode subtitles could not be saved.</string>
+</resources>

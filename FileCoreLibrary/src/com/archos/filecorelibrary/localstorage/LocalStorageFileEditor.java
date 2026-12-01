@@ -52,7 +52,7 @@ import java.util.List;
 public class LocalStorageFileEditor extends FileEditor {
     @Override public OutputStream getOutputStreamExclusive() throws Exception {
         File target = new File(mUri.getPath());
-        if (!target.createNewFile()) throw new IOException("Target already exists");
+        if (!target.createNewFile()) throw new java.nio.file.FileAlreadyExistsException(target.getName());
         try { return new FileOutputStream(target); }
         catch (Exception failure) { target.delete(); throw failure; }
     }

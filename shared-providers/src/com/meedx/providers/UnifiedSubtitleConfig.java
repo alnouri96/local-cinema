@@ -312,14 +312,8 @@ public final class UnifiedSubtitleConfig {
     public static boolean hasKey(Context context, ProviderInfo info) {
         if (info == null) return false;
         if (info.keyless || info.apiKeyName == null) return true;
-        String k = ProviderKeys.get(context, info.apiKeyName);
-        if (!k.isBlank()) return true;
-        if (SRC_SUBSOURCE.equals(info.id)) {
-            try {
-                return !new ApiKeyStore(context, "subsource").read().isEmpty();
-            } catch (Exception ignored) {}
-        }
-        return false;
+        if (SRC_SUBSOURCE.equals(info.id)) return !resolveSubsourceKey(context).isEmpty();
+        return !ProviderKeys.get(context, info.apiKeyName).isBlank();
     }
 
     public static String resolveSubsourceKey(Context context) {
@@ -373,7 +367,7 @@ public final class UnifiedSubtitleConfig {
             if (p.isStremioAddon) {
                 // Installed & enabled Stremio subtitle add-ons (e.g. USS, SubSense) are enabled by default unless explicitly disabled
                 out.add(p.id);
-            } else if (explicitSaved.contains(p.id)) {
+            } else if (explicitSaved.contains(p.id) || (SRC_SUBSOURCE.equals(p.id) && hasKey(context, p))) {
                 out.add(p.id);
             }
         }
@@ -614,18 +608,23 @@ public final class UnifiedSubtitleConfig {
     public static final int SUB_MODE_AUTO = 0;
     public static final int SUB_MODE_MOVIE_SOURCE = 1;
     public static final int SUB_MODE_OFF = 2;
+    public static final int SUB_MODE_EMBEDDED = 3;
 
     public static final int AUTO_PRIORITY_SOURCE_FIRST = 0;
     public static final int AUTO_PRIORITY_EMBEDDED_FIRST = 1;
     public static final int AUTO_PRIORITY_ONLINE_DIRECT = 2;
 
+    public static final String PRIO_SOURCE = "source";
+    public static final String PRIO_EMBEDDED = "embedded";
+    public static final String PRIO_ONLINE = "online";
+
     public static int preferredSubtitleMode(Context context) {
-        return Math.max(0, Math.min(2, sp(context).getInt("preferred_subtitle_mode", SUB_MODE_AUTO)));
+        return Math.max(0, Math.min(3, sp(context).getInt("preferred_subtitle_mode", SUB_MODE_AUTO)));
     }
 
     public static void setPreferredSubtitleMode(Context context, int mode) {
         sp(context).edit()
-                .putInt("preferred_subtitle_mode", Math.max(0, Math.min(2, mode)))
+                .putInt("preferred_subtitle_mode", Math.max(0, Math.min(3, mode)))
                 .putLong("updated_at", System.currentTimeMillis())
                 .apply();
     }
@@ -633,50 +632,176 @@ public final class UnifiedSubtitleConfig {
     public static String preferredSubtitleModeLabel(int mode, boolean arabic) {
         return switch (mode) {
             case SUB_MODE_MOVIE_SOURCE -> arabic ? "ملفات مصدر الفيلم" : "Movie Source Files";
+            case SUB_MODE_EMBEDDED -> arabic ? "الترجمة المدمجة (داخل الفيديو)" : "Embedded Subtitles (Inside Video)";
             case SUB_MODE_OFF -> arabic ? "إيقاف الترجمة" : "Turn Off Subtitles";
             default -> arabic ? "اختيار تلقائي" : "Auto-Select";
         };
     }
 
-    public static int autoSelectPriority(Context context) {
-        return Math.max(0, Math.min(2, sp(context).getInt("auto_select_priority", AUTO_PRIORITY_SOURCE_FIRST)));
+    private static List<String> normalizePriorityOrder(List<String> rawOrder, int fallbackLegacyPrio) {
+        List<String> valid = List.of(PRIO_SOURCE, PRIO_EMBEDDED, PRIO_ONLINE);
+        List<String> out = new ArrayList<>(3);
+        if (rawOrder != null) {
+            for (String item : rawOrder) {
+                if (item == null) continue;
+                String clean = item.trim().toLowerCase(Locale.ROOT);
+                if (valid.contains(clean) && !out.contains(clean)) {
+                    out.add(clean);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            return switch (fallbackLegacyPrio) {
+                case AUTO_PRIORITY_EMBEDDED_FIRST -> List.of(PRIO_EMBEDDED, PRIO_SOURCE, PRIO_ONLINE);
+                case AUTO_PRIORITY_ONLINE_DIRECT -> List.of(PRIO_ONLINE, PRIO_SOURCE, PRIO_EMBEDDED);
+                default -> List.of(PRIO_SOURCE, PRIO_EMBEDDED, PRIO_ONLINE);
+            };
+        }
+        for (String v : valid) {
+            if (!out.contains(v)) out.add(v);
+        }
+        return Collections.unmodifiableList(out);
     }
 
-    public static void setAutoSelectPriority(Context context, int priority) {
+    public static List<String> autoPriorityOrder(Context context) {
+        SharedPreferences prefs = sp(context);
+        int legacy = Math.max(0, Math.min(2, prefs.getInt("auto_select_priority", AUTO_PRIORITY_EMBEDDED_FIRST)));
+        String raw = prefs.getString("auto_priority_order", null);
+        if (raw == null || raw.isBlank()) {
+            return normalizePriorityOrder(null, legacy);
+        }
+        return normalizePriorityOrder(Arrays.asList(raw.split(",")), legacy);
+    }
+
+    public static void setAutoPriorityOrder(Context context, List<String> order) {
+        int legacyFallback = autoSelectPriority(context);
+        List<String> norm = normalizePriorityOrder(order, legacyFallback);
+        String first = norm.get(0);
+        int mappedLegacy = PRIO_EMBEDDED.equals(first) ? AUTO_PRIORITY_EMBEDDED_FIRST
+                : (PRIO_ONLINE.equals(first) ? AUTO_PRIORITY_ONLINE_DIRECT : AUTO_PRIORITY_SOURCE_FIRST);
         sp(context).edit()
-                .putInt("auto_select_priority", Math.max(0, Math.min(2, priority)))
+                .putString("auto_priority_order", String.join(",", norm))
+                .putInt("auto_select_priority", mappedLegacy)
                 .putLong("updated_at", System.currentTimeMillis())
                 .apply();
     }
 
+    public enum SecondarySource {
+        AUTO, EMBEDDED, MOVIE_FOLDER, ONLINE
+    }
+
+    public enum SecondaryDefaultSource {
+        AUTO, EMBEDDED, MOVIE_FOLDER, ONLINE, MOVIE_FOLDER_AND_EMBEDDED, OFF
+    }
+
+    private static SecondaryDefaultSource parseSecondaryDefaultSource(String value) {
+        try {
+            return SecondaryDefaultSource.valueOf(value);
+        } catch (IllegalArgumentException | NullPointerException ignored) {
+            return SecondaryDefaultSource.AUTO;
+        }
+    }
+
+    private static SecondarySource parseSecondarySource(String value) {
+        try {
+            return SecondarySource.valueOf(value);
+        } catch (IllegalArgumentException | NullPointerException ignored) {
+            return SecondarySource.AUTO;
+        }
+    }
+
+    public static SecondarySource secondarySource(Context context) {
+        return parseSecondarySource(sp(context).getString("secondary_source", SecondarySource.AUTO.name()));
+    }
+
+    public static SecondaryDefaultSource secondaryDefaultSource(Context context) {
+        return parseSecondaryDefaultSource(sp(context).getString("secondary_source", SecondarySource.AUTO.name()));
+    }
+
+    public static void migrateSecondarySource(Context context, String legacySource) {
+        if (legacySource != null && !sp(context).contains("secondary_source")) {
+            sp(context).edit().putString("secondary_source", parseSecondarySource(legacySource).name()).apply();
+        }
+    }
+
+    public static void setSecondarySource(Context context, SecondarySource source) {
+        setSecondaryDefaultSource(context, SecondaryDefaultSource.valueOf(source.name()));
+    }
+
+    public static void setSecondaryDefaultSource(Context context, SecondaryDefaultSource source) {
+        sp(context).edit().putString("secondary_source", source.name())
+                .putLong("updated_at", System.currentTimeMillis()).apply();
+    }
+
+    public static List<String> secondaryAutoPriorityOrder(Context context) {
+        return readSecondaryOrder(sp(context).getString("secondary_auto_priority_order", ""));
+    }
+
+    private static List<String> readSecondaryOrder(String raw) {
+        return normalizePriorityOrder(Arrays.asList(raw.split(",")), AUTO_PRIORITY_EMBEDDED_FIRST);
+    }
+
+    public static void setSecondaryAutoPriorityOrder(Context context, List<String> order) {
+        List<String> normalized = normalizePriorityOrder(order, AUTO_PRIORITY_EMBEDDED_FIRST);
+        sp(context).edit().putString("secondary_auto_priority_order", String.join(",", normalized))
+                .putLong("updated_at", System.currentTimeMillis()).apply();
+    }
+
+    public static String secondaryPriorityOrderLabel(Context context, boolean arabic) {
+        return formatPriorityOrder(secondaryAutoPriorityOrder(context), arabic);
+    }
+
+    public static String priorityItemLabel(String item, boolean arabic) {
+        if (PRIO_EMBEDDED.equals(item)) return arabic ? "الترجمة المدمجة" : "Embedded Subtitles";
+        if (PRIO_ONLINE.equals(item)) return arabic ? "الإنترنت" : "Internet";
+        return arabic ? "ملفات مصدر الفيلم" : "Movie Source Files";
+    }
+
+    private static String priorityItemShortLabel(String item, boolean arabic) {
+        if (PRIO_EMBEDDED.equals(item)) return arabic ? "المدمجة" : "Embedded";
+        if (PRIO_ONLINE.equals(item)) return arabic ? "الإنترنت" : "Online";
+        return arabic ? "مصدر الفيلم" : "Movie Source";
+    }
+
+    public static String autoPriorityOrderLabel(Context context, boolean arabic) {
+        return formatPriorityOrder(autoPriorityOrder(context), arabic);
+    }
+
+    private static String formatPriorityOrder(List<String> ord, boolean arabic) {
+        String sep = arabic ? " ← " : " → ";
+        return "1. " + priorityItemLabel(ord.get(0), arabic)
+                + sep + "2. " + priorityItemLabel(ord.get(1), arabic)
+                + sep + "3. " + priorityItemLabel(ord.get(2), arabic);
+    }
+
+    public static int autoSelectPriority(Context context) {
+        List<String> ord = autoPriorityOrder(context);
+        String first = ord.get(0);
+        if (PRIO_EMBEDDED.equals(first)) return AUTO_PRIORITY_EMBEDDED_FIRST;
+        if (PRIO_ONLINE.equals(first)) return AUTO_PRIORITY_ONLINE_DIRECT;
+        return AUTO_PRIORITY_SOURCE_FIRST;
+    }
+
+    public static void setAutoSelectPriority(Context context, int priority) {
+        int clamped = Math.max(0, Math.min(2, priority));
+        List<String> mapped = normalizePriorityOrder(null, clamped);
+        setAutoPriorityOrder(context, mapped);
+    }
+
     public static String autoSelectPriorityLabel(int priority, boolean arabic) {
-        return switch (priority) {
-            case AUTO_PRIORITY_EMBEDDED_FIRST -> arabic
-                    ? "ترجمة الفيديو المدمجة ← ملفات مصدر الفيلم ← الإنترنت"
-                    : "Embedded Video Subtitles → Movie Source Files → Online";
-            case AUTO_PRIORITY_ONLINE_DIRECT -> arabic
-                    ? "البحث والتحميل من الإنترنت مباشرةً"
-                    : "Search & Download Online Directly";
-            default -> arabic
-                    ? "ملفات مصدر الفيلم ← ترجمة الفيديو المدمجة ← الإنترنت"
-                    : "Movie Source Files → Embedded Video Subtitles → Online";
-        };
+        List<String> ord = normalizePriorityOrder(null, priority);
+        String sep = arabic ? " ← " : " → ";
+        return "1. " + priorityItemLabel(ord.get(0), arabic)
+                + sep + "2. " + priorityItemLabel(ord.get(1), arabic)
+                + sep + "3. " + priorityItemLabel(ord.get(2), arabic);
     }
 
     public static String autoSelectPriorityShortLabel(Context context, boolean arabic) {
-        int prio = autoSelectPriority(context);
-        boolean onlineOn = autoSubtitlesEnabled(context);
-        return switch (prio) {
-            case AUTO_PRIORITY_EMBEDDED_FIRST -> arabic
-                    ? (onlineOn ? "ترجمة الفيديو المدمجة ثم الإنترنت" : "ترجمة الفيديو المدمجة ثم مصدر الفيلم")
-                    : (onlineOn ? "Embedded Video Subtitles then Online" : "Embedded Video Subtitles then Movie Source");
-            case AUTO_PRIORITY_ONLINE_DIRECT -> arabic
-                    ? "البحث من الإنترنت مباشرةً"
-                    : "Online Search Directly";
-            default -> arabic
-                    ? (onlineOn ? "ملفات مصدر الفيلم ثم الإنترنت" : "ملفات مصدر الفيلم ثم المدمجة")
-                    : (onlineOn ? "Movie Source Files then Online" : "Movie Source Files then Embedded");
-        };
+        List<String> ord = autoPriorityOrder(context);
+        String sep = arabic ? " ← " : " → ";
+        return priorityItemShortLabel(ord.get(0), arabic)
+                + sep + priorityItemShortLabel(ord.get(1), arabic)
+                + sep + priorityItemShortLabel(ord.get(2), arabic);
     }
 
     public static boolean autoSubtitlesEnabled(Context context) {
@@ -701,17 +826,43 @@ public final class UnifiedSubtitleConfig {
                 .apply();
     }
 
+    public static final int STACK_SECONDARY_ABOVE = 0;
+    public static final int SPLIT_SECONDARY_TOP = 1;
+    public static final int SPLIT_PRIMARY_TOP = 2;
+    public static final int STACK_PRIMARY_ABOVE = 3;
+
     public static int dualSubPosition(Context context) {
-        return Math.max(0, Math.min(2, sp(context).getInt("dual_sub_position", 1)));
+        return legacySubtitleOrder(dualSubtitleOrder(context));
+    }
+
+    public static int dualSubtitleOrder(Context context) {
+        SharedPreferences prefs = sp(context);
+        return normalizeSubtitleOrder(prefs.getInt("dual_sub_order",
+                prefs.getInt("dual_sub_position", STACK_SECONDARY_ABOVE)));
+    }
+
+    private static int normalizeSubtitleOrder(int value) {
+        return value >= STACK_SECONDARY_ABOVE && value <= STACK_PRIMARY_ABOVE ? value : STACK_SECONDARY_ABOVE;
+    }
+
+    private static int legacySubtitleOrder(int value) {
+        return value == STACK_PRIMARY_ABOVE ? STACK_SECONDARY_ABOVE : value;
     }
 
     public static void setDualSubPosition(Context context, int pos) {
+        setDualSubtitleOrder(context, Math.max(0, Math.min(2, pos)));
+    }
+
+    public static void setDualSubtitleOrder(Context context, int order) {
+        int value = normalizeSubtitleOrder(order);
         sp(context).edit()
-                .putInt("dual_sub_position", Math.max(0, Math.min(2, pos)))
+                .putInt("dual_sub_order", value)
+                .putInt("dual_sub_position", legacySubtitleOrder(value))
                 .putLong("updated_at", System.currentTimeMillis())
                 .apply();
     }
 
+    /** Subtitle text size in scaled pixels (sp), also used by the phone sync payload. */
     public static int textSize(Context context) {
         return Math.max(18, Math.min(80, sp(context).getInt("text_size", 36)));
     }
@@ -720,8 +871,14 @@ public final class UnifiedSubtitleConfig {
         return Math.max(16, Math.min(200, sp(context).getInt("vpos", 64)));
     }
 
+    public static final int PRIMARY_ACCENT = 0xFFE5A93B;
+    public static final int SECONDARY_ACCENT = 0xFF38BDF8;
+    public static final int SECONDARY_BADGE_BACKGROUND = 0xFF16324F;
+    public static final int SECONDARY_BORDER = 0x4D38BDF8;
+    public static final int DEFAULT_TEXT_COLOR = PRIMARY_ACCENT;
+
     public static int textColor(Context context) {
-        return sp(context).getInt("text_color", Color.WHITE);
+        return sp(context).getInt("text_color", DEFAULT_TEXT_COLOR);
     }
 
     public static final int[] TEXT_COLORS = {
@@ -732,7 +889,7 @@ public final class UnifiedSubtitleConfig {
             0xff81c784, // Green
             0xffff9800, // Orange
             0xffff8a80, // Coral
-            0xff64b5f6, // Sky Blue
+            SECONDARY_ACCENT, // Sky Blue
             0xffcfd8dc  // Silver
     };
 
@@ -745,11 +902,12 @@ public final class UnifiedSubtitleConfig {
     };
 
     public static boolean isSameSubtitleColor(int actual, int swatch) {
-        if (actual == swatch) return true;
+        if (actual == swatch || (actual == 0xFFE6E6E6 && swatch == Color.WHITE)) return true;
         if (swatch == 0xffffd54f && actual == Color.YELLOW) return true;
         if (swatch == 0xffe5a93b && (actual == 0xffe5b94c || actual == 0xffd4af37)) return true;
         if (swatch == 0xff4dd0e1 && (actual == Color.CYAN || actual == 0xff00e5ff)) return true;
         if (swatch == 0xff81c784 && actual == Color.GREEN) return true;
+        if (swatch == SECONDARY_ACCENT && actual == 0xff64b5f6) return true;
         return false;
     }
 
@@ -760,7 +918,7 @@ public final class UnifiedSubtitleConfig {
         if (isSameSubtitleColor(color, 0xff81c784)) return arabic ? "أخضر" : "Green";
         if (isSameSubtitleColor(color, 0xffff9800)) return arabic ? "برتقالي" : "Orange";
         if (isSameSubtitleColor(color, 0xffff8a80)) return arabic ? "مرجاني" : "Coral";
-        if (isSameSubtitleColor(color, 0xff64b5f6)) return arabic ? "أزرق" : "Sky Blue";
+        if (isSameSubtitleColor(color, SECONDARY_ACCENT)) return arabic ? "أزرق" : "Sky Blue";
         if (isSameSubtitleColor(color, 0xffcfd8dc)) return arabic ? "فضي" : "Silver";
         return arabic ? "أبيض" : "White";
     }
@@ -902,6 +1060,184 @@ public final class UnifiedSubtitleConfig {
                 .apply();
     }
 
+    public record Appearance(int size, int vpos, int color, boolean opaqueBg,
+                             int bgOpacity, int outline, int outlineColor) {
+        public Appearance {
+            size = Math.max(18, Math.min(80, size));
+            vpos = Math.max(16, Math.min(200, vpos));
+            bgOpacity = normalizeBgOpacity(bgOpacity);
+            outline = Math.max(0, Math.min(3, outline));
+            outlineColor = normalizeOutlineColor(outlineColor);
+        }
+    }
+
+    public static Appearance appearance(Context context, boolean secondary) {
+        if (!secondary) {
+            return new Appearance(textSize(context), vpos(context), textColor(context), opaqueBg(context),
+                    bgOpacity(context), outlineLevel(context), outlineColor(context));
+        }
+        SharedPreferences prefs = sp(context);
+        return new Appearance(prefs.getInt("secondary_size", 34),
+                prefs.getInt("secondary_vpos", 64), prefs.getInt("secondary_color", SECONDARY_ACCENT),
+                prefs.getBoolean("secondary_opaque_bg", false),
+                prefs.getInt("secondary_bg_opacity", 70),
+                prefs.getInt("secondary_outline", 0),
+                prefs.getInt("secondary_outline_color", Color.BLACK));
+    }
+
+    public static void saveAppearance(Context context, boolean secondary, Appearance style) {
+        if (!secondary) {
+            saveAppearance(context, style.size(), style.vpos(), style.color(), style.opaqueBg(),
+                    style.bgOpacity(), style.outline(), style.outlineColor(), defaultDelayMs(context));
+            return;
+        }
+        writeSecondaryAppearance(sp(context).edit(), style)
+                .putLong("updated_at", System.currentTimeMillis()).apply();
+    }
+
+    public static void migrateSecondarySize(Context context, int legacySize) {
+        SharedPreferences prefs = sp(context);
+        if (legacySize > 0 && !prefs.contains("secondary_size")) {
+            prefs.edit().putInt("secondary_size", Math.max(18, Math.min(80, legacySize))).apply();
+        }
+    }
+
+    private static SharedPreferences.Editor writeSecondaryAppearance(SharedPreferences.Editor edit, Appearance style) {
+        return edit.putInt("secondary_size", style.size()).putInt("secondary_vpos", style.vpos())
+                .putInt("secondary_color", style.color()).putBoolean("secondary_opaque_bg", style.opaqueBg())
+                .putInt("secondary_bg_opacity", style.bgOpacity()).putInt("secondary_outline", style.outline())
+                .putInt("secondary_outline_color", style.outlineColor());
+    }
+
+    public static String[] appearancePresetLabels(boolean arabic) {
+        return arabic ? new String[]{"لون المسار الافتراضي", "أبيض سينمائي", "تباين عالٍ", "حدود نظيفة"}
+                : new String[]{"Default Track Color", "Cinema White", "High Contrast", "Clean Outline"};
+    }
+
+    public static Appearance appearancePreset(int index, boolean secondary) {
+        int size = secondary ? 34 : 36;
+        return switch (index) {
+            case 0 -> new Appearance(size, 64, secondary ? SECONDARY_ACCENT : PRIMARY_ACCENT, false, 70, 0, Color.BLACK);
+            case 1 -> new Appearance(size, 64, Color.WHITE, false, 70, 1, Color.BLACK);
+            case 2 -> new Appearance(size + 4, 64, Color.WHITE, true, 100, 3, Color.BLACK);
+            case 3 -> new Appearance(size, 64, Color.WHITE, false, 70, 2, Color.BLACK);
+            default -> new Appearance(size, 64, secondary ? SECONDARY_ACCENT : DEFAULT_TEXT_COLOR,
+                    false, 70, 0, Color.BLACK);
+        };
+    }
+
+    public static void changeSecondaryAppearance(Context context, String action, int value) {
+        changeAppearance(context, true, action, value);
+    }
+
+    public record SubtitleFont(String id, String name) {}
+
+    public static final String SYSTEM_SUBTITLE_FONT = "system";
+
+    private static String subtitleFontKey(boolean secondary) {
+        return secondary ? "secondary_subtitle_font" : "primary_subtitle_font";
+    }
+
+    public static SubtitleFont subtitleFont(Context context, boolean secondary) {
+        SharedPreferences prefs = sp(context);
+        String key = subtitleFontKey(secondary);
+        return normalizeSubtitleFont(prefs.getString(key, SYSTEM_SUBTITLE_FONT), prefs.getString(key + "_name", ""));
+    }
+
+    private static SubtitleFont normalizeSubtitleFont(String id, String name) {
+        if (id == null || !(id.matches("[a-z_]+\\.ttf") || id.matches("custom:[a-f0-9]{64}\\.(ttf|otf)"))) {
+            return new SubtitleFont(SYSTEM_SUBTITLE_FONT, "");
+        }
+        String clean = name == null ? "" : name.replaceAll("[\\p{Cc}\\p{Cf}]", "").trim();
+        return new SubtitleFont(id, clean.length() <= 128 ? clean : clean.substring(0, 128));
+    }
+
+    public static void setSubtitleFont(Context context, boolean secondary, SubtitleFont font) {
+        String key = subtitleFontKey(secondary);
+        SubtitleFont value = normalizeSubtitleFont(font.id(), font.name());
+        sp(context).edit().putString(key, value.id()).putString(key + "_name", value.name())
+                .putLong("updated_at", System.currentTimeMillis()).apply();
+    }
+
+    public static void resetPrimaryAppearanceDefaults(Context context) {
+        resetAppearanceDefaults(context, false);
+    }
+
+    public static void resetSecondaryAppearanceDefaults(Context context) {
+        resetAppearanceDefaults(context, true);
+    }
+
+    private static void resetAppearanceDefaults(Context context, boolean secondary) {
+        Appearance defaults = appearancePreset(-1, secondary);
+        SharedPreferences.Editor edit = sp(context).edit();
+        if (secondary) {
+            writeSecondaryAppearance(edit, defaults);
+        } else {
+            edit.putInt("text_size", defaults.size())
+                    .putInt("vpos", defaults.vpos())
+                    .putInt("text_color", defaults.color())
+                    .putBoolean("opaque_bg", defaults.opaqueBg())
+                    .putInt("bg_opacity", defaults.bgOpacity())
+                    .putInt("outline_level", defaults.outline())
+                    .putInt("outline_color", defaults.outlineColor());
+        }
+        String fontKey = subtitleFontKey(secondary);
+        edit.putString(fontKey, SYSTEM_SUBTITLE_FONT)
+                .remove(fontKey + "_name")
+                .putLong("updated_at", System.currentTimeMillis())
+                .apply();
+    }
+
+    public static void changeAppearance(Context context, boolean secondary, String action, int value) {
+        Appearance old = appearance(context, secondary);
+        int size = old.size(), position = old.vpos(), color = old.color(), opacity = old.bgOpacity();
+        int outline = old.outline(), outlineColor = old.outlineColor();
+        boolean background = old.opaqueBg();
+        switch (action) {
+            case "size" -> size += value;
+            case "position" -> position += value;
+            case "color" -> color = value;
+            case "background" -> {
+                background = !background;
+                if (background && opacity == 0) opacity = 70;
+            }
+            case "bg_opacity" -> {
+                opacity = normalizeBgOpacity(value);
+                background = opacity > 0;
+            }
+            case "outline" -> outline = value;
+            case "outline_color" -> {
+                outlineColor = value;
+                if (outline == 0) outline = 2;
+            }
+            default -> { return; }
+        }
+        saveAppearance(context, secondary, new Appearance(size, position, color, background, opacity, outline, outlineColor));
+    }
+
+    private static JSONObject subtitleTrackChoices(Context context) {
+        try {
+            return new JSONObject(sp(context).getString("subtitle_track_choices", "{}"));
+        } catch (org.json.JSONException ignored) {
+            return new JSONObject();
+        }
+    }
+
+    public static String subtitleTrackChoice(Context context, String mediaKey, boolean secondary) {
+        JSONObject entry = subtitleTrackChoices(context).optJSONObject(mediaKey + (secondary ? ":secondary" : ":primary"));
+        return entry == null ? "" : entry.optString("choice");
+    }
+
+    public static synchronized void setSubtitleTrackChoice(Context context, String mediaKey, boolean secondary, String choice) {
+        long now = System.currentTimeMillis();
+        JSONObject choices = subtitleTrackChoices(context);
+        try {
+            choices.put(mediaKey + (secondary ? ":secondary" : ":primary"),
+                    new JSONObject().put("choice", choice).put("at", now));
+            sp(context).edit().putString("subtitle_track_choices", choices.toString()).putLong("updated_at", now).apply();
+        } catch (org.json.JSONException ignored) {}
+    }
+
     public static long updatedAt(Context context) {
         return sp(context).getLong("updated_at", 0L);
     }
@@ -938,8 +1274,18 @@ public final class UnifiedSubtitleConfig {
             obj.put("preferred_subtitle_mode", preferredSubtitleMode(context));
             obj.put("auto_subtitles_enabled", autoSubtitlesEnabled(context));
             obj.put("auto_select_priority", autoSelectPriority(context));
+            obj.put("auto_priority_order", String.join(",", autoPriorityOrder(context)));
+            obj.put("secondary_source", secondaryDefaultSource(context).name());
+            obj.put("secondary_auto_priority_order", String.join(",", secondaryAutoPriorityOrder(context)));
             obj.put("dual_subtitles_enabled", dualSubtitlesEnabled(context));
             obj.put("dual_sub_position", dualSubPosition(context));
+            obj.put("dual_sub_order", dualSubtitleOrder(context));
+            for (boolean secondaryFont : new boolean[]{false, true}) {
+                String key = subtitleFontKey(secondaryFont);
+                SubtitleFont font = subtitleFont(context, secondaryFont);
+                obj.put(key, font.id());
+                obj.put(key + "_name", font.name());
+            }
             obj.put("text_size", textSize(context));
             obj.put("vpos", vpos(context));
             obj.put("text_color", textColor(context));
@@ -947,6 +1293,16 @@ public final class UnifiedSubtitleConfig {
             obj.put("bg_opacity", bgOpacity(context));
             obj.put("outline_level", outlineLevel(context));
             obj.put("outline_color", outlineColor(context));
+            Appearance secondary = appearance(context, true);
+            obj.put("secondarySize", secondary.size());
+            obj.put("secondaryVpos", secondary.vpos());
+            obj.put("secondaryColor", secondary.color());
+            obj.put("secondaryOpaqueBg", secondary.opaqueBg());
+            obj.put("secondaryBgOpacity", secondary.bgOpacity());
+            obj.put("secondaryOutline", secondary.outline());
+            obj.put("secondaryOutlineColor", secondary.outlineColor());
+            JSONObject tracks = subtitleTrackChoices(context);
+            if (tracks.length() > 0) obj.put("subtitle_track_choices", tracks);
             obj.put("default_delay_ms", defaultDelayMs(context));
             obj.put("updated_at", updatedAt(context));
         } catch (Exception ignored) {}
@@ -957,10 +1313,11 @@ public final class UnifiedSubtitleConfig {
      * Imports a remote TV <-> Phone subtitle config snapshot.
      * When {@code force} is false, applies only if remote {@code updated_at} is newer or local has never been modified.
      */
-    public static boolean importSyncJson(Context context, JSONObject obj, boolean force) {
+    public static synchronized boolean importSyncJson(Context context, JSONObject obj, boolean force) {
         if (context == null || obj == null) return false;
         // Always refresh remote dedicated Stremio subtitle add-on descriptors when provided
         JSONArray incomingSubAddons = obj.optJSONArray("stremio_subtitle_addons");
+        boolean updatedAddons = false;
         if (incomingSubAddons != null) {
             JSONArray filtered = new JSONArray();
             for (int i = 0; i < incomingSubAddons.length(); i++) {
@@ -974,12 +1331,15 @@ public final class UnifiedSubtitleConfig {
                     filtered.put(o);
                 }
             }
-            sp(context).edit().putString("synced_stremio_sub_addons", filtered.toString()).commit();
+            String descriptors = filtered.toString();
+            SharedPreferences prefs = sp(context);
+            updatedAddons = !descriptors.equals(prefs.getString("synced_stremio_sub_addons", "[]"));
+            if (updatedAddons) prefs.edit().putString("synced_stremio_sub_addons", descriptors).commit();
         }
         long remoteTs = obj.optLong("updated_at", 0L);
         long localTs = updatedAt(context);
-        if (!force && localTs > 0L && remoteTs > 0L && remoteTs < localTs) {
-            return incomingSubAddons != null && incomingSubAddons.length() > 0;
+        if (!force && localTs > 0L && remoteTs <= localTs) {
+            return updatedAddons;
         }
         SharedPreferences.Editor ed = sp(context).edit();
         JSONArray disArr = obj.optJSONArray("disabled_sources");
@@ -1027,19 +1387,71 @@ public final class UnifiedSubtitleConfig {
             ed.putString("secondary_subtitle_language", canonicalLangName(obj.optString("secondary_subtitle_language", "")));
         }
         if (obj.has("preferred_subtitle_mode")) {
-            ed.putInt("preferred_subtitle_mode", Math.max(0, Math.min(2, obj.optInt("preferred_subtitle_mode", SUB_MODE_AUTO))));
+            ed.putInt("preferred_subtitle_mode", Math.max(0, Math.min(3, obj.optInt("preferred_subtitle_mode", SUB_MODE_AUTO))));
         }
         if (obj.has("auto_subtitles_enabled")) ed.putBoolean("auto_subtitles_enabled", obj.optBoolean("auto_subtitles_enabled", true));
         if (obj.has("auto_select_priority")) ed.putInt("auto_select_priority", Math.max(0, Math.min(2, obj.optInt("auto_select_priority", AUTO_PRIORITY_SOURCE_FIRST))));
+        if (obj.has("auto_priority_order")) {
+            String rawOrd = obj.optString("auto_priority_order", "");
+            if (!rawOrd.isBlank()) {
+                List<String> normOrd = normalizePriorityOrder(Arrays.asList(rawOrd.split(",")),
+                        obj.optInt("auto_select_priority", AUTO_PRIORITY_SOURCE_FIRST));
+                ed.putString("auto_priority_order", String.join(",", normOrd));
+            }
+        }
+        if (obj.has("secondary_source")) {
+            ed.putString("secondary_source", parseSecondaryDefaultSource(obj.optString("secondary_source")).name());
+        }
+        if (obj.has("secondary_auto_priority_order")) {
+            ed.putString("secondary_auto_priority_order",
+                    String.join(",", readSecondaryOrder(obj.optString("secondary_auto_priority_order"))));
+        }
         if (obj.has("dual_subtitles_enabled")) ed.putBoolean("dual_subtitles_enabled", obj.optBoolean("dual_subtitles_enabled", false));
-        if (obj.has("dual_sub_position")) ed.putInt("dual_sub_position", Math.max(0, Math.min(2, obj.optInt("dual_sub_position", 1))));
+        if (obj.has("dual_sub_order") || obj.has("dual_sub_position")) {
+            int order = dualSubtitleOrder(context);
+            int legacy = Math.max(0, Math.min(2, obj.optInt("dual_sub_position", STACK_SECONDARY_ABOVE)));
+            if (obj.has("dual_sub_order")) order = normalizeSubtitleOrder(obj.optInt("dual_sub_order", STACK_SECONDARY_ABOVE));
+            else if (legacy != legacySubtitleOrder(order)) order = legacy;
+            ed.putInt("dual_sub_order", order).putInt("dual_sub_position", legacySubtitleOrder(order));
+        }
+        for (boolean secondaryFont : new boolean[]{false, true}) {
+            String key = subtitleFontKey(secondaryFont);
+            if (!obj.has(key)) continue;
+            SubtitleFont font = normalizeSubtitleFont(obj.optString(key), obj.optString(key + "_name"));
+            ed.putString(key, font.id()).putString(key + "_name", font.name());
+        }
         if (obj.has("text_size")) ed.putInt("text_size", Math.max(18, Math.min(80, obj.optInt("text_size", 36))));
         if (obj.has("vpos")) ed.putInt("vpos", Math.max(16, Math.min(200, obj.optInt("vpos", 64))));
-        if (obj.has("text_color")) ed.putInt("text_color", obj.optInt("text_color", Color.WHITE));
+        if (obj.has("text_color")) ed.putInt("text_color", obj.optInt("text_color", DEFAULT_TEXT_COLOR));
         if (obj.has("opaque_bg")) ed.putBoolean("opaque_bg", obj.optBoolean("opaque_bg", false));
         if (obj.has("bg_opacity")) ed.putInt("bg_opacity", normalizeBgOpacity(obj.optInt("bg_opacity", 70)));
         if (obj.has("outline_level")) ed.putInt("outline_level", Math.max(0, Math.min(3, obj.optInt("outline_level", 0))));
         if (obj.has("outline_color")) ed.putInt("outline_color", normalizeOutlineColor(obj.optInt("outline_color", Color.BLACK)));
+        if (obj.has("secondarySize") || obj.has("secondaryVpos") || obj.has("secondaryColor")
+                || obj.has("secondaryOpaqueBg") || obj.has("secondaryBgOpacity")
+                || obj.has("secondaryOutline") || obj.has("secondaryOutlineColor")) {
+            Appearance old = appearance(context, true);
+            int opacity = obj.optInt("secondaryBgOpacity", old.bgOpacity());
+            writeSecondaryAppearance(ed, new Appearance(obj.optInt("secondarySize", old.size()),
+                    obj.optInt("secondaryVpos", old.vpos()), obj.optInt("secondaryColor", old.color()),
+                    obj.optBoolean("secondaryOpaqueBg", obj.has("secondaryBgOpacity") ? opacity > 0 : old.opaqueBg()),
+                    opacity, obj.optInt("secondaryOutline", old.outline()),
+                    obj.optInt("secondaryOutlineColor", old.outlineColor())));
+        }
+        JSONObject choices = obj.optJSONObject("subtitle_track_choices");
+        if (choices != null) {
+            JSONObject merged = subtitleTrackChoices(context);
+            var keys = choices.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                JSONObject incoming = choices.optJSONObject(key);
+                JSONObject local = merged.optJSONObject(key);
+                if (incoming != null && (local == null || incoming.optLong("at") >= local.optLong("at"))) {
+                    try { merged.put(key, incoming); } catch (org.json.JSONException ignored) {}
+                }
+            }
+            ed.putString("subtitle_track_choices", merged.toString());
+        }
         if (obj.has("default_delay_ms")) ed.putLong("default_delay_ms", Math.max(-30000L, Math.min(30000L, obj.optLong("default_delay_ms", 0L))));
         ed.putLong("updated_at", remoteTs > 0L ? remoteTs : System.currentTimeMillis());
         ed.commit();

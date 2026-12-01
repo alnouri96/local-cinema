@@ -55,6 +55,16 @@ public class CinemaDetailsActivity extends LeanbackActivity {
     private View episodeProgressFill;
     private FrameLayout episodeProgressTrack;
     private TextView description,director,watchButton,seenButton,trailerButton,playButton,nextEpisodeButton,seasonListButton;
+    private TextView favoriteButton;
+    private boolean resumedForTrakt;
+    private final android.content.BroadcastReceiver collectionUpdates = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            if (video != null && favoriteButton != null) {
+                updateLabels();
+                if (!seenBusy) reloadVideoFromDb();
+            }
+        }
+    };
     private LinearLayout infoRow,cast,technical,ratings;
     private com.archos.mediacenter.video.utils.VideoMetadata trackMetadata;private TextView audioChip;private String videoCapsule;
     private boolean watched;
@@ -87,7 +97,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
         backdrop=new ImageView(this);backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);root.addView(backdrop,new FrameLayout.LayoutParams(-1,-1));
         View shade=new View(this);shade.setBackground(new GradientDrawable(rtl?GradientDrawable.Orientation.RIGHT_LEFT:GradientDrawable.Orientation.LEFT_RIGHT,new int[]{CinemaTokens.CANVAS,0xd9171717,0x18171717}));root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         View bottom=new View(this);bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00171717,0x55171717,CinemaTokens.CANVAS}));root.addView(bottom,new FrameLayout.LayoutParams(-1,-1));
-        ScrollView scroll=new ScrollView(this);scroll.setClipChildren(false);scroll.setClipToPadding(false);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.setClipChildren(false);scroll.setClipToPadding(false);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setClipChildren(false);content.setClipToPadding(false);content.setLayoutDirection(rtl?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);content.setGravity(rtl?Gravity.RIGHT:Gravity.LEFT);content.setPaddingRelative(dp(this,CinemaTokens.GUTTER),dp(this,36),dp(this,48),dp(this,32));scroll.addView(content);
         FrameLayout identity=new FrameLayout(this);identity.setClipChildren(false);identity.setClipToPadding(false);LinearLayout.LayoutParams identityLp=new LinearLayout.LayoutParams(dp(this,500),-2);identityLp.bottomMargin=dp(this,4);content.addView(identity,identityLp);
         TextView name=text(this,CinemaTokens.FILM_TITLE,true);nameView=name;name.setVisibility(View.INVISIBLE);name.setText(formatHeaderTitle(video));name.setMaxLines(2);name.setTextSize(30);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setMinimumHeight(dp(this,42));name.setGravity(Gravity.CENTER_VERTICAL|(rtl?Gravity.RIGHT:Gravity.LEFT));identity.addView(name,new FrameLayout.LayoutParams(-1,-2));
@@ -117,6 +127,10 @@ public class CinemaDetailsActivity extends LeanbackActivity {
             refreshEpisodeNavigationButtons();
         }
         watchButton=iconAction(actions,getString(com.archos.mediacenter.video.R.string.cinema_add_to_watchlist),com.archos.mediacenter.video.R.drawable.cinema_watchlist,()->{CinemaWatchlistActivity.toggle(this,video);updateLabels();});
+        favoriteButton = iconAction(actions, l("المفضلة", "Favorites"), com.archos.mediacenter.video.R.drawable.cinema_heart, () -> {
+            CinemaCollections.toggle(this, CinemaCollections.FAVORITES, CinemaCollections.from(this, video));
+            updateLabels();
+        });
         seenButton=iconAction(actions,getString(com.archos.mediacenter.video.R.string.cinema_mark_as_watched),com.archos.mediacenter.video.R.drawable.cinema_check,()->{
             if(seenBusy)return;
             seenBusy=true;
@@ -269,9 +283,12 @@ public class CinemaDetailsActivity extends LeanbackActivity {
         int activeMode = switch (savedChoice) {
             case -2 -> CinemaSubtitleHubDialog.hubModeFromCentral(this);
             case -3 -> CinemaSubtitleHubDialog.MODE_MOVIE_SOURCE;
+            case -4 -> CinemaSubtitleHubDialog.MODE_EMBEDDED;
             case -1 -> CinemaSubtitleHubDialog.MODE_OFF;
             default -> CinemaSubtitleHubDialog.MODE_CUSTOM_TRACK;
         };
+        Uri media = video.getFileUri();
+        String secondaryChoice = CinemaTrackChoices.subtitle(this, media, true);
         var hub = CinemaSubtitleHubDialog.create(this)
                 .title(getString(com.archos.mediacenter.video.R.string.cinema_sub_hub_short))
                 .subtitleMode(activeMode,
@@ -285,6 +302,12 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                             CinemaSubtitleHubDialog.saveCentralMode(this,
                                     com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE);
                             CinemaTrackChoices.embedded(this, video.getFileUri(), -3);
+                            Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
+                        },
+                        () -> {
+                            CinemaSubtitleHubDialog.saveCentralMode(this,
+                                    com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_EMBEDDED);
+                            CinemaTrackChoices.embedded(this, video.getFileUri(), -4);
                             Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
                         },
                         () -> {
@@ -331,6 +354,11 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                 final int pickOrd = ordinal++;
                 String trackLabel = CinemaSubtitleLabels.formatEmbeddedLabel(this, track);
                 String langCanon = CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(track.language, track.name);
+                if (savedChoice != pickOrd) {
+                    String selection = "track:" + pickOrd;
+                    hub.addSecondaryEmbeddedTrack(trackLabel, langCanon, selection.equals(secondaryChoice),
+                            () -> saveDetailsSecondary(media, selection));
+                }
                 hub.addEmbeddedTrack(trackLabel, langCanon, savedChoice == pickOrd, () -> {
                     CinemaTrackChoices.embedded(this, video.getFileUri(), pickOrd);
                     Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
@@ -357,8 +385,20 @@ public class CinemaDetailsActivity extends LeanbackActivity {
             SubtitleSources.search(this, video, posterTitle, null, knownImdbId, tmdbId, yr);
         })
                 .onPickMovieSource(() -> startActivityForResult(
-                        CinemaFileBrowserActivity.subtitlePickerIntent(this, video.getFileUri(), false), 914))
+                        CinemaFileBrowserActivity.subtitlePickerIntent(this, media, false), 914))
+                .secondaryPickers(() -> startActivityForResult(
+                                CinemaFileBrowserActivity.subtitlePickerIntent(this, media, true), 915),
+                        () -> saveDetailsSecondary(media, "online"))
+                .dualControls(true, !secondaryChoice.isEmpty() && !"off".equals(secondaryChoice), null, null,
+                        () -> startActivityForResult(CinemaFileBrowserActivity.subtitlePickerIntent(this, null, true), 915),
+                        () -> CinemaTrackChoices.saveSubtitle(this, media, true, "off"))
                 .show();
+    }
+
+    private void saveDetailsSecondary(Uri media, String choice) {
+        CinemaTrackChoices.saveSecondary(this, media, choice);
+        Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback),
+                Toast.LENGTH_SHORT).show();
     }
 
     private String language(String code){if(code==null||code.isBlank()||code.equals("und"))return getString(com.archos.mediacenter.video.R.string.cinema_unknown_language);return com.meedx.providers.UnifiedSubtitleConfig.languageDisplay(code, CinemaUi.arabic(this));}
@@ -458,6 +498,8 @@ public class CinemaDetailsActivity extends LeanbackActivity {
     private android.graphics.drawable.GradientDrawable castRing(){android.graphics.drawable.GradientDrawable ring=rounded(Color.TRANSPARENT,dp(this,52),0);ring.setStroke(dp(this,3),CinemaTokens.FOCUS);return ring;}
     private void updateLabels(){
         boolean inList=CinemaWatchlistActivity.contains(this,video);
+        CinemaCollections.bindFavoriteChip(favoriteButton, CinemaCollections.contains(this, CinemaCollections.FAVORITES,
+                CinemaCollections.from(this, video)));
         CinemaActionChip.setLabel(watchButton, inList?getString(com.archos.mediacenter.video.R.string.cinema_remove_from_watchlist):getString(com.archos.mediacenter.video.R.string.cinema_add_to_watchlist_cinemadetailsactivity));
         watchButton.setSelected(inList);
         CinemaActionChip.setLabel(seenButton, watched?getString(com.archos.mediacenter.video.R.string.cinema_mark_as_unwatched):getString(com.archos.mediacenter.video.R.string.cinema_mark_as_watched_cinemadetailsactivity));
@@ -499,12 +541,17 @@ public class CinemaDetailsActivity extends LeanbackActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 915 && resultCode == RESULT_OK && data != null && data.getData() != null && video != null) {
+            saveDetailsSecondary(video.getFileUri(), "file:" + data.getData());
+            return;
+        }
         if (requestCode == 914 && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri subUri = data.getData();
             if (video != null && video.getFileUri() != null) {
                 io.execute(() -> {
                     try (SubtitleStorage storage = new SubtitleStorage(this)) {
                         storage.bind(video.getFileUri(), subUri);
+                        CinemaTrackChoices.saveSubtitle(this, video.getFileUri(), false, "file:" + subUri);
                         handler.post(() -> {
                             if (!isDestroyed()) Toast.makeText(this,
                                     getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback),
@@ -828,6 +875,17 @@ public class CinemaDetailsActivity extends LeanbackActivity {
         long id=video.getId();
         io.execute(()->{try(android.database.Cursor cursor=getContentResolver().query(com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,com.archos.mediacenter.video.browser.loader.VideoLoader.mProjection,"_id=?",new String[]{Long.toString(id)},null)){if(cursor!=null&&cursor.moveToFirst()){var mapper=new com.archos.mediacenter.video.browser.adapters.mappers.VideoCursorMapper();mapper.bindColumns(cursor);Video refreshed=(Video)mapper.bind(cursor);handler.post(()->{if(isDestroyed())return;video=refreshed;watched=video.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(effectiveResume());applyPlayIcon();updateLabels();refreshInfo();});}}catch(Exception ignored){}});
     }
-    @Override public void onResume(){super.onResume();if(video==null||playButton==null)return;watched=video.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(effectiveResume());applyPlayIcon();updateLabels();refreshInfo();reloadVideoFromDb();handler.postDelayed(()->{if(!isDestroyed())reloadVideoFromDb();},450);}
+    @Override public void onStart() {
+        super.onStart();
+        androidx.core.content.ContextCompat.registerReceiver(this, collectionUpdates,
+                new android.content.IntentFilter(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+    @Override public void onStop() {
+        unregisterReceiver(collectionUpdates);
+        if (isFinishing()) CinemaWatchStore.syncTraktOnReturn(this);
+        super.onStop();
+    }
+    @Override public void onResume(){super.onResume();if(video==null||playButton==null)return;if(resumedForTrakt)CinemaWatchStore.syncTraktOnReturn(this);resumedForTrakt=true;watched=video.isWatched()||CinemaPlaybackRouter.isCompletedBookmark(effectiveResume());applyPlayIcon();updateLabels();refreshInfo();reloadVideoFromDb();handler.postDelayed(()->{if(!isDestroyed())reloadVideoFromDb();},450);}
     @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();if(backdrop!=null)Picasso.get().cancelRequest(backdrop);if(logo!=null)Picasso.get().cancelRequest(logo);super.onDestroy();}
 }

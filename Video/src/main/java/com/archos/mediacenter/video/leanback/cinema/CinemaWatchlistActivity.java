@@ -37,6 +37,7 @@ import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
 public class CinemaWatchlistActivity extends LeanbackActivity {
     public static final String KEY="cinema_watchlist";
     public static final String EXTRA_WATCHED="cinema_watched_mode";
+    public static final String EXTRA_FAVORITES = "cinema_favorites_mode";
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService artIo=Executors.newSingleThreadExecutor();
     private java.util.concurrent.Future<?> artworkTask;
@@ -46,81 +47,49 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
     private final Map<String,Uri> posters=new HashMap<>();
     private final Map<String,CinemaArtwork.Art> artwork=new HashMap<>();
     private FrameLayout root;private ImageView backdrop;private RecyclerView grid;private TextView count,status,retry,syncBtn;
+    private TextView traktStatus, syncTime, disconnect;
+    private boolean favoritesMode, manualSync;
+    private final Map<String, String> displayTitles = new HashMap<>();
+    private final Map<String, Integer> posterStates = new HashMap<>();
     private Posters adapter;private boolean loading=true;private int generation,columns,posterWidth,posterHeight;
     private record WatchedSeason(long showId,int number) {}
     private final java.util.Map<String,WatchedSeason> watchedSeasons=new java.util.HashMap<>();
     private final java.util.Map<String,CinemaWatchStore.TraktItem> traktEntries=new java.util.HashMap<>();
-    private static volatile long lastAutoSyncMs=0L;
     private final android.content.BroadcastReceiver syncReceiver=new android.content.BroadcastReceiver(){
-        @Override public void onReceive(android.content.Context ctx,Intent intent){if(!isDestroyed())load();}
+        @Override public void onReceive(android.content.Context ctx,Intent intent){
+            if (isDestroyed()) return;
+            renderTraktStatus();
+            if (CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED.equals(intent.getAction())) load();
+        }
     };
     private String selectedPath;private int selectedPosition;private int savedFirstVisible=-1,savedTopOffset;private boolean layoutCheck,watchedMode;
-    public static boolean contains(android.content.Context c,Video v){
-        if (c == null || v == null) return false;
-        return PreferenceManager.getDefaultSharedPreferences(c).getStringSet(KEY,Set.of()).contains(v.getFilePath())
-                || CinemaWatchStore.isInTraktWatchlist(c, v);
+    public static boolean contains(android.content.Context context, Video video) {
+        if (context == null || video == null) return false;
+        var media = CinemaCollections.from(context, video).work();
+        if (CinemaCollections.contains(context, CinemaCollections.WATCHLIST, media)) return true;
+        var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String path = video.getFilePath();
+        return path != null && prefs.getStringSet(KEY, Set.of()).contains(path)
+                && !prefs.getStringSet("cinema_trakt_watchlist_paths", Set.of()).contains(path)
+                && !CinemaCollections.removed(context, CinemaCollections.WATCHLIST, media);
     }
-    public static boolean toggle(android.content.Context c,Video v){
-        var prefs=PreferenceManager.getDefaultSharedPreferences(c);Set<String> set=new HashSet<>(prefs.getStringSet(KEY,Set.of()));
-        boolean currentlyIn = contains(c, v);
-        boolean added = !currentlyIn;
-        if (added) set.add(v.getFilePath());
-        else set.remove(v.getFilePath());
-        prefs.edit().putStringSet(KEY,set).apply();
-        syncSingleWatchlistToTrakt(c, v, added);
-        return added;
+
+    public static boolean toggle(android.content.Context context, Video video) {
+        boolean add = !contains(context, video);
+        CinemaCollections.removeLegacyPath(context, video);
+        CinemaCollections.set(context, CinemaCollections.WATCHLIST, CinemaCollections.from(context, video), add);
+        return add;
     }
-    static void toggleEpisodes(android.content.Context context,List<Episode> episodes){
-        if(episodes.isEmpty())return;
-        var prefs=PreferenceManager.getDefaultSharedPreferences(context);
-        Set<String> saved=new HashSet<>(prefs.getStringSet(KEY,Set.of()));
-        var paths=episodes.stream().map(Episode::getFilePath).collect(java.util.stream.Collectors.toList());
-        boolean currentlyIn = saved.containsAll(paths) || CinemaWatchStore.isInTraktWatchlist(context, episodes.get(0));
-        boolean added = !currentlyIn;
-        if(!added){saved.removeAll(paths);}
-        else{saved.addAll(paths);}
-        prefs.edit().putStringSet(KEY,saved).apply();
-        syncSingleWatchlistToTrakt(context, episodes.get(0), added);
+
+    static void toggleEpisodes(android.content.Context context, List<Episode> episodes) {
+        if (episodes.isEmpty()) return;
+        Episode representative = episodes.get(0);
+        boolean add = !contains(context, representative);
+        for (Episode episode : episodes) CinemaCollections.removeLegacyPath(context, episode);
+        CinemaCollections.set(context, CinemaCollections.WATCHLIST, CinemaCollections.from(context, representative), add);
     }
-    private static void syncSingleWatchlistToTrakt(android.content.Context context, Video v, boolean add) {
-        if (context == null || v == null) return;
-        android.content.Context app = context.getApplicationContext();
-        String title = v instanceof Episode ep && ep.getShowName() != null && !ep.getShowName().isBlank()
-                ? ep.getShowName() : v.getName();
-        int year = v instanceof Movie m ? m.getYear() : 0;
-        new Thread(() -> {
-            try {
-                boolean isShow = v instanceof Episode;
-                CinemaWatchStore.PlaybackDescriptor desc = CinemaWatchStore.resolvePlaybackDescriptor(
-                        app, v.getId(), v.getFilePath(), title);
-                String imdb = desc != null ? desc.imdbId() : "";
-                long tmdb = desc != null ? desc.tmdbId() : 0L;
-                if (isShow && (imdb.isEmpty() || tmdb <= 0) && v.getId() > 0) {
-                    try (android.database.Cursor c = app.getContentResolver().query(
-                            com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
-                            new String[]{
-                                    com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.SCRAPER_S_IMDB_ID,
-                                    com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.SCRAPER_S_ONLINE_ID
-                            },
-                            com.archos.mediaprovider.video.VideoStore.Video.VideoColumns._ID + "=?",
-                            new String[]{Long.toString(v.getId())}, null)) {
-                        if (c != null && c.moveToFirst()) {
-                            if (imdb.isEmpty() && c.getString(0) != null) imdb = c.getString(0);
-                            if (tmdb <= 0) tmdb = c.getLong(1);
-                        }
-                    } catch (Exception ignored) {}
-                }
-                CinemaWatchStore.updateLocalTraktWatchlistRow(app, isShow, title, imdb, tmdb, year, add);
-                CinemaLinkServer.broadcastWatchSync(app);
-                app.sendBroadcast(new Intent(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED).setPackage(app.getPackageName()));
-                if (com.meedx.providers.TraktSyncClient.isConnected(app)) {
-                    if (com.meedx.providers.TraktSyncClient.syncWatchlistItem(app, isShow, imdb, tmdb, add)) {
-                        CinemaWatchStore.syncWithTraktAsync(app);
-                    }
-                }
-            } catch (Exception ignored) {}
-        }, "trakt-watchlist-push").start();
-    }
+
+
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         if(state!=null){
@@ -129,29 +98,60 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
             savedFirstVisible=state.getInt("saved_first",-1);
             savedTopOffset=state.getInt("saved_offset",0);
         }
-        androidx.core.content.ContextCompat.registerReceiver(this, syncReceiver,
-                new android.content.IntentFilter(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED),
+        var changes = new android.content.IntentFilter(CinemaLinkServer.ACTION_WATCH_SYNC_UPDATED);
+        changes.addAction(CinemaWatchStore.ACTION_TRAKT_STATUS);
+        androidx.core.content.ContextCompat.registerReceiver(this, syncReceiver, changes,
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         layoutCheck=com.archos.mediacenter.video.BuildConfig.DEBUG&&getIntent().getBooleanExtra("layout_check",false);
         watchedMode=getIntent().getBooleanExtra(EXTRA_WATCHED,false);
+        favoritesMode = getIntent().getBooleanExtra(EXTRA_FAVORITES, false);
         boolean rtl=arabic(this);
         root=new FrameLayout(this);root.setLayoutDirection(rtl?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);root.setBackgroundColor(CinemaTokens.CANVAS);root.setFocusableInTouchMode(true);setContentView(root);root.requestFocus();
         backdrop=new ImageView(this);backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);root.addView(backdrop,new FrameLayout.LayoutParams(-1,-1));
         View shade=new View(this);shade.setBackground(new GradientDrawable(rtl?GradientDrawable.Orientation.RIGHT_LEFT:GradientDrawable.Orientation.LEFT_RIGHT,new int[]{CinemaTokens.CANVAS,0xdd171717,0xbb171717}));root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         View bottom=new View(this);bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00171717,CinemaTokens.CANVAS}));root.addView(bottom,new FrameLayout.LayoutParams(-1,-1));
-        TextView heading=text(this,CinemaTokens.PAGE_TITLE,true);heading.setGravity(rtl?Gravity.RIGHT:Gravity.LEFT);heading.setText(layoutCheck?"Watchlist · layout check":watchedMode?label(this,"تمت المشاهدة","Watched"):label(this,"قائمة المشاهدة","Watchlist"));
+        TextView heading=text(this,CinemaTokens.PAGE_TITLE,true);heading.setGravity(rtl?Gravity.RIGHT:Gravity.LEFT);heading.setText(layoutCheck?"Watchlist · layout check":favoritesMode?label(this,"المفضلة","Favorites"):watchedMode?label(this,"تمت المشاهدة","Watched"):label(this,"قائمة المشاهدة","Watchlist"));
         FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|(rtl?Gravity.RIGHT:Gravity.LEFT));
         if(rtl)hp.rightMargin=dp(this,CinemaTokens.GUTTER);else hp.leftMargin=dp(this,CinemaTokens.GUTTER);
         hp.topMargin=dp(this,CinemaTokens.SAFE);root.addView(heading,hp);
         LinearLayout headerRight=new LinearLayout(this);headerRight.setLayoutDirection(rtl?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);headerRight.setOrientation(LinearLayout.HORIZONTAL);headerRight.setGravity(Gravity.CENTER_VERTICAL);
-        count=text(this,CinemaTokens.LABEL,false);count.setTextColor(CinemaTokens.SECONDARY);
-        LinearLayout.LayoutParams cntLp=new LinearLayout.LayoutParams(-2,-2);cntLp.setMarginEnd(dp(this,16));headerRight.addView(count,cntLp);
-        syncBtn=text(this,CinemaTokens.LABEL,true);syncBtn.setText(label(this,"⟳ تحديث · مزامنة Trakt","⟳ Refresh · Trakt Sync"));
+        headerRight.setBackground(rounded(0xE6171717, dp(this, 12), 0x70E5A93B));
+        headerRight.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 10), dp(this, 6));
+        LinearLayout statusBarLayout = new LinearLayout(this);
+        statusBarLayout.setOrientation(LinearLayout.VERTICAL);
+        traktStatus = text(this, CinemaTokens.LABEL, true);
+        traktStatus.setSingleLine(true);
+        traktStatus.setEllipsize(TextUtils.TruncateAt.END);
+        traktStatus.setMaxWidth(dp(this, 310));
+        statusBarLayout.addView(traktStatus);
+        syncTime = text(this, CinemaTokens.CAPTION, false);
+        syncTime.setTextColor(CinemaTokens.SECONDARY);
+        statusBarLayout.addView(syncTime);
+        headerRight.addView(statusBarLayout);
+        count = text(this, CinemaTokens.LABEL, false);
+        count.setTextColor(CinemaTokens.SECONDARY);
+        FrameLayout.LayoutParams countParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        countParams.setMarginStart(dp(this, CinemaTokens.GUTTER));
+        countParams.topMargin = dp(this, CinemaTokens.SAFE + 44);
+        root.addView(count, countParams);
+        syncBtn=text(this,CinemaTokens.LABEL,true);
         syncBtn.setGravity(Gravity.CENTER);syncBtn.setPadding(dp(this,14),0,dp(this,14),0);
         focusable(syncBtn);CinemaUi.icon(syncBtn,com.archos.mediacenter.video.R.drawable.ic_menu_refresh);syncBtn.setCompoundDrawablePadding(dp(this,8));
         syncBtn.setOnClickListener(v->refreshFromTraktAndReload());
         syncBtn.setOnKeyListener((v,key,event)->{if(event.getAction()==KeyEvent.ACTION_DOWN&&key==KeyEvent.KEYCODE_DPAD_DOWN&&!videos.isEmpty()){focus(0,2);return true;}return false;});
         headerRight.addView(syncBtn,new LinearLayout.LayoutParams(-2,-2));
+        disconnect = text(this, CinemaTokens.LABEL, true);
+        disconnect.setText(label(this, "فصل الحساب", "Disconnect"));
+        disconnect.setGravity(Gravity.CENTER);
+        disconnect.setPaddingRelative(dp(this, 10), 0, dp(this, 10), 0);
+        focusable(disconnect);
+        disconnect.setOnClickListener(v -> CinemaUi.dialog(this).setTitle(label(this, "فصل حساب Trakt", "Disconnect Trakt"))
+                .setMessage(label(this, "هل تريد إزالة جلسة Trakt المحفوظة على هذا التلفاز؟", "Remove the saved Trakt session from this TV?"))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(label(this, "فصل", "Disconnect"), (d, which) -> io.execute(() ->
+                        CinemaLinkServer.disconnectTraktAccount(getApplicationContext()))).show());
+        headerRight.addView(disconnect, new LinearLayout.LayoutParams(-2,-2));
+        renderTraktStatus();
         FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|(rtl?Gravity.LEFT:Gravity.RIGHT));
         if(rtl)cp.leftMargin=dp(this,48);else cp.rightMargin=dp(this,48);
         cp.topMargin=dp(this,24);root.addView(headerRight,cp);
@@ -159,7 +159,7 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         columns=Math.max(1,available/dp(this,136));posterWidth=(available-dp(this,16)*(columns-1))/columns;posterHeight=posterWidth*3/2;
         grid=new RecyclerView(this);grid.setLayoutDirection(rtl?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);grid.setLayoutManager(new GridLayoutManager(this,columns));grid.setItemAnimator(null);grid.setClipChildren(false);grid.setClipToPadding(false);grid.setPadding(dp(this,8),dp(this,8),dp(this,8),dp(this,CinemaTokens.SAFE));
         grid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);grid.setFocusable(false);
-        FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-1,-1);gp.leftMargin=dp(this,CinemaTokens.GUTTER-8);gp.rightMargin=dp(this,CinemaTokens.GUTTER-8);gp.topMargin=dp(this,88);root.addView(grid,gp);
+        FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-1,-1);gp.leftMargin=dp(this,CinemaTokens.GUTTER-8);gp.rightMargin=dp(this,CinemaTokens.GUTTER-8);gp.topMargin=dp(this,108);root.addView(grid,gp);
         grid.addItemDecoration(new RecyclerView.ItemDecoration(){@Override public void getItemOffsets(android.graphics.Rect out,View view,RecyclerView parent,RecyclerView.State state){int p=parent.getChildAdapterPosition(view);int column=Math.max(0,p)%columns,gap=dp(CinemaWatchlistActivity.this,16);out.left=column*gap/columns;out.right=gap-(column+1)*gap/columns;out.bottom=dp(CinemaWatchlistActivity.this,24);}});
         adapter=new Posters();grid.setAdapter(adapter);
         LinearLayout message=new LinearLayout(this);message.setLayoutDirection(rtl?View.LAYOUT_DIRECTION_RTL:View.LAYOUT_DIRECTION_LTR);message.setGravity(rtl?Gravity.RIGHT:Gravity.LEFT);message.setOrientation(LinearLayout.VERTICAL);message.setPaddingRelative(dp(this,CinemaTokens.GUTTER),dp(this,112),dp(this,48),0);root.addView(message,new FrameLayout.LayoutParams(-1,-2));
@@ -170,88 +170,109 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
     @Override public void onResume(){
         super.onResume();
         load();
-        long now = System.currentTimeMillis();
-        if (now - lastAutoSyncMs > 60_000L && com.meedx.providers.TraktSyncClient.isConnected(getApplicationContext())) {
-            lastAutoSyncMs = now;
-            CinemaWatchStore.syncWithTraktAsync(getApplicationContext());
-        }
+        renderTraktStatus();
+        CinemaWatchStore.syncWithTraktAsync(getApplicationContext());
     }
     private void load(){
-        int token=++generation;Set<String> saved=new HashSet<>(PreferenceManager.getDefaultSharedPreferences(this).getStringSet(KEY,Set.of()));
+        var settings = PreferenceManager.getDefaultSharedPreferences(this);
+        int token=++generation;Set<String> saved = new HashSet<>(
+                favoritesMode ? Set.of() : settings.getStringSet(KEY,Set.of()));
+        saved.removeAll(settings.getStringSet("cinema_trakt_watchlist_paths", Set.of()));
         boolean hasTraktConnected=com.meedx.providers.TraktSyncClient.isConnected(getApplicationContext());
-        loading=videos.isEmpty()&&(watchedMode||hasTraktConnected||!saved.isEmpty()||layoutCheck);status.setText("");retry.setVisibility(View.GONE);adapter.notifyDataSetChanged();
+        loading=videos.isEmpty()&&(favoritesMode||watchedMode||hasTraktConnected||!saved.isEmpty()||layoutCheck);status.setText("");retry.setVisibility(View.GONE);adapter.notifyDataSetChanged();
         io.execute(()->{try{
-            ArrayList<Video> loaded=new ArrayList<>();
-            var grouped=new java.util.HashMap<String,WatchedSeason>();
-            var nextTrakt=new java.util.HashMap<String,CinemaWatchStore.TraktItem>();
-            var seenNormTitles=new java.util.HashSet<String>();
-            if(watchedMode){
-                String watchedFilter="(" + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_TRAKT_SEEN + "=1 OR "
-                        + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.BOOKMARK + "=" + CinemaPlaybackRouter.BOOKMARK_COMPLETED + ") AND "
-                        + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_HIDDEN_BY_USER + "=0";
-                String watchedOrder=com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_LAST_TIME_PLAYED + " DESC, _id DESC";
-                try(Cursor cursor=getContentResolver().query(com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        com.archos.mediacenter.video.browser.loader.VideoLoader.mProjection,watchedFilter,null,watchedOrder)){
-                    if(cursor==null)throw new IllegalStateException();
-                    VideoCursorMapper mapper=new VideoCursorMapper();mapper.bindColumns(cursor);
-                    var seasons=new java.util.HashSet<WatchedSeason>();
-                    int showColumn=cursor.getColumnIndexOrThrow(com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.SCRAPER_SHOW_ID);
-                    while(cursor.moveToNext()){
-                        Video video=(Video)mapper.bind(cursor);
-                        if(video instanceof Episode episode&&cursor.getLong(showColumn)>0){
-                            var season=new WatchedSeason(cursor.getLong(showColumn),episode.getSeasonNumber());
-                            if(!seasons.add(season))continue;
-                            grouped.put(video.getFilePath(),season);
-                            seenNormTitles.add("s:"+CinemaWatchStore.normalizeTitle(episode.getShowName())+":"+episode.getSeasonNumber());
-                        } else {
-                            seenNormTitles.add("m:"+CinemaWatchStore.normalizeTitle(video.getName()));
+            ArrayList<Video> loaded = new ArrayList<>();
+            Map<String, WatchedSeason> grouped = new HashMap<>();
+            Map<String, CinemaWatchStore.TraktItem> nextTrakt = new HashMap<>();
+            Map<String, String> names = new HashMap<>();
+            Map<String, CinemaCollections.Media> identities = new LinkedHashMap<>();
+            Map<String, Integer> badges = new HashMap<>();
+            String list = listType();
+            var snapshot = CinemaCollections.snapshot(this);
+            if (watchedMode || !saved.isEmpty() || layoutCheck) {
+                String selection = watchedMode ? "("
+                        + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_TRAKT_SEEN + "=1 OR "
+                        + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.BOOKMARK + "="
+                        + CinemaPlaybackRouter.BOOKMARK_COMPLETED + ") AND "
+                        + com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_HIDDEN_BY_USER + "=0"
+                        : "_data IN (" + String.join(",", Collections.nCopies(saved.size(), "?")) + ")";
+                String order = watchedMode
+                        ? com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.ARCHOS_LAST_TIME_PLAYED + " DESC, _id DESC"
+                        : "_id DESC";
+                try (Cursor cursor = getContentResolver().query(
+                        com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        com.archos.mediacenter.video.browser.loader.VideoLoader.mProjection,
+                        layoutCheck ? null : selection, watchedMode || layoutCheck ? null : saved.toArray(new String[0]), order)) {
+                    if (cursor == null) throw new IllegalStateException();
+                    VideoCursorMapper mapper = new VideoCursorMapper();
+                    mapper.bindColumns(cursor);
+                    int showColumn = cursor.getColumnIndex(com.archos.mediaprovider.video.VideoStore.Video.VideoColumns.SCRAPER_SHOW_ID);
+                    while (cursor.moveToNext() && (!layoutCheck || loaded.size() < 18)) {
+                        Video video = (Video) mapper.bind(cursor);
+                        var media = CinemaCollections.from(this, video).work();
+                        if (media.key().isBlank() || findMatch(identities, media) != null
+                                || (!watchedMode && !layoutCheck && CinemaCollections.removed(this, list, media))) continue;
+                        String path = video.getFilePath();
+                        if (path == null || path.isBlank()) continue;
+                        if (watchedMode && showColumn >= 0 && video instanceof Episode episode && cursor.getLong(showColumn) > 0) {
+                            grouped.put(path, new WatchedSeason(cursor.getLong(showColumn), episode.getSeasonNumber()));
                         }
+                        identities.put(path, media);
+                        names.put(path, media.title());
+                        badges.put(path, badgeState(snapshot, media, video));
                         loaded.add(video);
                     }
                 }
-            }else if(!saved.isEmpty()||layoutCheck){
-                StringBuilder filter=new StringBuilder("_data IN (");for(int n=0;n<saved.size();n++){if(n>0)filter.append(',');filter.append('?');}filter.append(')');
-                try(Cursor cursor=getContentResolver().query(com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        com.archos.mediacenter.video.browser.loader.VideoLoader.mProjection,layoutCheck?null:filter.toString(),layoutCheck?null:saved.toArray(new String[0]),"_id DESC")){
-                    if(cursor==null)throw new IllegalStateException();VideoCursorMapper mapper=new VideoCursorMapper();mapper.bindColumns(cursor);while(cursor.moveToNext()&&(!layoutCheck||loaded.size()<18)){
-                        Video v=(Video)mapper.bind(cursor);
-                        loaded.add(v);
-                        String kName = v instanceof Episode ep ? ep.getShowName() : v.getName();
-                        seenNormTitles.add(CinemaWatchStore.normalizeTitle(kName));
+            }
+            if (!layoutCheck) {
+                for (var item : CinemaCollections.rows(this, list)) {
+                    var identity = CinemaCollections.from(item);
+                    var work = identity.work();
+                    if (work.key().isBlank() || work.title().isBlank()) continue;
+                    String match = findMatch(identities, work);
+                    if (match != null) {
+                        var current = identities.get(match);
+                        var combined = CinemaCollections.combine(work, current);
+                        if (current.trakt() <= 0 || !current.hasId()) {
+                            names.put(match, work.title());
+                            identities.put(match, combined);
+                            badges.put(match, (watchedMode || snapshot.watched(work) ? 1 : badges.getOrDefault(match, 0) & 1)
+                                    | (favoritesMode || snapshot.favorite(work) ? 2 : 0));
+                        }
+                        List<String> duplicatePaths = new ArrayList<>();
+                        for (var entry : identities.entrySet()) {
+                            if (!match.equals(entry.getKey()) && CinemaCollections.same(combined, entry.getValue())) {
+                                duplicatePaths.add(entry.getKey());
+                            }
+                        }
+                        for (String duplicate : duplicatePaths) {
+                            identities.remove(duplicate);
+                            nextTrakt.remove(duplicate);
+                            grouped.remove(duplicate);
+                        }
+                        if (!duplicatePaths.isEmpty()) loaded.removeIf(video -> duplicatePaths.contains(video.getFilePath()));
+                        continue;
                     }
+                    Video local = CinemaCollections.findLocal(this, identity);
+                    if (local != null && local.getFilePath() != null && identities.containsKey(local.getFilePath())) continue;
+                    String path;
+                    Video video;
+                    if (local != null && local.getFilePath() != null && !local.getFilePath().isBlank()) {
+                        video = local;
+                        path = video.getFilePath();
+                    } else {
+                        path = "trakt://" + work.key();
+                        nextTrakt.put(path, item);
+                        video = virtualVideo(item, work, path);
+                    }
+                    identities.put(path, work);
+                    names.put(path, work.title());
+                    badges.put(path, badgeState(snapshot, work, local));
+                    loaded.add(video);
                 }
             }
-            if(!layoutCheck){
-                var traktRows = CinemaWatchStore.listTraktItems(getApplicationContext(), watchedMode ? "watched" : "watchlist");
-                long synthId = 920_000_000L;
-                for(CinemaWatchStore.TraktItem ti : traktRows){
-                    String norm = CinemaWatchStore.normalizeTitle(ti.title());
-                    if(watchedMode){
-                        String k = ("episode".equals(ti.mediaType()) || ti.season()>0)
-                                ? ("s:"+norm+":"+ti.season()) : ("m:"+norm);
-                        if(!seenNormTitles.add(k)) continue;
-                    } else {
-                        if(!norm.isEmpty() && !seenNormTitles.add(norm)) continue;
-                    }
-                    String vPath = "trakt://" + ti.itemKey();
-                    nextTrakt.put(vPath, ti);
-                    Video v;
-                    if("episode".equals(ti.mediaType()) || "show".equals(ti.mediaType()) || ti.season()>0 || ti.episode()>0){
-                        String epLabel = ti.season()>0 ? ("S"+String.format(Locale.US,"%02dE%02d",ti.season(),ti.episode())) : "Trakt";
-                        v = new Episode(synthId, synthId, Math.max(1, ti.season()), Math.max(1, ti.episode()), epLabel,
-                                0L, 0f, "", "", ti.title(), vPath, null, null, 0, 0,
-                                0, 0, watchedMode, true, false, false, ti.tmdbId(), ti.updatedAt()/1000L,
-                                0, 0, "", "", "", "", 0, 1, 0L);
-                    } else {
-                        v = new Movie(synthId, vPath, ti.title(), Math.max(0L, ti.tmdbId()), "", ti.year(), 0f, "", null, 0, 0,
-                                0, 0, watchedMode, true, false, false, ti.tmdbId(), ti.updatedAt()/1000L,
-                                0, 0, "", "", "", "", 0, 1, 0L, 0L);
-                    }
-                    synthId++;
-                    loaded.add(v);
-                }
-            }
-            handler.post(()->{if(isDestroyed()||token!=generation)return;loading=false;watchedSeasons.clear();watchedSeasons.putAll(grouped);traktEntries.clear();traktEntries.putAll(nextTrakt);videos.clear();videos.addAll(loaded);adapter.notifyDataSetChanged();count.setText(digits(videos.size()+(arabic(this)?(videos.size()==1?" عنصر":" عناصر"):(videos.size()==1?" item":" items"))));
+
+            handler.post(()->{if(isDestroyed()||token!=generation)return;loading=false;watchedSeasons.clear();watchedSeasons.putAll(grouped);traktEntries.clear();traktEntries.putAll(nextTrakt);displayTitles.clear();displayTitles.putAll(names);posterStates.clear();posterStates.putAll(badges);videos.clear();videos.addAll(loaded);adapter.notifyDataSetChanged();count.setText(digits(videos.size()+(arabic(this)?(videos.size()==1?" عنصر":" عناصر"):(videos.size()==1?" item":" items"))));
                 if(videos.isEmpty()){backdrop.setImageDrawable(null);status.setText(watchedMode?label(this,"لا توجد عناوين تمت مشاهدتها بعد.","No watched titles yet."):label(this,"لم تضف عناصر بعد. أضفها من صفحة التفاصيل.","No items yet. Add them from a video's details."));retry.setText(label(this,"فتح المكتبة","Browse library"));retry.setVisibility(View.VISIBLE);retry.setOnClickListener(v->startActivity(new Intent(this,MainActivityLeanback.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)));retry.requestFocus();}
                 else {
                     for(Video v : videos){
@@ -289,17 +310,40 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         grid.post(()->{if(isDestroyed())return;var holder=grid.findViewHolderForAdapterPosition(position);if(holder!=null)holder.itemView.requestFocus();else if(attempts>0){grid.scrollToPosition(position);focus(position,attempts-1);}});
     }
     private GradientDrawable focusRing(){return posterFocusRing(this,3);}
-    private String displayName(Video video){
-        CinemaWatchStore.TraktItem ti = traktEntries.get(video.getFilePath());
-        if(ti!=null){
-            String t = ti.title();
-            if(ti.year()>0 && !watchedMode) t += " ("+ti.year()+")";
-            if("episode".equals(ti.mediaType()) && ti.season()>0) t += "\n"+String.format(Locale.US,"S%02d E%02d",ti.season(),ti.episode());
-            return t;
+
+    private String listType() {
+        return favoritesMode ? CinemaCollections.FAVORITES : watchedMode ? CinemaCollections.WATCHED : CinemaCollections.WATCHLIST;
+    }
+
+    private static String findMatch(Map<String, CinemaCollections.Media> identities, CinemaCollections.Media media) {
+        for (var entry : identities.entrySet()) if (CinemaCollections.same(entry.getValue(), media)) return entry.getKey();
+        return null;
+    }
+
+    private int badgeState(CinemaCollections.Snapshot snapshot, CinemaCollections.Media media, Video video) {
+        boolean seen = watchedMode || snapshot.watched(media) || (video != null && (video.isWatched()
+                || CinemaPlaybackRouter.isCompletedBookmark(CinemaMediaTime.knownResume(video.getId(),
+                video.getFilePath(), video.getResumeMs()))));
+        return (seen ? 1 : 0) | (favoritesMode || snapshot.favorite(media) ? 2 : 0);
+    }
+
+    private Video virtualVideo(CinemaWatchStore.TraktItem item, CinemaCollections.Media work, String path) {
+        long id = 920_000_000L + Integer.toUnsignedLong(work.key().hashCode());
+        if (work.show()) {
+            return new Episode(id, id, Math.max(1, item.season()), Math.max(1, item.episode()), work.title(),
+                    0L, 0f, "", "", work.title(), path, null, null, 0, 0, 0, 0, watchedMode, true,
+                    false, false, work.tmdb(), item.updatedAt() / 1000L, 0, 0, "", "", "", "", 0, 1, 0L);
         }
-        var season=watchedSeasons.get(video.getFilePath());
-        if(season!=null&&video instanceof Episode episode)return episode.getShowName()+"\n"+(season.number()==0?label(this,"حلقات خاصة","Specials"):label(this,"الموسم ","Season ")+season.number());
-        return video instanceof Episode episode?episode.getShowName()+"\n"+String.format(Locale.US,"S%02d E%02d · %s",episode.getSeasonNumber(),episode.getEpisodeNumber(),episode.getName()):video.getName();}
+        return new Movie(id, path, work.title(), work.tmdb(), "", work.year(), 0f, "", null, 0, 0,
+                0, 0, watchedMode, true, false, false, work.tmdb(), item.updatedAt() / 1000L,
+                0, 0, "", "", "", "", 0, 1, 0L, 0L);
+    }
+
+
+    private String displayName(Video video) {
+        return displayTitles.getOrDefault(video.getFilePath(), video.getName());
+    }
+
     private void open(Video video){
         captureGridState(video);
         CinemaWatchStore.TraktItem ti = traktEntries.get(video.getFilePath());
@@ -342,16 +386,18 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         opts.add(new CinemaContextDialog.Option(
                 com.archos.mediacenter.video.R.drawable.cinema_ic_trakt,
                 watchedMode ? label(this,"إزالة من تمت المشاهدة في Trakt","Mark as Unwatched on Trakt")
-                        : label(this,"إزالة من قائمة المشاهدة في Trakt","Remove from Trakt Watchlist"),
+                        : favoritesMode ? label(this, "إزالة من المفضلة", "Remove from Favorites")
+                        : label(this,"إزالة من قائمة المشاهدة","Remove from Watchlist"),
                 null,
                 () -> {
+                    if (!watchedMode) {
+                        CinemaCollections.set(this, listType(), CinemaCollections.from(ti), false);
+                        return;
+                    }
                     android.widget.Toast.makeText(this, label(this,"جاري التحديث في Trakt...","Updating Trakt..."), android.widget.Toast.LENGTH_SHORT).show();
                     io.execute(()->{
-                        if(watchedMode){
-                            com.meedx.providers.TraktSyncClient.syncHistoryItem(getApplicationContext(), isSeries, ti.imdbId(), ti.tmdbId(), Math.max(1,ti.season()), Math.max(1,ti.episode()), false);
-                        } else {
-                            com.meedx.providers.TraktSyncClient.syncWatchlistItem(getApplicationContext(), isSeries, ti.imdbId(), ti.tmdbId(), false);
-                        }
+                        com.meedx.providers.TraktSyncClient.syncHistoryItem(getApplicationContext(), isSeries,
+                                ti.imdbId(), ti.tmdbId(), ti.traktId(), 0, 0, false);
                         try { CinemaWatchStore.syncWithTrakt(getApplicationContext()); } catch (Exception ignored) {}
                         handler.post(()->{ if(!isDestroyed()) load(); });
                     });
@@ -372,6 +418,16 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
                             com.archos.mediacenter.video.R.drawable.cinema_play_movie,
                             getString(com.archos.mediacenter.video.R.string.cinema_open_details),
                             () -> open(video))));
+            return;
+        }
+        if (favoritesMode) {
+            CinemaContextDialog.show(this, com.archos.mediacenter.video.R.drawable.cinema_heart, displayName(video),
+                    label(this, "خيارات المفضلة", "Favorite Options"), List.of(
+                            new CinemaContextDialog.Option(com.archos.mediacenter.video.R.drawable.cinema_play_movie,
+                                    getString(com.archos.mediacenter.video.R.string.cinema_open_details), () -> open(video)),
+                            new CinemaContextDialog.Option(com.archos.mediacenter.video.R.drawable.cinema_heart,
+                                    label(this, "إزالة من المفضلة", "Remove from Favorites"),
+                                    () -> CinemaCollections.set(this, listType(), CinemaCollections.from(this, video), false))));
             return;
         }
         var season=watchedSeasons.get(video.getFilePath());
@@ -469,7 +525,14 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
     }
     private final class Card extends RecyclerView.ViewHolder {
         final FrameLayout poster;final ImageView image;final TextView title;final View progress;
-        Card(LinearLayout body,FrameLayout poster,ImageView image,TextView title,View progress){super(body);this.poster=poster;this.image=image;this.title=title;this.progress=progress;}
+        final CinemaCollections.Badges badges;
+        final TextView episodeBadge;
+        Card(LinearLayout body,FrameLayout poster,ImageView image,TextView title,View progress){
+            super(body);this.poster=poster;this.image=image;this.title=title;this.progress=progress;
+            badges = CinemaCollections.attachBadges(body.getContext(), poster);
+            episodeBadge = CinemaCollections.attachPosterLabel(body.getContext(), poster, "");
+            episodeBadge.setVisibility(View.GONE);
+        }
     }
     private final class Posters extends RecyclerView.Adapter<Card>{
         Posters(){setHasStableIds(true);}
@@ -486,8 +549,21 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         @Override public void onBindViewHolder(Card h,int p){
             Picasso.get().cancelRequest(h.image);h.image.setImageDrawable(null);h.itemView.animate().cancel();h.itemView.setScaleX(1);h.itemView.setScaleY(1);h.poster.setForeground(null);
             h.itemView.setFocusable(!loading);h.itemView.setClickable(!loading);h.title.setTextColor(h.itemView.hasFocus()?CinemaTokens.FOCUS:CinemaTokens.TEXT);h.title.setText(loading?"":displayName(videos.get(p)));h.progress.getLayoutParams().width=0;
-            if(loading){h.itemView.setContentDescription(h.itemView.getContext().getString(com.archos.mediacenter.video.R.string.cinema_watchlist_loading));return;}
+            h.episodeBadge.setVisibility(View.GONE);
+            if(loading){h.badges.bind(false, false);h.itemView.setContentDescription(h.itemView.getContext().getString(com.archos.mediacenter.video.R.string.cinema_watchlist_loading));return;}
             Video video=videos.get(p);h.itemView.setContentDescription(displayName(video));
+            int state = posterStates.getOrDefault(video.getFilePath(), 0);
+            h.badges.bind((state & 1) != 0, (state & 2) != 0);
+            if (watchedMode && video instanceof Episode episode) {
+                var remote = traktEntries.get(video.getFilePath());
+                int season = remote == null ? episode.getSeasonNumber() : remote.season();
+                int number = remote == null ? episode.getEpisodeNumber() : remote.episode();
+                if (number > 0) {
+                    h.episodeBadge.setText(String.format(Locale.US,
+                            label(CinemaWatchlistActivity.this, "م %1$d · ح %2$d", "S%1$d · E%2$d"), season, number));
+                    h.episodeBadge.setVisibility(View.VISIBLE);
+                }
+            }
             Uri cachedPoster=CinemaArtwork.getCachedPoster(CinemaWatchlistActivity.this,"v:"+video.getId(),video.getPosterUri());
             Uri poster=posters.getOrDefault(video.getFilePath(),cachedPoster);
             if(poster!=null)Picasso.get().load(poster).resize(posterWidth,posterHeight).centerCrop().into(h.image);
@@ -501,8 +577,8 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         @Override public void onViewRecycled(Card h){Picasso.get().cancelRequest(h.image);h.itemView.animate().cancel();super.onViewRecycled(h);}
     }
     private void refreshFromTraktAndReload(){
-        if(syncBtn!=null)syncBtn.setEnabled(false);
-        android.widget.Toast.makeText(this,label(this,"جارٍ التحديث والمزامنة...","Refreshing & syncing..."),android.widget.Toast.LENGTH_SHORT).show();
+        manualSync = true;
+        renderTraktStatus();
         io.execute(()->{
             String msg;
             try{
@@ -514,16 +590,36 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
                     msg=label(this,"تم تحديث القائمة","List refreshed");
                 }
             }catch(Exception e){
-                msg=label(this,"تعذّرت مزامنة Trakt: ","Trakt sync failed: ")+e.getMessage();
+                msg=label(this,"تعذّرت مزامنة Trakt","Trakt sync failed");
             }
             String finalMsg=msg;
             handler.post(()->{
                 if(isDestroyed())return;
-                if(syncBtn!=null)syncBtn.setEnabled(true);
+                manualSync = false;
+                renderTraktStatus();
                 android.widget.Toast.makeText(this,finalMsg,android.widget.Toast.LENGTH_SHORT).show();
                 load();
             });
         });
+    }
+
+    private void renderTraktStatus() {
+        if (traktStatus == null || syncBtn == null) return;
+        boolean linked = com.meedx.providers.TraktSyncClient.isConnected(this);
+        String username = com.meedx.providers.TraktSyncClient.getConnectedUsername(this);
+        if (username.isBlank()) username = com.meedx.providers.TraktSyncClient.getConnectedSlug(this);
+        String account = username.isBlank() ? "" : " • @" + username;
+        traktStatus.setText(linked ? label(this, "● Trakt متصل", "● Trakt connected") + account
+                : label(this, "○ Trakt غير مرتبط (اربطه من تطبيق الهاتف)", "○ Trakt not linked (connect from Phone)"));
+        traktStatus.setTextColor(linked ? CinemaTokens.GOLD : Color.WHITE);
+        long last = CinemaWatchStore.lastTraktSync(this);
+        syncTime.setText(last > 0 ? label(this, "آخر مزامنة ناجحة · ", "Last successful sync · ")
+                + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(new Date(last))
+                : label(this, "لا توجد مزامنة ناجحة بعد", "No successful sync yet"));
+        boolean running = manualSync || CinemaWatchStore.traktSyncRunning();
+        syncBtn.setText(running ? label(this, "جارٍ المزامنة…", "Syncing…") : label(this, "مزامنة الآن", "Sync Now"));
+        syncBtn.setEnabled(!running);
+        if (disconnect != null) disconnect.setVisibility(linked ? View.VISIBLE : View.GONE);
     }
 
     @Override public void onSaveInstanceState(Bundle state){captureGridState(null);state.putString("selected_path",selectedPath);state.putInt("selected_pos",selectedPosition);state.putInt("saved_first",savedFirstVisible);state.putInt("saved_offset",savedTopOffset);super.onSaveInstanceState(state);}

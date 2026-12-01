@@ -1,4 +1,6 @@
-# Local Cinema release notes
+# Local Cinema release notes archive
+
+[Current stable release history / سجل الإصدارات المستقرة](CHANGELOG.md)
 
 ## Local Cinema v1.0.0 (`versionCode = 20`, 2026-11-27)
 

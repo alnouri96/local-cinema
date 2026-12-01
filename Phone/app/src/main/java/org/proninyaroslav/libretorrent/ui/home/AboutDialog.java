@@ -30,6 +30,8 @@ import androidx.fragment.app.DialogFragment;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import com.meedx.updates.AppUpdates;
+import com.meedx.updates.ProjectLicenses;
 import com.meedx.updates.ProjectLinks;
 
 import org.proninyaroslav.libretorrent.R;
@@ -44,7 +46,7 @@ public class AboutDialog extends DialogFragment {
         var binding = DialogAboutBinding.inflate(getLayoutInflater(), null, false);
 
         var builder = new MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.app_name)
+                .setTitle(R.string.cinema_about_licenses)
                 .setView(binding.getRoot())
                 .setPositiveButton(R.string.ok, (dialog, which) -> dismiss())
                 .setNeutralButton(R.string.about_changelog, (dialog, which) -> openChangelogLink());
@@ -53,22 +55,22 @@ public class AboutDialog extends DialogFragment {
                 .getSystemFacade(activity.getApplicationContext())
                 .getAppVersionName();
         if (versionName != null) {
-            binding.version.setText(versionName);
+            binding.version.setText("Local Cinema Manager · " + AppUpdates.displayVersion("v" + versionName));
         }
 
         var locales = androidx.core.os.ConfigurationCompat.getLocales(activity.getResources().getConfiguration());
         java.util.Locale loc = locales.isEmpty() ? java.util.Locale.getDefault() : locales.get(0);
         boolean ar = loc != null && "ar".equalsIgnoreCase(loc.getLanguage());
+        binding.getRoot().setLayoutDirection(ar ? android.view.View.LAYOUT_DIRECTION_RTL
+                : android.view.View.LAYOUT_DIRECTION_LTR);
         binding.donateLink.setText(ar ? "دعم المشروع والمطور (Donate)" : "Support & Donate");
         binding.donateLink.setOnClickListener(view -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://meedx.pages.dev/")));
-            } catch (Exception ignored) {}
+            ProjectLinks.open(activity, ProjectLinks.WEBSITE, R.string.cinema_project_link_unavailable);
         });
         binding.sourceLink.setOnClickListener(view ->
                 ProjectLinks.open(activity, ProjectLinks.SOURCE, R.string.cinema_project_link_unavailable));
         binding.licensesLink.setOnClickListener(view ->
-                ProjectLinks.open(activity, ProjectLinks.LICENSES, R.string.cinema_project_link_unavailable));
+                ProjectLicenses.show(activity, false, ar, R.string.cinema_project_link_unavailable));
 
         return builder.create();
     }

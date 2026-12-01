@@ -117,24 +117,29 @@ public final class CinemaLanguagePreferences {
         showLanguageRadioPicker(context, R.string.cinema_pref_secondary_sub_lang, true, current, onPick);
     }
 
-    /** Opens a clean single-choice picker for the central Default Subtitle Mode (Auto / Movie Source / Off). */
+    /** Opens a clean single-choice picker for the central Default Subtitle Mode (Auto / Movie Source / Embedded / Off). */
     public static void choosePreferredSubtitleMode(Context context, Runnable onChanged) {
         boolean ar = CinemaUi.arabic(context);
         int cur = UnifiedSubtitleConfig.preferredSubtitleMode(context);
-        String[] choices = {
-                (cur == UnifiedSubtitleConfig.SUB_MODE_AUTO ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.preferredSubtitleModeLabel(UnifiedSubtitleConfig.SUB_MODE_AUTO, ar),
-                (cur == UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.preferredSubtitleModeLabel(UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, ar),
-                (cur == UnifiedSubtitleConfig.SUB_MODE_OFF ? "✓ " : "  ")
-                        + UnifiedSubtitleConfig.preferredSubtitleModeLabel(UnifiedSubtitleConfig.SUB_MODE_OFF, ar)
+        int[] modes = {
+                UnifiedSubtitleConfig.SUB_MODE_AUTO,
+                UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE,
+                UnifiedSubtitleConfig.SUB_MODE_EMBEDDED,
+                UnifiedSubtitleConfig.SUB_MODE_OFF
         };
+        String[] choices = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            choices[i] = (cur == modes[i] ? "✓ " : "  ")
+                    + UnifiedSubtitleConfig.preferredSubtitleModeLabel(modes[i], ar);
+        }
         CinemaUi.dialog(context)
                 .setTitle(R.string.cinema_sub_default_mode_title)
                 .setItems(choices, (d, which) -> {
-                    UnifiedSubtitleConfig.setPreferredSubtitleMode(context, which);
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(context);
-                    if (onChanged != null) onChanged.run();
+                    if (which >= 0 && which < modes.length) {
+                        UnifiedSubtitleConfig.setPreferredSubtitleMode(context, modes[which]);
+                        CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(context);
+                        if (onChanged != null) onChanged.run();
+                    }
                 })
                 .setNegativeButton(R.string.addon_back, null)
                 .show();

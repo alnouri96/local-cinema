@@ -19,6 +19,8 @@ import static com.archos.filecorelibrary.samba.SambaDiscovery.getIpFromShareName
 
 import android.net.Uri;
 
+import com.archos.filecorelibrary.FileUtils;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,12 +63,19 @@ public class NovaSmbFile {
         if (log.isTraceEnabled()) log.trace("NovaSmbFile: shareNameResolver hashtable {}", dumpShareNameResolver());
         String shareNameIP = getIpFromShareName(shareName);
         if (log.isTraceEnabled()) log.trace("NovaSmbFile: uri {}, shareName {}, shareNameIP {}", uri, shareName, shareNameIP);
-        if (shareNameIP == null) {
-            smbFile = new SmbFile(Uri.decode(uri.toString()), cifsContext);
-            shareIP = shareName;
-        } else {
-            shareIP = shareNameIP;
-            smbFile = new SmbFile(Uri.decode(uri.toString()).replaceFirst(shareName, shareIP), cifsContext);
+        shareIP = shareNameIP == null ? shareName : shareNameIP;
+        // JCIFS uses the URL path literally on the wire, including spaces and Unicode.
+        // Decode only the path. JCIFS's URL handler retains a literal # in the path.
+        Uri pathUri = FileUtils.smbPathUri(uri);
+        String path = pathUri.getPath();
+        String authority = uri.getEncodedAuthority();
+        if (shareNameIP != null && !shareNameIP.equals(shareName)) {
+            String host = shareIP.contains(":") ? "[" + shareIP + "]" : shareIP;
+            authority = (uri.getEncodedUserInfo() == null ? "" : uri.getEncodedUserInfo() + "@")
+                    + host + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
         }
+        String query = uri.getEncodedQuery();
+        smbFile = new SmbFile("smb://" + (authority == null ? "" : authority)
+                + (path == null ? "/" : path) + (query == null ? "" : "?" + query), cifsContext);
     }
 }
