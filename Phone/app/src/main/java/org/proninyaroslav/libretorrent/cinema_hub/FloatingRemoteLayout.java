@@ -17,6 +17,9 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
 import org.proninyaroslav.libretorrent.R;
 
 final class FloatingRemoteLayout extends FrameLayout {
@@ -38,6 +41,7 @@ final class FloatingRemoteLayout extends FrameLayout {
     private int viewportWidth;
     private int viewportHeight;
     private boolean editing;
+    private boolean imeVisible;
     private boolean reset;
     private boolean atLimit;
     private long lastLimitPulse;
@@ -49,6 +53,18 @@ final class FloatingRemoteLayout extends FrameLayout {
     private float downY;
     private boolean trackingSlide;
     private boolean sliding;
+
+    void onKeyboardHidden(Runnable callback) {
+        ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
+            boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
+            if (visible != imeVisible) {
+                imeVisible = visible;
+                setBackgroundColor(visible ? SOFT_BLACK : Color.TRANSPARENT);
+                if (!visible) callback.run();
+            }
+            return insets;
+        });
+    }
 
     void setSlideRegion(View headerBottom) {
         this.headerBottom = headerBottom;
@@ -114,7 +130,9 @@ final class FloatingRemoteLayout extends FrameLayout {
             if (!editing) dismiss.run();
         });
 
+        setClipChildren(true);
         card = new FrameLayout(context);
+        card.setClipChildren(true);
         card.setClickable(true);
         addView(card, new LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
         card.addView(remote, new LayoutParams(MATCH_PARENT, MATCH_PARENT));

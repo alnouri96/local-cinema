@@ -5,9 +5,23 @@ import com.meedx.providers.LiveChannelFavorites;
 
 import android.app.Activity;
 import android.app.Application;
+import android.graphics.Point;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.text.Selection;
+import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
@@ -18,6 +32,7 @@ import java.net.InetSocketAddress;
 public final class CinemaLinkServer extends WebSocketServer {
     private static volatile CinemaLinkServer instance;
     private static final int PORT_ATTEMPTS = 10;
+    private static final int POINTER_TAP_MS = 50;
     private final android.content.SharedPreferences prefs;
     private volatile String token;
     private final int port;
@@ -61,11 +76,40 @@ public final class CinemaLinkServer extends WebSocketServer {
     private final java.util.concurrent.ConcurrentHashMap<String, WebSocket> phones = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<WebSocket, String> backupPeers = new java.util.concurrent.ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ConcurrentHashMap<WebSocket, WebSocket> focusPeers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<WebSocket, Object> reportedEditors = new java.util.HashMap<>();
+    private final Runnable editorCheck = this::refreshRemoteEditor;
+    private WebSocket typingSocket;
+    private Object typingEditor;
+    private double pointerX = .5, pointerY = .5;
+    private double dragX, dragY;
+    private WebSocket dragSocket;
+    private View localPointerRoot;
+    private GradientDrawable localPointer;
+    private final Runnable hideLocalPointer = this::removeLocalPointer;
     private Activity foreground;
     private java.lang.ref.WeakReference<Activity> pausedPlayer = new java.lang.ref.WeakReference<>(null);
     private WebSocket pendingPlay;
     private static java.lang.ref.WeakReference<Activity> initialActivity = new java.lang.ref.WeakReference<>(null);
     private static java.lang.ref.WeakReference<EditText> dialogInput = new java.lang.ref.WeakReference<>(null);
+
+    private static java.lang.ref.WeakReference<View> dialogWindow = new java.lang.ref.WeakReference<>(null);
+
+    static void registerDialogWindow(View decor) {
+        dialogWindow = new java.lang.ref.WeakReference<>(decor);
+        editorFocusChanged();
+    }
+
+    static void editorFocusChanged() {
+        var server = instance;
+        if (server != null) server.scheduleEditorCheck();
+    }
+
+    private void scheduleEditorCheck() {
+        main.removeCallbacks(editorCheck);
+        main.post(editorCheck);
+    }
 
     public static void registerDialogField(EditText field) {
         dialogInput = new java.lang.ref.WeakReference<>(field);
@@ -89,6 +133,7 @@ public final class CinemaLinkServer extends WebSocketServer {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 foreground = a;
+                scheduleEditorCheck();
                 playbackChanged();
                 if (pausedPlayer.get() == a && pendingPlay != null) {
                     WebSocket socket = pendingPlay;
@@ -101,7 +146,11 @@ public final class CinemaLinkServer extends WebSocketServer {
                 }
             }
             public void onActivityPaused(Activity a) {
-                if (foreground == a) foreground = null;
+                if (foreground == a) {
+                    foreground = null;
+                    removeLocalPointer();
+                }
+                scheduleEditorCheck();
                 playbackChanged();
                 if (!a.isFinishing() && (a instanceof com.archos.mediacenter.video.player.PlayerActivity
                         || a instanceof CinemaLocalMediaActivity)) pausedPlayer = new java.lang.ref.WeakReference<>(a);
@@ -271,6 +320,11 @@ public final class CinemaLinkServer extends WebSocketServer {
     private void disposeServer() {
         ready = false;
         main.removeCallbacksAndMessages(null);
+        main.post(() -> {
+            endRemoteTyping();
+            removeLocalPointer();
+            TvRemoteAccessibilityService.updatePointerOverlay(null);
+        });
         unregisterTvPrefsWatchers();
         application.unregisterActivityLifecycleCallbacks(activityCallbacks);
         new Thread(() -> {
@@ -474,6 +528,23 @@ public final class CinemaLinkServer extends WebSocketServer {
         return java.security.MessageDigest.isEqual(
                 expected.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 supplied.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private synchronized void subscribeRemoteFocus(WebSocket socket, JSONObject command) throws org.json.JSONException {
+        String id = command.optString("phone_id");
+        String raw = id.matches("[a-f0-9-]{36}") ? prefs.getString("phone:" + id, null) : null;
+        WebSocket owner = phones.get(id);
+        if (raw == null || owner == null || !owner.isOpen()
+                || !sameToken(new JSONObject(raw).getString("token"), command.optString("token"))) {
+            socket.close(1008, "Pairing rejected");
+            return;
+        }
+        focusPeers.forEach((peer, primary) -> {
+            if (primary == owner && focusPeers.remove(peer, primary)) peer.close(1000, "Focus subscription replaced");
+        });
+        socket.setAttachment(id);
+        focusPeers.put(socket, owner);
+        scheduleEditorCheck();
     }
 
     private synchronized void register(WebSocket socket, JSONObject command) throws org.json.JSONException {
@@ -1650,6 +1721,8 @@ public final class CinemaLinkServer extends WebSocketServer {
         }, 5000);
     }
     @Override public void onClose(WebSocket socket, int code, String reason, boolean remote) {
+        focusPeers.remove(socket);
+        scheduleEditorCheck();
         backupPeers.remove(socket);
         photoUploads.remove(socket);
         cancelAudioUpload(socket);
@@ -1665,6 +1738,8 @@ public final class CinemaLinkServer extends WebSocketServer {
             if (error instanceof java.net.BindException) main.post(() -> retryBind(this));
             else failed = true;
         } else if (socket != null && !socket.isOpen()) {
+            focusPeers.remove(socket);
+            scheduleEditorCheck();
             String id = socket.getAttachment();
             if (id != null && phones.remove(id, socket)) {
                 broadcastRemoteStatus(libraryContext);
@@ -1682,10 +1757,15 @@ public final class CinemaLinkServer extends WebSocketServer {
             String type = command.getString("type");
             if (socket.getAttachment() == null) {
                 if ("REGISTER_PHONE".equals(type)) register(socket, command);
+                else if ("SUBSCRIBE_REMOTE_FOCUS".equals(type)) subscribeRemoteFocus(socket, command);
                 else socket.close(1008);
                 return;
             }
             String id = socket.getAttachment();
+            if (focusPeers.containsKey(socket)) {
+                socket.close(1008, "Focus subscription");
+                return;
+            }
             if (backupPeers.containsKey(socket)) {
                 if (!prefs.contains("phone:" + id)) {
                     socket.close(1008, "Pairing rejected");
@@ -1935,29 +2015,37 @@ public final class CinemaLinkServer extends WebSocketServer {
             if ("EDIT_TEXT".equals(type)) {
                 int move = command.optInt("move");
                 int delete = command.optInt("delete");
+                int backspace = command.optInt("backspace");
                 String text = command.optString("text");
-                if (move >= -2000 && move <= 2000 && delete >= 0 && delete <= 2000 && text.length() <= 2000) {
+                if (move >= -2000 && move <= 2000 && delete >= 0 && delete <= 2000
+                        && backspace >= 0 && backspace <= 2000
+                        && (backspace == 0 || (move == 0 && delete == 0)) && text.length() <= 2000) {
                     main.post(() -> {
-                        if (activeRemote(socket)) editRemoteText(move, delete, text);
+                        if (activeRemote(socket)) editRemoteText(socket, move, delete, backspace, text, null);
                     });
                 }
+            } else if ("END_REMOTE_TYPING".equals(type)) {
+                main.post(() -> {
+                    if (typingSocket == socket) endRemoteTyping();
+                });
             } else if ("PASTE_TEXT".equals(type) || "TYPE_TEXT".equals(type)) {
                 String text = command.getString("text");
                 boolean manual = "PASTE_TEXT".equals(type);
-                android.util.Log.d("TV_REMOTE_RX", type + " length=" + text.length());
                 if (text.length() <= 2000) main.post(() -> {
-                    if (activeRemote(socket)) paste(socket, text, manual);
+                    if (!activeRemote(socket)) return;
+                    editRemoteText(socket, 0, 0, 0, text, manual ? success -> {
+                        if (socket.isOpen()) socket.send(success ? "{\"type\":\"PASTED\"}" : editorUnavailable());
+                    } : null);
                 });
             } else if ("TYPE_AND_SUBMIT".equals(type) || "SUBMIT_ENTER".equals(type)) {
                 String text = command.optString("text");
                 if (text.length() <= 2000) main.post(() -> submitRemote(socket, text));
             } else if ("REMOTE_POINTER".equals(type)) {
                 String action = command.optString("action");
-                double dx = Math.max(-1, Math.min(1, command.optDouble("dx", 0)));
-                double dy = Math.max(-1, Math.min(1, command.optDouble("dy", 0)));
-                main.post(() -> {
-                    if (activeRemote(socket) && !TvRemoteAccessibilityService.pointerCommand(action, dx, dy))
-                        socket.send("{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}");
+                double dx = command.optDouble("dx", 0);
+                double dy = command.optDouble("dy", 0);
+                if (Double.isFinite(dx) && Double.isFinite(dy)) main.post(() -> {
+                    if (activeRemote(socket)) remotePointer(socket, action, dx, dy);
                 });
             } else if ("TV_APPS".equals(type)) {
                 sendTvApps(socket);
@@ -2158,6 +2246,12 @@ public final class CinemaLinkServer extends WebSocketServer {
                     if (!activeRemote(socket)) return;
                     if (adjustRemoteVolume(key)) {
                         sendPlayback(socket);
+                        return;
+                    }
+                    if (!held && (key == KeyEvent.KEYCODE_DEL || key == KeyEvent.KEYCODE_FORWARD_DEL)
+                            && (currentRemoteEditor() != null || TvLocalAdbBridge.isReady())) {
+                        editRemoteText(socket, 0, key == KeyEvent.KEYCODE_FORWARD_DEL ? 1 : 0,
+                                key == KeyEvent.KEYCODE_DEL ? 1 : 0, "", null);
                         return;
                     }
                     if ("adb".equals(transport) && TvLocalAdbBridge.isReady()) {
@@ -2647,36 +2741,38 @@ public final class CinemaLinkServer extends WebSocketServer {
 
     private void submitRemote(WebSocket socket, String text) {
         if (!activeRemote(socket)) return;
-        if (foreground != null && foreground.hasWindowFocus()) {
-            if (!text.isEmpty() && !paste(socket, text, false)) {
-                socket.send("{\"type\":\"NO_FIELD\"}");
-                return;
-            }
-            main.postDelayed(() -> {
-                if (!activeRemote(socket)) return;
-                boolean handled = dispatchKey(android.view.KeyEvent.KEYCODE_ENTER, false);
-                if (!handled) handled = dispatchKey(android.view.KeyEvent.KEYCODE_SEARCH, false);
-                if (!handled) handled = TvRemoteAccessibilityService.submitEditor();
-                if (socket.isOpen()) socket.send(handled ? "{\"type\":\"SUBMITTED\"}" : "{\"type\":\"SUBMIT_UNAVAILABLE\"}");
-            }, text.isEmpty() ? 0 : 100);
-            return;
+        if (text.isEmpty()) {
+            beginRemoteTyping(socket, currentRemoteEditor());
+            submitRemoteEditor(socket);
+        } else {
+            editRemoteText(socket, 0, 0, 0, text, success -> {
+                if (success) submitRemoteEditor(socket);
+                else if (socket.isOpen()) socket.send(editorUnavailable());
+            });
         }
-        syncIo.execute(() -> {
-            if (!activeRemote(socket)) return;
-            boolean pasted = text.isEmpty() || pasteExternalSync(text);
-            if (!pasted) {
-                if (socket.isOpen()) {
-                    socket.send((!TvLocalAdbBridge.isReady() && !TvRemoteAccessibilityService.available())
-                            ? "{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}"
-                            : "{\"type\":\"NO_FIELD\"}");
-                }
-                return;
-            }
-            try { if (!text.isEmpty()) Thread.sleep(100); } catch (InterruptedException ignored) {}
-            boolean submitted = (TvLocalAdbBridge.isReady() && TvLocalAdbBridge.sendKeyEvent(libraryContext, android.view.KeyEvent.KEYCODE_ENTER))
+    }
+
+    private void submitRemoteEditor(WebSocket socket) {
+        if (!activeRemote(socket)) return;
+        EditText field = focusedLocalEditor();
+        if (field != null) {
+            boolean handled = dispatchKey(KeyEvent.KEYCODE_ENTER, false)
+                    || dispatchKey(KeyEvent.KEYCODE_SEARCH, false)
                     || TvRemoteAccessibilityService.submitEditor();
-            if (socket.isOpen()) socket.send(submitted ? "{\"type\":\"SUBMITTED\"}" : "{\"type\":\"SUBMIT_UNAVAILABLE\"}");
-        });
+            sendSubmitResult(socket, handled);
+        } else if (TvRemoteImeService.submitEditor() || TvRemoteAccessibilityService.submitEditor()) {
+            sendSubmitResult(socket, true);
+        } else if (TvLocalAdbBridge.isReady()) {
+            remoteIo.execute(() -> sendSubmitResult(socket, activeRemote(socket)
+                    && TvLocalAdbBridge.sendKeyEvent(libraryContext, KeyEvent.KEYCODE_ENTER)));
+        } else {
+            sendSubmitResult(socket, false);
+        }
+    }
+
+    private void sendSubmitResult(WebSocket socket, boolean success) {
+        if (activeRemote(socket)) socket.send(success ? "{\"type\":\"SUBMITTED\"}"
+                : "{\"type\":\"SUBMIT_UNAVAILABLE\"}");
     }
 
     private android.content.Intent tvAppIntent(String pkg) {
@@ -2908,7 +3004,159 @@ public final class CinemaLinkServer extends WebSocketServer {
         return dispatchKeyToViewRoot(activity.getWindow().getDecorView(), key, held);
     }
 
+    private void remotePointer(WebSocket socket, String action, double dx, double dy) {
+        switch (action) {
+            case "hide" -> {
+                dragSocket = null;
+                removeLocalPointer();
+                TvRemoteAccessibilityService.updatePointerOverlay(null);
+                return;
+            }
+            case "drag_cancel" -> {
+                if (dragSocket == socket) dragSocket = null;
+                return;
+            }
+            case "move", "drag_end" -> {
+                pointerX = clampUnit(pointerX + dx);
+                pointerY = clampUnit(pointerY + dy);
+            }
+            case "show", "click", "tap", "drag_start" -> {}
+            default -> { return; }
+        }
+
+        Point displaySize = pointerDisplaySize();
+        if (displaySize.x <= 0 || displaySize.y <= 0) return;
+        Point end = displayPoint(pointerX, pointerY, displaySize);
+        if (TvRemoteAccessibilityService.updatePointerOverlay(end)) {
+            removeLocalPointer();
+        } else {
+            showLocalPointer(end);
+        }
+        switch (action) {
+            case "click", "tap" -> injectRemotePointer(socket, end, end, POINTER_TAP_MS, true);
+            case "drag_start" -> {
+                dragSocket = socket;
+                dragX = pointerX;
+                dragY = pointerY;
+            }
+            case "drag_end" -> {
+                if (dragSocket != socket) return;
+                dragSocket = null;
+                Point start = displayPoint(dragX, dragY, displaySize);
+                injectRemotePointer(socket, start, end, start.equals(end) ? 600 : 350, false);
+            }
+        }
+    }
+
+    private Point pointerDisplaySize() {
+        var manager = application.getSystemService(DisplayManager.class);
+        Display display = manager.getDisplay(Display.DEFAULT_DISPLAY);
+        Point size = new Point();
+        if (display != null) display.getRealSize(size);
+        return size;
+    }
+
+    private static double clampUnit(double value) {
+        return Math.max(0, Math.min(1, value));
+    }
+
+    private static Point displayPoint(double x, double y, Point size) {
+        return new Point((int) Math.round(x * (size.x - 1)), (int) Math.round(y * (size.y - 1)));
+    }
+
+    private void injectRemotePointer(WebSocket socket, Point start, Point end, int duration, boolean tap) {
+        Runnable fallback = () -> {
+            if (!activeRemote(socket)) return;
+            if (TvRemoteAccessibilityService.gestureAtPointer(start, end, duration)) return;
+            if (tap && dispatchLocalTap(socket, end)) return;
+            if (findLocalPointerWindow() == null) {
+                socket.send("{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}");
+            }
+        };
+        if (!TvLocalAdbBridge.isReady()) {
+            fallback.run();
+            return;
+        }
+        remoteIo.execute(() -> {
+            if (!activeRemote(socket)) return;
+            boolean sent = tap ? TvLocalAdbBridge.tap(application, end.x, end.y)
+                    : TvLocalAdbBridge.swipe(application, start.x, start.y, end.x, end.y, duration);
+            if (!sent) main.post(fallback);
+        });
+    }
+
+    private View findLocalPointerWindow() {
+        Activity activity = foreground;
+        if (activity == null) return null;
+        View decor = activity.getWindow().peekDecorView();
+        if (decor != null && decor.isAttachedToWindow() && decor.hasWindowFocus()) return decor;
+        return findFocusedInAppWindow();
+    }
+
+    private void showLocalPointer(Point point) {
+        View root = findLocalPointerWindow();
+        if (root != localPointerRoot) removeLocalPointer();
+        if (root == null) return;
+        int size = TvRemoteAccessibilityService.pointerSize(root.getContext());
+        Point local = windowPoint(root, point);
+        int left = local.x - size / 2;
+        int top = local.y - size / 2;
+        if (localPointer == null) {
+            localPointer = TvRemoteAccessibilityService.pointerDrawable(size);
+            localPointer.setBounds(left, top, left + size, top + size);
+            localPointerRoot = root;
+            root.getOverlay().add(localPointer);
+        } else {
+            localPointer.setBounds(left, top, left + size, top + size);
+            localPointer.invalidateSelf();
+        }
+        main.removeCallbacks(hideLocalPointer);
+        main.postDelayed(hideLocalPointer, 15000);
+    }
+
+    private void removeLocalPointer() {
+        main.removeCallbacks(hideLocalPointer);
+        if (localPointerRoot == null) return;
+        localPointerRoot.getOverlay().remove(localPointer);
+        localPointerRoot = null;
+        localPointer = null;
+    }
+
+    private static Point windowPoint(View root, Point screen) {
+        int[] location = new int[2];
+        root.getLocationOnScreen(location);
+        return new Point(screen.x - location[0], screen.y - location[1]);
+    }
+
+    private boolean dispatchLocalTap(WebSocket socket, Point point) {
+        View root = findLocalPointerWindow();
+        if (root == null) return false;
+        Point local = windowPoint(root, point);
+        if (local.x < 0 || local.y < 0 || local.x >= root.getWidth() || local.y >= root.getHeight()) return false;
+
+        long downTime = SystemClock.uptimeMillis();
+        if (!dispatchPointerTouch(root, downTime, MotionEvent.ACTION_DOWN, local)) return false;
+        root.postDelayed(() -> {
+            if (!root.isAttachedToWindow()) return;
+            boolean finishTap = activeRemote(socket) && root == findLocalPointerWindow();
+            dispatchPointerTouch(root, downTime, finishTap ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL, local);
+        }, POINTER_TAP_MS);
+        return true;
+    }
+
+    private static boolean dispatchPointerTouch(View root, long downTime, int action, Point point) {
+        MotionEvent event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, point.x, point.y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            return root.dispatchTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
     private android.view.View findFocusedInAppWindow() {
+        View registered = dialogWindow.get();
+        if (registered != null && registered.isAttachedToWindow() && registered.hasWindowFocus()) return registered;
         try {
             java.util.List<android.view.View> views = null;
             if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -2998,70 +3246,178 @@ public final class CinemaLinkServer extends WebSocketServer {
         });
     }
 
-    private boolean pasteExternalSync(String text) {
-        if (TvLocalAdbBridge.isReady() && TvLocalAdbBridge.sendTextAscii(libraryContext, text)) {
-            return true;
-        }
-        return TvRemoteAccessibilityService.typeText(text);
+    private static EditText asFocusedEditor(View view) {
+        return view instanceof EditText edit && edit.isFocused() && edit.isShown()
+                && edit.hasWindowFocus() && edit.isEnabled() ? edit : null;
     }
 
-    private void editRemoteText(int move, int delete, String text) {
-        EditText field = dialogInput.get();
-        if (field == null || !field.hasWindowFocus() || !field.isShown()) {
-            field = foreground != null && foreground.getCurrentFocus() instanceof EditText edit ? edit : null;
-        }
-        if (field != null && field.hasWindowFocus() && field.isEnabled()) {
-            var value = field.getText();
-            int caret = Math.max(0, field.getSelectionEnd());
-            int start = Math.max(0, Math.min(value.length(), caret + move));
-            int end = Math.min(value.length(), start + delete);
-            if (move == 0 && delete == 0 && !text.isEmpty() && field.getSelectionStart() >= 0) {
-                start = Math.min(field.getSelectionStart(), caret);
-                end = Math.max(field.getSelectionStart(), caret);
+    private EditText focusedLocalEditor() {
+        Activity activity = foreground;
+        if (activity == null) return null;
+        EditText editor = asFocusedEditor(activity.getCurrentFocus());
+        if (editor != null) return editor;
+        View root = findFocusedInAppWindow();
+        editor = root == null ? null : asFocusedEditor(root.findFocus());
+        return editor != null ? editor : asFocusedEditor(dialogInput.get());
+    }
+
+    private Object currentRemoteEditor() {
+        EditText local = focusedLocalEditor();
+        if (local != null) return local;
+        EditorInfo ime = TvRemoteImeService.focusedEditor();
+        return ime != null ? ime : TvRemoteAccessibilityService.focusedEditor();
+    }
+
+    private static String fieldType(Object editor) {
+        int inputType;
+        if (editor instanceof EditText field) {
+            if (field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod) {
+                return "password";
             }
-            value.replace(start, end, text);
-            field.setSelection(Math.min(value.length(), start + text.length()));
+            inputType = field.getInputType();
+        } else if (editor instanceof EditorInfo info) {
+            inputType = info.inputType;
         } else {
-            TvRemoteAccessibilityService.editText(move, delete, text);
+            AccessibilityNodeInfo node = (AccessibilityNodeInfo) editor;
+            if (node.isPassword()) return "password";
+            inputType = node.getInputType();
         }
+        int category = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        boolean password = switch (category) {
+            case InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            case InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+            default -> false;
+        };
+        if (password) return "password";
+        return category == InputType.TYPE_CLASS_NUMBER || category == InputType.TYPE_CLASS_PHONE
+                ? "number" : "normal";
     }
 
-    private boolean paste(WebSocket socket, String text, boolean manual) {
-        EditText field = dialogInput.get();
-        if (field == null || !field.hasWindowFocus() || !field.isShown()) {
-            field = foreground != null && foreground.getCurrentFocus() instanceof EditText input ? input : null;
-        }
-        if (field == null && foreground != null) {
-            var search = foreground.findViewById(androidx.leanback.R.id.lb_search_text_editor);
-            if (search instanceof EditText input && input.isShown()) field = input;
-        }
-        boolean accepted = field != null && field.hasWindowFocus() && field.isEnabled();
-        if (accepted) {
-            if (!android.text.TextUtils.equals(field.getText(), text)) {
-                field.setText(text);
-                field.setSelection(field.length());
+    private void refreshRemoteEditor() {
+        if (!ready) return;
+        reportedEditors.keySet().retainAll(focusPeers.keySet());
+        if (typingSocket == null && focusPeers.isEmpty()) return;
+        Object editor = currentRemoteEditor();
+        if (typingSocket != null) {
+            if (!activeRemote(typingSocket) || !java.util.Objects.equals(typingEditor, editor)) {
+                endRemoteTyping();
+            } else if (!(editor instanceof EditText)) {
+                TvRemoteAccessibilityService.updateKeyboardForRemoteTyping(true);
             }
-            if (manual) field.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class)
-                    .hideSoftInputFromWindow(field.getWindowToken(), 0);
-            if (manual && socket.isOpen()) socket.send("{\"type\":\"PASTED\"}");
-            return true;
         }
-        if (TvLocalAdbBridge.isReady()) {
-            if (manual) {
-                syncIo.execute(() -> {
-                    boolean ok = pasteExternalSync(text);
-                    if (socket.isOpen()) socket.send(ok ? "{\"type\":\"PASTED\"}"
-                            : !TvRemoteAccessibilityService.available() && !TvLocalAdbBridge.isReady()
-                            ? "{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}" : "{\"type\":\"NO_FIELD\"}");
-                });
-                return true;
+        focusPeers.forEach((peer, owner) -> {
+            String id = peer.getAttachment();
+            if (!owner.isOpen() || phones.get(id) != owner) {
+                peer.close(1008, "Controller disconnected");
+                focusPeers.remove(peer, owner);
+                reportedEditors.remove(peer);
+            } else if (editor == null || !activeRemote(owner)) {
+                reportedEditors.remove(peer);
+            } else if (peer.isOpen() && !java.util.Objects.equals(editor, reportedEditors.get(peer))) {
+                try {
+                    peer.send("{\"type\":\"FOCUS_FIELD_CHANGED\",\"field_type\":\"" + fieldType(editor) + "\"}");
+                    reportedEditors.put(peer, editor);
+                } catch (org.java_websocket.exceptions.WebsocketNotConnectedException ignored) {}
             }
-            return pasteExternalSync(text);
-        }
-        accepted = TvRemoteAccessibilityService.typeText(text);
-        if (manual && socket.isOpen()) socket.send(accepted ? "{\"type\":\"PASTED\"}"
-                : !TvRemoteAccessibilityService.available() && (foreground == null || !foreground.hasWindowFocus())
-                ? "{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}" : "{\"type\":\"NO_FIELD\"}");
-        return accepted;
+        });
+        // Local dialogs and custom editors may change focus without an accessibility event.
+        main.removeCallbacks(editorCheck);
+        if (typingSocket != null || !focusPeers.isEmpty()) main.postDelayed(editorCheck, 200);
     }
+
+    private void beginRemoteTyping(WebSocket socket, Object editor) {
+        if (editor == null) {
+            endRemoteTyping();
+            return;
+        }
+        if (typingSocket == socket && java.util.Objects.equals(typingEditor, editor)) {
+            if (!(editor instanceof EditText)) TvRemoteAccessibilityService.updateKeyboardForRemoteTyping(true);
+            return;
+        }
+        endRemoteTyping();
+        typingSocket = socket;
+        typingEditor = editor;
+        if (editor instanceof EditText field) {
+            var manager = field.getContext().getSystemService(InputMethodManager.class);
+            if (manager != null) manager.hideSoftInputFromWindow(field.getWindowToken(), 0);
+        } else {
+            TvRemoteAccessibilityService.updateKeyboardForRemoteTyping(true);
+        }
+        scheduleEditorCheck();
+    }
+
+    private void endRemoteTyping() {
+        typingSocket = null;
+        typingEditor = null;
+        TvRemoteAccessibilityService.updateKeyboardForRemoteTyping(false);
+    }
+
+    record EditRange(int start, int end) {}
+
+    static EditRange editRange(CharSequence value, int selectionStart, int selectionEnd,
+                               int move, int delete, int backspace, boolean inserting) {
+        int length = value.length();
+        int caret = selectionEnd < 0 ? length : Math.min(selectionEnd, length);
+        int anchor = selectionStart < 0 ? caret : Math.min(selectionStart, length);
+        if (move == 0 && (inserting || backspace > 0 || delete > 0) && anchor != caret) {
+            return new EditRange(Math.min(anchor, caret), Math.max(anchor, caret));
+        }
+        if (backspace > 0) {
+            int points = Math.min(backspace, Character.codePointCount(value, 0, caret));
+            return new EditRange(Character.offsetByCodePoints(value, caret, -points), caret);
+        }
+        int start = Math.max(0, Math.min(length, caret + move));
+        return new EditRange(start, Math.min(length, start + delete));
+    }
+
+    static EditRange localEditRange(CharSequence value, int selectionStart, int selectionEnd,
+                                    int move, int delete, int backspace, boolean inserting) {
+        // A collapsed caret at zero can mean the default path has just received focus.
+        if (inserting && move == 0 && delete == 0 && backspace == 0
+                && selectionStart == 0 && selectionEnd == 0 && value.length() == 1 && value.charAt(0) == '/') {
+            return new EditRange(1, 1);
+        }
+        return editRange(value, selectionStart, selectionEnd, move, delete, backspace, inserting);
+    }
+
+    private void editRemoteText(WebSocket socket, int move, int delete, int backspace, String text,
+                                java.util.function.Consumer<Boolean> result) {
+        Object editor = currentRemoteEditor();
+        if (move != 0 || delete != 0 || backspace != 0 || !text.isEmpty()) {
+            beginRemoteTyping(socket, editor);
+        }
+        if (editor instanceof EditText field) {
+            var value = field.getText();
+            var range = localEditRange(value, Selection.getSelectionStart(value), Selection.getSelectionEnd(value),
+                    move, delete, backspace, !text.isEmpty());
+            int lengthBefore = value.length();
+            if (range.start() != range.end() || !text.isEmpty()) {
+                value.replace(range.start(), range.end(), text);
+            }
+            int caret = Math.max(range.start(), range.end() + value.length() - lengthBefore);
+            Selection.setSelection(value, Math.min(value.length(), caret));
+        } else if (!TvRemoteImeService.editText(move, delete, backspace, text)
+                && !TvRemoteAccessibilityService.editText(move, delete, backspace, text)) {
+            if (TvLocalAdbBridge.isReady()) {
+                remoteIo.execute(() -> {
+                    boolean success = activeRemote(socket)
+                            && TvLocalAdbBridge.sendEditorEdit(libraryContext, move, delete, backspace, text);
+                    if (result != null) main.post(() -> result.accept(success));
+                });
+            } else if (result != null) {
+                result.accept(false);
+            }
+            return;
+        }
+        if (result != null) result.accept(true);
+    }
+
+    private String editorUnavailable() {
+        return TvRemoteAccessibilityService.available() || TvLocalAdbBridge.isReady() || foreground != null
+                ? "{\"type\":\"NO_FIELD\"}" : "{\"type\":\"REMOTE_ACCESSIBILITY_REQUIRED\"}";
+    }
+
 }

@@ -4,21 +4,98 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.text.InputType;
 import android.provider.Settings;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputMethodManager;
 import android.view.KeyEvent;
 
-/** Legacy input method retained so the TV can restore its regular keyboard after an upgrade. */
+/** A headless input method for committing remote edits into the active TV editor. */
 public final class TvRemoteImeService extends InputMethodService {
+    private static TvRemoteImeService active;
+    private EditorInfo editor;
+
     @Override public boolean onEvaluateInputViewShown() { return false; }
 
-    @Override public void onStartInput(android.view.inputmethod.EditorInfo info, boolean restarting) {
+    @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
-        if (Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()) return;
-        restoreTvKeyboard(this);
+        active = this;
+        if (!restarting || editor == null) editor = info;
+        CinemaLinkServer.editorFocusChanged();
     }
 
-    /** Repairs a previous selection of the Remote Keys IME without changing an active TV keyboard. */
+    @Override public void onFinishInput() {
+        editor = null;
+        if (active == this) active = null;
+        super.onFinishInput();
+        CinemaLinkServer.editorFocusChanged();
+    }
+
+    static EditorInfo focusedEditor() {
+        return active != null && active.getCurrentInputConnection() != null
+                && active.editor != null
+                && (active.editor.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_NULL
+                ? active.editor : null;
+    }
+
+    static boolean editText(int move, int delete, int backspace, String insert) {
+        if (focusedEditor() == null) return false;
+        var connection = active.getCurrentInputConnection();
+        if (move == 0 && delete == 0 && backspace == 0) {
+            return insert.isEmpty() || connection.commitText(insert, 1);
+        }
+        connection.beginBatchEdit();
+        try {
+            if (backspace > 0) {
+                CharSequence selected = connection.getSelectedText(0);
+                if (selected != null && selected.length() > 0) return connection.commitText(insert, 1);
+                CharSequence preceding = connection.getTextBeforeCursor(backspace * 2, 0);
+                if (preceding != null && preceding.length() > 0) {
+                    int end = preceding.length();
+                    int points = Math.min(backspace, Character.codePointCount(preceding, 0, end));
+                    int units = end - Character.offsetByCodePoints(preceding, end, -points);
+                    if (!connection.deleteSurroundingText(units, 0)) return false;
+                } else if (!(Build.VERSION.SDK_INT >= 24
+                        && connection.deleteSurroundingTextInCodePoints(backspace, 0))
+                        && !connection.deleteSurroundingText(backspace, 0)) return false;
+            } else if (move == 0 && delete > 0) {
+                CharSequence selected = connection.getSelectedText(0);
+                if (selected != null && selected.length() > 0) return connection.commitText(insert, 1);
+                if (!connection.deleteSurroundingText(0, delete)) return false;
+            } else if (move == -delete && move < 0) {
+                if (!connection.deleteSurroundingText(delete, 0)) return false;
+            } else {
+                var extracted = connection.getExtractedText(new ExtractedTextRequest(), 0);
+                if (extracted == null || extracted.text == null) return false;
+                var range = CinemaLinkServer.editRange(extracted.text, extracted.selectionStart,
+                        extracted.selectionEnd, move, delete, 0, !insert.isEmpty());
+                if (!connection.setSelection(extracted.startOffset + range.start(),
+                        extracted.startOffset + range.start())) return false;
+                if (range.end() > range.start()
+                        && !connection.deleteSurroundingText(0, range.end() - range.start())) return false;
+            }
+            if (!insert.isEmpty()) connection.commitText(insert, 1);
+            return true;
+        } finally {
+            connection.endBatchEdit();
+        }
+    }
+
+    static boolean submitEditor() {
+        var info = focusedEditor();
+        if (info == null) return false;
+        var connection = active.getCurrentInputConnection();
+        if (info.actionId != 0 && connection.performEditorAction(info.actionId)) return true;
+        int action = info.imeOptions & EditorInfo.IME_MASK_ACTION;
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
+                && connection.performEditorAction(action)) return true;
+        if (!connection.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))) return false;
+        connection.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER));
+        return true;
+    }
+
+    /** Repairs a stale selection of the Remote Keys IME after it has been disabled. */
     static void restoreTvKeyboard(Context context) {
         if (context == null) return;
         var resolver = context.getContentResolver();
@@ -28,8 +105,12 @@ public final class TvRemoteImeService extends InputMethodService {
         var manager = context.getSystemService(InputMethodManager.class);
         if (manager == null) return;
         try {
-            for (var method : manager.getEnabledInputMethodList()) {
-                if (remote.equals(method.getComponent()) || !isKeyboard(method)) continue;
+            var enabled = manager.getEnabledInputMethodList();
+            for (var method : enabled) {
+                if (remote.equals(method.getComponent())) return;
+            }
+            for (var method : enabled) {
+                if (!isKeyboard(method)) continue;
                 // Respect a change made in system settings while looking up enabled keyboards.
                 if (selected.equals(Settings.Secure.getString(resolver, Settings.Secure.DEFAULT_INPUT_METHOD))) {
                     Settings.Secure.putString(resolver, Settings.Secure.DEFAULT_INPUT_METHOD, method.getId());

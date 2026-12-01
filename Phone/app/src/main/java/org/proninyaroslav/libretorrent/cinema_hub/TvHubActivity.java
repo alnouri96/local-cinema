@@ -1995,8 +1995,7 @@ public final class TvHubActivity extends AppCompatActivity {
         int firstControl = linkControls.size();
         linked(header, getString(org.proninyaroslav.libretorrent.R.string.cinema_apps), "TV apps", () -> command("TV_APPS", "query", ""));
         joystick = new RemoteJoystick(this, key -> {
-            if (joystick.isPointer()) sendPointer("click", 0, 0);
-            else if (key == -23) sendKeyHold();
+            if (key == -23) sendKeyHold();
             else command("KEY", "key", key);
         });
         joystick.setEnabled(connected);
@@ -2028,7 +2027,7 @@ public final class TvHubActivity extends AppCompatActivity {
         var mode = button("", () -> {}, false);
         var pointer = button("🖱", () -> {
             boolean enabled = !joystick.isPointer();
-            joystick.setPointer(enabled, (dx, dy) -> sendPointer("move", dx, dy));
+            joystick.setPointer(enabled, (action, dx, dy) -> sendPointer(action, dx, dy));
             sendPointer(enabled ? "show" : "hide", 0, 0);
         }, false);
         pointer.setContentDescription(getString(org.proninyaroslav.libretorrent.R.string.cinema_remote_pointer_toggle));

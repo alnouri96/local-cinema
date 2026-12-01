@@ -9,10 +9,11 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 
 final class RemoteJoystick extends View {
-    private static final int GOLD = 0xffe5b84b;
+    private static final int GOLD = 0xffe5a93b;
     private static final int TOUCH_ACCENT = 0xff3b82f6;
     private static final int DPAD_ACCENT = 0xfff59e0b;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -27,16 +28,34 @@ final class RemoteJoystick extends View {
     }
     private boolean touching;
     private boolean pointer;
-    private java.util.function.BiConsumer<Double, Double> pointerMove;
+    // Keep null unambiguous when callers disable the pointer.
+    @FunctionalInterface
+    interface PointerListener extends BiConsumer<Double, Double> {
+        void onPointer(String action, double dx, double dy);
+
+        @Override default void accept(Double dx, Double dy) {
+            onPointer("move", dx, dy);
+        }
+    }
+
+    private PointerListener pointerListener;
     private long lastPointerMove;
+    private boolean pointerDragging;
 
     boolean isTouchpad() { return touchpad; }
     boolean isPointer() { return pointer; }
 
-    void setPointer(boolean enabled, java.util.function.BiConsumer<Double, Double> move) {
+    void setPointer(boolean enabled, BiConsumer<Double, Double> listener) {
+        PointerListener moves = listener == null ? null : (action, dx, dy) -> {
+            if ("move".equals(action)) listener.accept(dx, dy);
+        };
+        setPointer(enabled, moves);
+    }
+
+    void setPointer(boolean enabled, PointerListener listener) {
         stop();
         pointer = enabled;
-        pointerMove = move;
+        pointerListener = listener;
         if (enabled) setContentDescription(getContext().getString(org.proninyaroslav.libretorrent.R.string.cinema_remote_free_pointer));
         else setContentDescription(touchpad ? "Smart Touchpad" : "Classic D-Pad");
         invalidate();
@@ -50,7 +69,15 @@ final class RemoteJoystick extends View {
     private final Runnable hold = () -> {
         if (touching && tap && !movedBeyondSlop && isEnabled()) {
             tap = false;
-            emit(-23);
+            if (pointer) {
+                if (pointerListener == null) return;
+                pointerDragging = true;
+                anchorX = x;
+                anchorY = y;
+                pointerListener.onPointer("drag_start", 0, 0);
+            } else {
+                emit(-23);
+            }
         }
     };
     private final Runnable repeat = new Runnable() {
@@ -169,9 +196,11 @@ final class RemoteJoystick extends View {
                 lastSwipeMs = android.os.SystemClock.uptimeMillis();
                 movedBeyondSlop = false;
                 tap = true;
-                if (!touchpad) animate().scaleX(0.97f).scaleY(0.97f).setDuration(60).start();
-                if (!touchpad) classic();
-                if (tap && !pointer) postDelayed(hold, ViewConfiguration.getLongPressTimeout());
+                if (!pointer && !touchpad) {
+                    animate().scaleX(0.97f).scaleY(0.97f).setDuration(60).start();
+                    classic();
+                }
+                if (tap) postDelayed(hold, ViewConfiguration.getLongPressTimeout());
             }
             case MotionEvent.ACTION_MOVE -> {
                 if (!movedBeyondSlop
@@ -186,8 +215,13 @@ final class RemoteJoystick extends View {
             }
             case MotionEvent.ACTION_UP -> {
                 animate().scaleX(1f).scaleY(1f).setDuration(100).start();
-                if (pointer) movePointer(true);
-                else if (touchpad) swipe();
+                if (pointer) {
+                    movePointer(true);
+                    if (pointerDragging) {
+                        pointerDragging = false;
+                        pointerListener.onPointer("drag_end", 0, 0);
+                    }
+                } else if (touchpad) swipe();
                 if (tap && !movedBeyondSlop) performClick();
                 stop();
             }
@@ -206,7 +240,9 @@ final class RemoteJoystick extends View {
         tap = false;
         long now = android.os.SystemClock.uptimeMillis();
         if (!release && now - lastPointerMove < 28) return;
-        pointerMove.accept(dx / Math.max(1, getWidth()), dy / Math.max(1, getHeight()));
+        if (pointerListener != null && (dx != 0 || dy != 0)) {
+            pointerListener.onPointer("move", dx / Math.max(1, getWidth()), dy / Math.max(1, getHeight()));
+        }
         anchorX = x;
         anchorY = y;
         lastPointerMove = now;
@@ -307,11 +343,21 @@ final class RemoteJoystick extends View {
     @Override public boolean performClick() {
         super.performClick();
         if (!isEnabled()) return false;
-        emit(23);
+        if (pointer) {
+            if (pointerListener == null) return false;
+            pointerListener.onPointer("click", 0, 0);
+            pulseHaptic(true);
+        } else {
+            emit(23);
+        }
         return true;
     }
 
     private void stop() {
+        if (pointerDragging) {
+            pointerDragging = false;
+            if (pointerListener != null) pointerListener.onPointer("drag_cancel", 0, 0);
+        }
         removeCallbacks(repeat);
         removeCallbacks(hold);
         if (touching && getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);

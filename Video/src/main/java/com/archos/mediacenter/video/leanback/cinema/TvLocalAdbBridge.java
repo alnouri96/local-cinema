@@ -180,19 +180,74 @@ public final class TvLocalAdbBridge {
     }
 
     public static boolean sendTextAscii(Context context, String text) {
-        if (context == null || text == null || text.isEmpty() || !isEnabled(context)) return false;
-        if (!isPureAscii(text)) return false;
-        String escaped = escapeForInputText(text);
-        if (escaped.isEmpty()) return false;
+        if (text == null || text.isEmpty() || !isPureAscii(text)) return false;
+        return runInput(context, editorCommand(0, 0, 0, text), true);
+    }
+
+    static boolean sendEditorEdit(Context context, int move, int delete, int backspace, String insert) {
+        return isPureAscii(insert) && runInput(context, editorCommand(move, delete, backspace, insert), false);
+    }
+
+    private static String editorCommand(int move, int delete, int backspace, String insert) {
+        var command = new java.util.StringJoiner(" && ");
+        // Delete the part before the caret backwards and the part after it forwards.
+        int before = Math.min(Math.max(-move, 0), delete);
+        int offset = move + before;
+        if (offset != 0) {
+            command.add(keyEvents(offset < 0 ? "KEYCODE_DPAD_LEFT" : "KEYCODE_DPAD_RIGHT", Math.abs(offset)));
+        }
+        if (before + backspace > 0) {
+            command.add(keyEvents("KEYCODE_DEL", before + backspace));
+        }
+        if (delete > before) {
+            command.add(keyEvents("KEYCODE_FORWARD_DEL", delete - before));
+        }
+        // Android decodes a literal %s even inside shell quotes. Split between the two characters.
+        for (String part : insert.split("(?<=%)(?=s)")) {
+            if (!part.isEmpty()) command.add("input text " + escapeForInputText(part));
+        }
+        return command.toString();
+    }
+
+    private static String keyEvents(String key, int count) {
+        var command = new StringBuilder("input keyevent");
+        for (int i = 0; i < count; i++) command.append(' ').append(key);
+        return command.toString();
+    }
+
+    static boolean tap(Context context, int x, int y) {
+        return runPointerInput(context, "input tap " + x + " " + y);
+    }
+
+    static boolean swipe(Context context, int fromX, int fromY, int toX, int toY, int durationMs) {
+        return runPointerInput(context, "input swipe " + fromX + " " + fromY + " " + toX + " " + toY
+                + " " + durationMs);
+    }
+
+    private static boolean runPointerInput(Context context, String command) {
+        // The legacy shell channel can close normally even when the input command fails.
+        String completion = "CINEMA_POINTER_OK";
+        return runInput(context, command + " && echo " + completion, false, completion);
+    }
+
+    private static boolean runInput(Context context, String command, boolean reconnect) {
+        return runInput(context, command, reconnect, null);
+    }
+
+    private static boolean runInput(Context context, String command, boolean reconnect, String completion) {
+        if (context == null || command.isEmpty() || !isEnabled(context) || (!reconnect && !isReady())) return false;
         Context app = context.getApplicationContext();
         try {
-            Future<Boolean> f = IO_EXEC.submit(() -> {
-                if (!ensureConnectedInternal(app)) return false;
-                ShellResult r = execShellInternal("input text " + escaped, 3500);
-                return r.ok;
+            Future<Boolean> result = IO_EXEC.submit(() -> {
+                if (!(reconnect ? ensureConnectedInternal(app) : isReady())) return false;
+                ShellResult response = execShellInternal(command, 3500);
+                return response.ok && (completion == null || response.output.trim().endsWith(completion));
             });
-            return Boolean.TRUE.equals(f.get(4000, TimeUnit.MILLISECONDS));
-        } catch (Exception e) {
+            return Boolean.TRUE.equals(result.get(4000, TimeUnit.MILLISECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception unavailable) {
             return false;
         }
     }

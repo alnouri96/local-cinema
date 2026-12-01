@@ -1,5 +1,59 @@
 # Local Cinema Changelog / سجل تغييرات Local Cinema
 
+## v1.0.2 (`versionCode = 22`, 2026-12-01)
+
+### English
+
+#### Local Cinema TV
+
+- **Password entry from the phone**. Enter passwords and text directly at the caret in Local Cinema TV dialogs. Other apps can receive keyboard input through the selected Remote Keys keyboard or, where available, Local ADB.
+
+- **Hide the TV keyboard while typing**. Gboard or the active TV keyboard hides when phone typing starts. The same field keeps focus and its caret, and the accessibility keyboard mode is restored at the end of the session.
+
+- **Pixel-aligned mouse clicks and dragging**. Clicks and drags follow the pointer position scaled to the display, including 4K TVs. The remote can tap keyboard keys and dialog controls through Local ADB or accessibility, with a local tap available in a focused Local Cinema window.
+
+- **Left-to-right network fields**. Server name or IP address, port, share path, username and password use left-to-right entry. Typing appends after the default `/`, the focused field stays selected through keyboard transitions, and mixed Arabic and Latin hints read in the intended order.
+
+#### Local Cinema Manager
+
+- **Quick entry that keeps existing TV text**. Quick entry sends insertions and deletions at the caret. Suggestions and autocorrect are disabled, so existing TV text such as the leading `/` stays in place.
+
+- **Clear and refocus quick entry**. The quick-entry field uses left-to-right alignment. It clears when a different TV field gains focus, and the `×` button clears the phone field locally.
+
+- **Cleaner keyboard and direct mouse controls**. The floating remote covers background content while the phone keyboard is open. Both the floating and TV Hub touchpads send pointer clicks and drag events directly in mouse mode.
+
+#### Shared Across TV & Phone
+
+- **Focus and pointer events over WebSocket**. Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display.
+
+<div dir="rtl" align="right">
+
+### العربية
+
+#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>
+
+- **إدخال كلمة المرور من الهاتف**. اكتب كلمات المرور والنصوص عند المؤشر داخل حوارات Local Cinema TV. تستقبل التطبيقات الخارجية الإدخال عبر لوحة Remote Keys عند اختيارها أو عبر Local ADB عند توفره.
+
+- **إخفاء كيبورد التلفاز أثناء الكتابة**. تختفي Gboard أو لوحة المفاتيح النشطة عند بدء الكتابة من الهاتف. يحتفظ الحقل نفسه بالتركيز ومؤشر الكتابة، ويُستعاد وضع لوحة المفاتيح في خدمة الوصول عند انتهاء الجلسة.
+
+- **نقر وسحب عند موضع المؤشر**. تستخدم النقرات والسحب إحداثيات المؤشر بعد معايرتها لأبعاد الشاشة، بما فيها شاشات 4K. يمكن النقر على مفاتيح الكيبورد وأزرار الحوارات عبر Local ADB أو خدمة الوصول، مع مسار نقر محلي داخل نافذة Local Cinema المركّزة.
+
+- **إدخال الحقول التقنية من اليسار إلى اليمين**. تستخدم حقول الخادم أو IP والمنفذ والمسار واسم المستخدم وكلمة المرور اتجاه LTR. تبدأ الكتابة بعد `/` الافتراضية، ويحتفظ الحقل بتركيزه خلال فتح الكيبورد وإغلاقه، وتظهر التلميحات العربية المختلطة بالإنجليزية بالترتيب المقصود.
+
+#### تطبيق الهاتف <bdi>Local Cinema Manager</bdi>
+
+- **كتابة سريعة تحافظ على نص التلفاز**. يرسل حقل الكتابة السريعة الإضافات والحذف عند المؤشر ويعطّل الاقتراحات والتصحيح التلقائي. يظل النص الموجود على التلفاز في مكانه، مثل `/` في بداية المسار.
+
+- **مسح الحقل ومزامنة التركيز**. يستخدم حقل الكتابة السريعة اتجاه LTR ويُفرّغ تلقائياً عند انتقال التركيز إلى حقل آخر على التلفاز. يمسح زر `×` حقل الهاتف محلياً.
+
+- **واجهة كيبورد أوضح وتحكم مباشر بالماوس**. تحجب واجهة الريموت العائم المحتوى الخلفي أثناء فتح كيبورد الهاتف. يرسل لوحا اللمس في الريموت العائم وTV Hub أحداث النقر والسحب مباشرة في وضع الماوس.
+
+#### التحديثات المشتركة بين التلفاز والهاتف
+
+- **مزامنة التركيز والمؤشر عبر WebSocket**. يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته.
+
+</div>
+
 ## v1.0.1 (`versionCode = 21`, 2026-12-01)
 
 ### English

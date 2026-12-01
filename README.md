@@ -4,10 +4,10 @@
   <a href="https://github.com/alnouri96/local-cinema/releases/latest">
     <img src="https://img.shields.io/github/v/release/alnouri96/local-cinema?style=for-the-badge&label=Latest_Release&color=E5A93B&labelColor=171717&logo=github&logoColor=FFFFFF" alt="Latest Release" />
   </a>
-  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-TV-v1.0.1.apk">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-TV-v1.0.2.apk">
     <img src="https://img.shields.io/badge/Android_TV-Download_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema TV APK" />
   </a>
-  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-Manager-Phone-v1.0.1.apk">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-Manager-Phone-v1.0.2.apk">
     <img src="https://img.shields.io/badge/Android_Phone-Manager_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema Manager Phone APK" />
   </a>
   <a href="https://meedx.pages.dev/downloads">
@@ -23,16 +23,16 @@ Both apps are **open source and 100% free**.
 
 [Source code / الكود المصدري](https://github.com/alnouri96/local-cinema) · [Third-party licenses / تراخيص الجهات الخارجية](docs/THIRD_PARTY.md)
 
-**Current stable release / الإصدار المستقر** · `v1.0.1` (`versionCode = 21`)
+**Current stable release / الإصدار المستقر** · `v1.0.2` (`versionCode = 22`)
 
 [Downloads Center](https://meedx.pages.dev/downloads) · [Setup and add-ons](https://meedx.pages.dev/apps/local-cinema) · [Bilingual changelog / سجل التغييرات](CHANGELOG.md)
 
 | Android APK | SHA-256 |
 | --- | --- |
-| [LocalCinema-TV-v1.0.1.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-TV-v1.0.1.apk) | `e488b77979e1ffbdb4db1fe8a4266bff98a7f905fe2addba96b06ee66e688ee2` |
-| [LocalCinema-Manager-Phone-v1.0.1.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/LocalCinema-Manager-Phone-v1.0.1.apk) | `23606bf8ead823d376bed0ff3065275d7a914b32c94194202607e1fd3651c85b` |
+| [LocalCinema-TV-v1.0.2.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-TV-v1.0.2.apk) | `94a48d7babb7b6c500d3e1eb5d300f5599f3631e46b9dba2c2f4271ae3ab0b7d` |
+| [LocalCinema-Manager-Phone-v1.0.2.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-Manager-Phone-v1.0.2.apk) | `39632b74b2a8242611aadf169a9b704eb025c6215e0e089f220d9dcd730aa78d` |
 
-[Checksum file / ملف البصمات](https://github.com/alnouri96/local-cinema/releases/download/v1.0.1/checksums.txt)
+[Checksum file / ملف البصمات](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/checksums.txt)
 
 ## Features / الميزات
 

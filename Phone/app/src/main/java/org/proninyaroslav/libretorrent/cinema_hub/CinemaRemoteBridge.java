@@ -43,6 +43,9 @@ public final class CinemaRemoteBridge {
     private static volatile WebSocketClient hubSocket;
     private static volatile boolean hubConnected;
     private static volatile WebSocketClient bgSocket;
+    private static WebSocketClient focusSocket;
+    private static WebSocketClient focusOwner;
+    private static Runnable focusRetry;
     private static volatile boolean bgConnected;
     private static volatile boolean adbRemoteActive;
     private static volatile boolean webRemoteActive;
@@ -96,6 +99,102 @@ public final class CinemaRemoteBridge {
     }
 
     private CinemaRemoteBridge() {}
+
+    static void watchRemoteFocus(Context context, WebSocketClient owner) {
+        if (focusOwner == owner) return;
+        if (focusRetry != null) MAIN.removeCallbacks(focusRetry);
+        focusRetry = null;
+        WebSocketClient old = focusSocket;
+        focusSocket = null;
+        focusOwner = owner;
+        if (old != null) old.close();
+        if (owner != null) connectFocusSocket(context.getApplicationContext(), owner, 0);
+    }
+
+    // The Hub owns its primary socket's message handler. Use a scoped subscription
+    // tied to that connection so focus updates also reach the remote over the Hub socket.
+    private static void connectFocusSocket(Context context, WebSocketClient owner, int attempt) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("cinema_link", Context.MODE_PRIVATE);
+            String pairing = prefs.getString("pairing", null);
+            String id = prefs.getString("phone_id", "");
+            if (pairing == null || id.isEmpty()) return;
+            String token = new JSONObject(pairing).optString("token");
+            if (token.isEmpty()) return;
+            WebSocketClient listener = new WebSocketClient(owner.getURI(), new Draft_6455(), null, 4000) {
+                @Override public void onOpen(ServerHandshake handshake) {
+                    try {
+                        send(new JSONObject().put("type", "SUBSCRIBE_REMOTE_FOCUS")
+                                .put("phone_id", id).put("token", token).toString());
+                    } catch (Exception ignored) { close(); }
+                }
+
+                @Override public void onMessage(String message) {
+                    MAIN.post(() -> {
+                        if (focusSocket != this || focusOwner != owner || !owner.isOpen()) return;
+                        try {
+                            JSONObject payload = new JSONObject(message);
+                            if ("FOCUS_FIELD_CHANGED".equals(payload.optString("type"))) {
+                                FloatingTvDpadController.onTvFocusChanged(payload.optString("field_type"));
+                            }
+                        } catch (org.json.JSONException ignored) {}
+                    });
+                }
+
+                @Override public void onClose(int code, String reason, boolean remote) { retry(); }
+                @Override public void onError(Exception error) { retry(); }
+
+                private void retry() {
+                    MAIN.post(() -> {
+                        if (focusSocket != this || focusOwner != owner || !owner.isOpen()) return;
+                        focusSocket = null;
+                        close();
+                        if (attempt >= 1) return;
+                        focusRetry = () -> {
+                            focusRetry = null;
+                            if (focusOwner == owner && owner.isOpen()) connectFocusSocket(context, owner, attempt + 1);
+                        };
+                        MAIN.postDelayed(focusRetry, 500);
+                    });
+                }
+            };
+            var address = owner.getRemoteSocketAddress();
+            if (address != null && address.getAddress() != null) {
+                var wifi = pairingWifi(context, address.getAddress());
+                if (wifi != null) listener.setSocketFactory(wifi.getSocketFactory());
+            }
+            listener.setConnectionLostTimeout(8);
+            focusSocket = listener;
+            listener.connect();
+        } catch (Exception unavailable) {
+            focusSocket = null;
+        }
+    }
+
+    static boolean sendEditorEdit(WebSocketClient socket, int move, int delete, int backspace, String text) {
+        try {
+            return sendEditorCommand(socket, new JSONObject().put("type", "EDIT_TEXT")
+                    .put("move", move).put("delete", delete).put("backspace", backspace).put("text", text));
+        } catch (org.json.JSONException invalid) {
+            return false;
+        }
+    }
+
+    static void endEditorSession(WebSocketClient socket) {
+        try {
+            sendEditorCommand(socket, new JSONObject().put("type", "END_REMOTE_TYPING"));
+        } catch (org.json.JSONException ignored) {}
+    }
+
+    private static boolean sendEditorCommand(WebSocketClient socket, JSONObject command) {
+        if (socket == null || !socket.isOpen()) return false;
+        try {
+            socket.send(command.toString());
+            return true;
+        } catch (org.java_websocket.exceptions.WebsocketNotConnectedException unavailable) {
+            return false;
+        }
+    }
 
     public static void attachHub(TvHubActivity hub) {
         hubRef = new WeakReference<>(hub);

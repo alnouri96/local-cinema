@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -19,6 +20,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.TextAttribute;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -31,13 +33,11 @@ import androidx.core.os.ConfigurationCompat;
 import com.google.android.material.button.MaterialButton;
 
 import org.java_websocket.client.WebSocketClient;
-import org.java_websocket.handshake.ServerHandshake;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.proninyaroslav.libretorrent.R;
 
 import java.lang.ref.WeakReference;
-import java.net.URI;
 
 /**
  * Global floating TV D-Pad orb & interactive remote controller usable across ALL Phone screens
@@ -63,6 +63,7 @@ public final class FloatingTvDpadController {
     private static WeakReference<Activity> currentActivity = new WeakReference<>(null);
     private static WeakReference<FloatingOverlayView> activeOverlay = new WeakReference<>(null);
     private static WeakReference<android.app.Dialog> activeRemoteDialog = new WeakReference<>(null);
+    private static WeakReference<LiveTvEditor> activeTextEditor = new WeakReference<>(null);
     private static final java.util.Map<Activity, FloatingOverlayView> liveOverlays =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final java.util.Set<Activity> startedInAppHosts =
@@ -200,7 +201,21 @@ public final class FloatingTvDpadController {
             applyLedState(activeWebDot.get(), activeWebLabel.get(),
                     connected && CinemaRemoteBridge.isWebRemoteActive(), 0xff3b82f6);
             if (connected) flushPendingCommand();
+            LiveTvEditor editor = activeTextEditor.get();
+            if (editor != null) updateEditorConnection(editor);
         });
+    }
+
+    private static void updateEditorConnection(LiveTvEditor editor) {
+        WebSocketClient socket = activeSocket();
+        editor.updateSocket(socket);
+        CinemaRemoteBridge.watchRemoteFocus(editor.getContext(), socket);
+    }
+
+    static void onTvFocusChanged(String fieldType) {
+        LiveTvEditor editor = activeTextEditor.get();
+        if (editor != null && ("normal".equals(fieldType) || "password".equals(fieldType)
+                || "number".equals(fieldType))) editor.clearLocally();
     }
 
     public static void attach(Activity activity) {
@@ -553,19 +568,41 @@ public final class FloatingTvDpadController {
         remote.addView(textRow, trLp);
         remoteLayout.setSlideRegion(textRow);
 
-        EditText textInput = new LiveTvEditor(activity);
-        textInput.setHint(ar ? "اكتب مباشرة على التلفاز…" : "Type directly on TV…");
+        LiveTvEditor textInput = new LiveTvEditor(activity);
+        textInput.setHint(ar ? "\u2067اكتب مباشرة على التلفاز…\u2069" : "Type directly on TV…");
         textInput.setSingleLine(true);
+        textInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        textInput.setTextDirection(View.TEXT_DIRECTION_LTR);
+        textInput.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        textInput.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        if (Build.VERSION.SDK_INT >= 26) {
+            textInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
         textInput.setBackground(null);
         textInput.setTextSize(14f);
         textInput.setPadding(dp(activity, 4), 0, dp(activity, 6), 0);
         textInput.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         textInput.setTextColor(0xfff4f4f6);
         textInput.setHintTextColor(0xff9a948c);
+        textRow.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         textRow.addView(textInput, new LinearLayout.LayoutParams(0, -1, 1f));
+        TextView clearText = new TextView(activity);
+        clearText.setText("×");
+        clearText.setTextSize(22f);
+        clearText.setTextColor(0xffe5a93b);
+        clearText.setGravity(Gravity.CENTER);
+        clearText.setContentDescription(ar ? "مسح حقل الهاتف" : "Clear phone text");
+        clearText.setOnClickListener(v -> textInput.clearLocally());
+        textRow.addView(clearText, new LinearLayout.LayoutParams(dp(activity, 40), -1));
+        remoteLayout.onKeyboardHidden(textInput::endTyping);
+        textInput.setOnFocusChangeListener((view, focused) -> {
+            if (!focused) textInput.endTyping();
+        });
         textInput.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
             sendCommand(activity, "SUBMIT_ENTER", "text", "");
+            textInput.endTyping();
             return true;
         });
 
@@ -656,8 +693,7 @@ public final class FloatingTvDpadController {
         // 5. Main flexible Touchpad (Blue border) / Circular D-Pad (Warm Orange/Amber) Container
         final RemoteJoystick[] joystickRef = new RemoteJoystick[1];
         joystickRef[0] = new RemoteJoystick(activity, key -> {
-            if (joystickRef[0].isPointer()) sendPointer(activity, "click", 0, 0);
-            else if (key == -23) sendCommand(activity, "KEY_HOLD", "key", 23);
+            if (key == -23) sendCommand(activity, "KEY_HOLD", "key", 23);
             else sendCommand(activity, "KEY", "key", key);
         });
         joystickRef[0].setOnTouchpadSeekListener(deltaMs -> sendCommand(activity, "TOUCHPAD_SEEK", "ms", deltaMs));
@@ -703,7 +739,7 @@ public final class FloatingTvDpadController {
         pointerBtn.setContentDescription(ar ? "تفعيل مؤشر الفأرة الهوائي" : "Toggle air mouse pointer");
         attachInteractiveTouch(pointerBtn, () -> {
             boolean enabled = !joystickRef[0].isPointer();
-            joystickRef[0].setPointer(enabled, (dx, dy) -> sendPointer(activity, "move", dx, dy));
+            joystickRef[0].setPointer(enabled, (action, dx, dy) -> sendPointer(activity, action, dx, dy));
             pointerBtn.setBackground(pillDrawable(enabled ? TOUCH_ACCENT : 0xff222328,
                     enabled ? TOUCH_ACCENT : 0x55f4f4f6, 10, activity));
             pointerBtn.setColorFilter(enabled ? 0xffffffff : 0xfff4f4f6);
@@ -820,6 +856,12 @@ public final class FloatingTvDpadController {
         }
         remoteWindow.setOnDismissListener(d -> {
             if (activeRemoteDialog.get() == d) activeRemoteDialog.clear();
+            textInput.endTyping();
+            textInput.clearLocally();
+            if (activeTextEditor.get() == textInput) {
+                activeTextEditor.clear();
+                CinemaRemoteBridge.watchRemoteFocus(activity, null);
+            }
             if (joystickRef[0].isPointer()) sendPointer(activity, "hide", 0, 0);
             activeAdbDot.clear();
             activeAdbLabel.clear();
@@ -827,6 +869,8 @@ public final class FloatingTvDpadController {
             activeWebLabel.clear();
         });
         remoteWindow.show();
+        activeTextEditor = new WeakReference<>(textInput);
+        updateEditorConnection(textInput);
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
@@ -961,44 +1005,103 @@ public final class FloatingTvDpadController {
     }
 
     private static final class LiveTvEditor extends EditText {
+        private WebSocketClient editingSocket;
         private int tvCursor;
+        private int localGeneration;
         private boolean changing;
+        private boolean resetting;
+        private boolean typing;
+        private String removed = "";
         private final Runnable syncCursor = () -> {
             int cursor = getSelectionEnd();
             if (!changing && isAttachedToWindow() && cursor >= 0 && cursor != tvCursor
-                    && sendEdit(cursor - tvCursor, 0, "")) tvCursor = cursor;
+                    && sendEdit(cursor - tvCursor, 0, 0, "")) tvCursor = cursor;
         };
 
         LiveTvEditor(Context context) {
             super(context);
             addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {
+                    if (resetting) return;
                     changing = true;
                     removeCallbacks(syncCursor);
+                    removed = value.subSequence(start, start + count).toString();
                 }
+
                 @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                    if (resetting) return;
                     String insert = value.subSequence(start, start + count).toString();
-                    if (sendEdit(start - tvCursor, before, insert)) tvCursor = start + count;
+                    int prefix = 0;
+                    int oldEnd = removed.length(), newEnd = insert.length();
+                    while (prefix < oldEnd && prefix < newEnd
+                            && removed.codePointAt(prefix) == insert.codePointAt(prefix)) {
+                        prefix += Character.charCount(removed.codePointAt(prefix));
+                    }
+                    while (oldEnd > prefix && newEnd > prefix
+                            && removed.codePointBefore(oldEnd) == insert.codePointBefore(newEnd)) {
+                        int units = Character.charCount(removed.codePointBefore(oldEnd));
+                        oldEnd -= units;
+                        newEnd -= units;
+                    }
+                    if (oldEnd == prefix && newEnd == prefix) return;
+                    int editStart = start + prefix;
+                    if (sendEdit(editStart - tvCursor, oldEnd - prefix, 0, insert.substring(prefix, newEnd))) {
+                        tvCursor = start + newEnd;
+                    }
                 }
+
                 @Override public void afterTextChanged(android.text.Editable value) {
+                    if (resetting) return;
+                    removed = "";
                     changing = false;
                     post(syncCursor);
                 }
             });
         }
 
+        void updateSocket(WebSocketClient socket) {
+            if (editingSocket == socket) return;
+            endTyping();
+            editingSocket = socket;
+            clearLocally();
+        }
+
+        void clearLocally() {
+            resetting = true;
+            removeCallbacks(syncCursor);
+            try {
+                getText().clear();
+                tvCursor = 0;
+                localGeneration++;
+            } finally {
+                resetting = false;
+            }
+        }
+
+        void endTyping() {
+            if (!typing) return;
+            CinemaRemoteBridge.endEditorSession(editingSocket);
+            typing = false;
+        }
+
         @Override protected void onSelectionChanged(int start, int end) {
             super.onSelectionChanged(start, end);
-            if (syncCursor != null && !changing) {
+            if (syncCursor != null && !changing && !resetting) {
                 removeCallbacks(syncCursor);
                 post(syncCursor);
             }
         }
 
         @Override public boolean onKeyDown(int key, KeyEvent event) {
-            if (key == KeyEvent.KEYCODE_DEL && getSelectionStart() == 0 && getSelectionEnd() == 0) {
-                sendCommand(getContext(), "KEY", "key", KeyEvent.KEYCODE_DEL);
-                return true;
+            if (getSelectionStart() == 0 && getSelectionEnd() == 0) {
+                if (key == KeyEvent.KEYCODE_DEL) {
+                    sendEdit(0, 0, 1, "");
+                    return true;
+                }
+                if (key == KeyEvent.KEYCODE_FORWARD_DEL && length() == 0) {
+                    sendEdit(0, 1, 0, "");
+                    return true;
+                }
             }
             return super.onKeyDown(key, event);
         }
@@ -1007,31 +1110,102 @@ public final class FloatingTvDpadController {
             var connection = super.onCreateInputConnection(outAttrs);
             if (connection == null) return null;
             return new android.view.inputmethod.InputConnectionWrapper(connection, false) {
-                private boolean deleteAtStart(int before, int after) {
-                    if (before != 1 || after != 0 || getSelectionStart() != 0 || getSelectionEnd() != 0) return false;
-                    sendCommand(getContext(), "KEY", "key", KeyEvent.KEYCODE_DEL);
-                    return true;
+                private int pendingStart = -1;
+                private int pendingEnd;
+                private int pendingGeneration;
+
+                private boolean commit(CharSequence text, int newCursorPosition, boolean composing) {
+                    int start = Math.max(0, Math.min(getSelectionStart(), getSelectionEnd()));
+                    if (pendingStart >= 0 && pendingGeneration == localGeneration
+                            && getSelectionStart() == pendingEnd && getSelectionEnd() == pendingEnd) {
+                        start = pendingStart;
+                        LiveTvEditor.this.setSelection(pendingStart, pendingEnd);
+                    }
+                    pendingStart = -1;
+                    boolean committed = super.commitText(text.toString(), newCursorPosition);
+                    // Some keyboards send a cumulative candidate even in password mode.
+                    // Update just that local range without installing composing spans.
+                    if (committed && composing && newCursorPosition == 1 && getSelectionEnd() > start) {
+                        pendingStart = start;
+                        pendingEnd = getSelectionEnd();
+                        pendingGeneration = localGeneration;
+                    }
+                    return committed;
                 }
+
+                @Override public boolean commitText(CharSequence text, int cursor) {
+                    return commit(text, cursor, false);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int cursor) {
+                    return commit(text, cursor, true);
+                }
+
+                @Override public boolean setComposingRegion(int start, int end) {
+                    return finishComposingText();
+                }
+
+                @Override public boolean commitText(CharSequence text, int cursor, TextAttribute attributes) {
+                    return commit(text, cursor, false);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int cursor, TextAttribute attributes) {
+                    return commit(text, cursor, true);
+                }
+
+                @Override public boolean setComposingRegion(int start, int end, TextAttribute attributes) {
+                    return finishComposingText();
+                }
+
+                @Override public boolean replaceText(int start, int end, CharSequence text, int cursor,
+                                                     TextAttribute attributes) {
+                    finishComposingText();
+                    return setSelection(start, end) && commit(text, cursor, false);
+                }
+
+                @Override public boolean finishComposingText() {
+                    pendingStart = -1;
+                    return super.finishComposingText();
+                }
+
+                @Override public boolean setSelection(int start, int end) {
+                    pendingStart = -1;
+                    return super.setSelection(start, end);
+                }
+
+                private boolean deleteAtStart(int before, int after) {
+                    pendingStart = -1;
+                    if (getSelectionStart() != 0 || getSelectionEnd() != 0) return false;
+                    if (before > 0 && after == 0) {
+                        sendEdit(0, 0, before, "");
+                        return true;
+                    }
+                    if (before == 0 && after > 0 && length() == 0) {
+                        sendEdit(0, after, 0, "");
+                        return true;
+                    }
+                    return false;
+                }
+
                 @Override public boolean deleteSurroundingText(int before, int after) {
                     return deleteAtStart(before, after) || super.deleteSurroundingText(before, after);
                 }
+
                 @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
                     return deleteAtStart(before, after) || super.deleteSurroundingTextInCodePoints(before, after);
                 }
             };
         }
 
-        private boolean sendEdit(int move, int delete, String insert) {
+        private boolean sendEdit(int move, int delete, int backspace, String insert) {
             WebSocketClient socket = activeSocket();
-            if (socket == null) {
+            if (socket == null || socket != editingSocket) {
                 ensureRemoteSocketConnected(getContext());
                 return false;
             }
-            try {
-                socket.send(new JSONObject().put("type", "EDIT_TEXT").put("move", move)
-                        .put("delete", delete).put("text", insert).toString());
-                return true;
-            } catch (Exception unavailable) { return false; }
+            boolean sent = CinemaRemoteBridge.sendEditorEdit(socket, move, delete, backspace, insert);
+            typing |= sent;
+            return sent;
         }
     }
 

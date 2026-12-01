@@ -277,7 +277,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
 
         // Section 2: Discovered SMB Shares
         smbSection = createSectionBlock(sectionsColumn,
-                l("مشاركات الشبكة المكتشفة (SMB)", "Discovered SMB Network Shares"),
+                l("\u200Fمشاركات الشبكة المكتشفة \u2066(SMB)\u2069", "Discovered SMB Network Shares"),
                 l("اكتشاف تلقائي لأجهزة الكمبيوتر ووحدات NAS على نفس الشبكة المحلية",
                         "Live LAN discovery of PCs and NAS shares over SMB"));
         smbEmptyNote = createEmptyHint(smbSection,
@@ -1055,11 +1055,11 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         hostLabel.setTextDirection(View.TEXT_DIRECTION_LTR);
         form.addView(hostLabel, new LinearLayout.LayoutParams(-1, -2));
 
-        EditText userEt = createStyledInput(form, l("اسم المستخدم (اتركه فارغاً للضيف Guest)", "Username (leave blank for Guest)"),
+        EditText userEt = createStyledInput(form, l("\u200Fاسم المستخدم (اتركه فارغاً للضيف \u200EGuest\u200E)", "Username (leave blank for Guest)"),
                 existing != null ? existing.getUsername() : "", false);
         EditText passEt = createStyledInput(form, l("كلمة المرور", "Password"),
                 existing != null ? existing.getPassword() : "", true);
-        EditText domainEt = createStyledInput(form, l("النطاق / Workgroup (اختياري)", "Domain / Workgroup (optional)"),
+        EditText domainEt = createStyledInput(form, l("\u200Fالنطاق / \u200EWorkgroup\u200E (اختياري)", "Domain / Workgroup (optional)"),
                 existing != null ? existing.getDomain() : "", false);
 
         View pasteBadge = CinemaPhoneLink.pasteBadge(this);
@@ -1082,8 +1082,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                     if (onAuthenticated != null) onAuthenticated.run();
                 })
                 .create();
-        dlg.show();
-        userEt.requestFocus();
+        showCredentialsDialog(dlg, userEt, 0);
     }
 
     private void showServerCredentialsDialog(Uri editUri, Runnable afterConnect) {
@@ -1098,6 +1097,8 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         }
 
         ScrollView formScroll = new ScrollView(this);
+        formScroll.setFocusable(false);
+        formScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
@@ -1118,16 +1119,17 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                 }).show());
         form.addView(protoBtn, new LinearLayout.LayoutParams(-1, -2));
 
-        EditText hostEt = createStyledInput(form, l("عنوان الخادم أو IP (مثال: 192.168.1.50)", "Server Host or IP (e.g. 192.168.1.50)"),
+        EditText hostEt = createStyledInput(form, l("\u200Fعنوان الخادم أو \u200EIP\u200E (مثال: \u2066192.168.1.50\u2069)", "Server Host or IP (e.g. 192.168.1.50)"),
                 editUri != null && editUri.getHost() != null ? editUri.getHost() : sp.getString("NET_LATEST_ADDRESS", ""), false);
         int initPort = editUri != null ? editUri.getPort() : sp.getInt("NET_LATEST_PORT", -1);
-        EditText portEt = createStyledInput(form, l("المنفذ Port (اتركه فارغاً للافتراضي)", "Port (leave blank for default)"),
+        EditText portEt = createStyledInput(form, l("\u200Fالمنفذ \u200EPort\u200E (اتركه فارغاً للافتراضي)", "Port (leave blank for default)"),
                 initPort > 0 ? Integer.toString(initPort) : "", false);
         portEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        portEt.setSelection(portEt.length());
 
-        EditText pathEt = createStyledInput(form, l("المجلد / المسار (مثال: /Movies)", "Share / Path (e.g. /Movies)"),
+        EditText pathEt = createStyledInput(form, l("\u200Fالمجلد / المسار (مثال: \u2066/Movies\u2069)", "Share / Path (e.g. /Movies)"),
                 editUri != null && editUri.getPath() != null ? editUri.getPath() : sp.getString("NET_LATEST_PATH", "/"), false);
-        EditText userEt = createStyledInput(form, l("اسم المستخدم (اختياري في SMB)", "Username (optional for SMB guest)"),
+        EditText userEt = createStyledInput(form, l("\u200Fاسم المستخدم (اختياري في \u2066SMB\u2069)", "Username (optional for SMB guest)"),
                 sp.getString("NET_LATEST_USERNAME", ""), false);
         EditText passEt = createStyledInput(form, l("كلمة المرور", "Password"), "", true);
 
@@ -1168,29 +1170,44 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                     }
                 })
                 .create();
-        dlg.show();
-        if (dlg.getWindow() != null) {
-            int w = Math.min(dp(this, 560), Math.round(getResources().getDisplayMetrics().widthPixels * 0.68f));
-            dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int width = Math.min(dp(this, 560), Math.round(getResources().getDisplayMetrics().widthPixels * 0.68f));
+        showCredentialsDialog(dlg, hostEt, width);
+    }
+
+    private void showCredentialsDialog(AlertDialog dialog, EditText firstField, int width) {
+        var window = dialog.getWindow();
+        if (window != null) {
+            // Keep the scrollable form's viewport and focused child stable during IME transitions.
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         }
-        hostEt.requestFocus();
+        dialog.show();
+        if (window != null) {
+            if (width > 0) window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            CinemaLinkServer.registerDialogWindow(window.getDecorView());
+        }
+        firstField.requestFocus();
     }
 
     private EditText createStyledInput(LinearLayout parent, String hint, String initialValue, boolean password) {
         EditText et = new EditText(this);
-        et.setHint(hint);
+        et.setHint(rtl ? "\u2067" + hint + "\u2069" : hint);
         et.setHintTextColor(0xFF8A8A96);
-        et.setText(initialValue == null ? "" : initialValue);
         et.setTextColor(TEXT_WHITE);
         et.setTextSize(14f);
         et.setSingleLine(true);
+        et.setFocusableInTouchMode(true);
         et.setTextDirection(View.TEXT_DIRECTION_LTR);
+        et.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        et.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         et.setPaddingRelative(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
         if (password) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         } else {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         }
+        et.setText(initialValue == null ? "" : initialValue);
+        et.setSelection(et.length());
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_focused}, rounded(0xFF242119, dp(this, 10), GOLD));
         bg.addState(new int[]{}, rounded(0xFF141418, dp(this, 10), CARD_BORDER));

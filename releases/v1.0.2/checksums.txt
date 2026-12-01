@@ -1,0 +1,2 @@
+94a48d7babb7b6c500d3e1eb5d300f5599f3631e46b9dba2c2f4271ae3ab0b7d  LocalCinema-TV-v1.0.2.apk
+39632b74b2a8242611aadf169a9b704eb025c6215e0e089f220d9dcd730aa78d  LocalCinema-Manager-Phone-v1.0.2.apk
