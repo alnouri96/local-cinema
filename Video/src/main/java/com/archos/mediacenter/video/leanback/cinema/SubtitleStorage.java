@@ -2,6 +2,7 @@ package com.archos.mediacenter.video.leanback.cinema;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
@@ -41,7 +42,7 @@ import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** All methods perform I/O and must be called on a worker. No original video is modified. */
+/** Subtitle files and bindings use worker I/O. Live timing writes are synchronous and local. */
 public final class SubtitleStorage extends SQLiteOpenHelper {
     public record Entry(String name,byte[] bytes){}
     public enum Location { BESIDE_VIDEO, TV_STORAGE, CACHE, PRIVATE_FILES }
@@ -51,39 +52,142 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
     public record Download(Saved current, CinemaSubtitleCodec.DecodedSubtitle decoded, int installed,
                            int onTv, int cached, int skipped, boolean pack) {}
     private final Context context;
-    public SubtitleStorage(Context c){super(c.getApplicationContext(),"cinema_subtitles.db",null,1);context=c.getApplicationContext();}
-    @Override public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE subtitle_binding (media_uri TEXT PRIMARY KEY, subtitle_uri TEXT NOT NULL)");}
-    @Override public void onUpgrade(SQLiteDatabase db,int old,int version){}
+    public SubtitleStorage(Context context) {
+        super(context.getApplicationContext(), "cinema_subtitles.db", null, 3);
+        this.context = context.getApplicationContext();
+    }
+
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE subtitle_binding (media_uri TEXT PRIMARY KEY, subtitle_uri TEXT NOT NULL, is_manual INTEGER NOT NULL DEFAULT 0)");
+        createTimingTable(db);
+    }
+
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) createTimingTable(db);
+        if (oldVersion < 3) db.execSQL("ALTER TABLE subtitle_binding ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private static void createTimingTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE subtitle_timing (media_key TEXT PRIMARY KEY NOT NULL, offset_ms INTEGER NOT NULL)");
+    }
+
+    /** Uses the original media identity, before any temporary proxy or subtitle URI is chosen. */
+    public static String timingKey(Uri media, long libraryId, Intent intent) {
+        if (libraryId > 0 && libraryId < 900_000_000L) return "library:" + libraryId;
+        int season = intent == null ? -1 : intent.getIntExtra("season", -1);
+        int episode = intent == null ? -1 : intent.getIntExtra("episode", -1);
+        String type = intent == null ? "" : intent.getStringExtra("media_type");
+        boolean hasEpisode = season >= 0 && episode > 0;
+        boolean episodic = "series".equals(type) || "episode".equals(type) || "tv".equals(type) || hasEpisode;
+        if (intent != null && (!episodic || hasEpisode)) {
+            String suffix = episodic ? ":" + season + ":" + episode : ":movie";
+            String imdb = intent.getStringExtra("imdb_id");
+            if (imdb != null && imdb.matches("tt[0-9]+")) return "imdb:" + imdb + suffix;
+            long tmdb = intent.getLongExtra("tmdb_id", 0L);
+            if (tmdb > 0) return "tmdb:" + tmdb + suffix;
+        }
+        String streamKey = intent == null ? null : intent.getStringExtra("stream_key");
+        if (streamKey != null && !streamKey.isBlank() && (!episodic || hasEpisode)) {
+            return "stream:" + streamKey + (episodic ? ":" + season + ":" + episode : "");
+        }
+        if (media == null) return null;
+        if (media.getScheme() == null && media.getPath() != null && media.getPath().startsWith("/")) {
+            media = Uri.fromFile(new File(media.getPath()));
+        }
+        int fileIndex = intent == null ? -1 : intent.getIntExtra("torrent_file_index", -1);
+        return "uri:" + media.normalizeScheme() + (fileIndex >= 0 ? ":file:" + fileIndex : "");
+    }
+
+    public long readOffsetMs(String mediaKey, long fallbackMs) {
+        if (mediaKey == null) return fallbackMs;
+        try (Cursor cursor = getReadableDatabase().query("subtitle_timing", new String[]{"offset_ms"},
+                "media_key=?", new String[]{mediaKey}, null, null, null)) {
+            return cursor.moveToFirst() ? cursor.getLong(0) : fallbackMs;
+        }
+    }
+
+    /** Commits a local write before returning so the timing control can acknowledge the change. */
+    public void saveOffsetMs(String mediaKey, long offsetMs) {
+        if (mediaKey == null) return;
+        ContentValues values = new ContentValues();
+        values.put("media_key", mediaKey);
+        values.put("offset_ms", offsetMs);
+        getWritableDatabase().replaceOrThrow("subtitle_timing", null, values);
+    }
+
     public Uri lookup(Uri video) {
-        Uri uri = readBinding(video);
+        return existingFile(readBinding(video, false));
+    }
+
+    public Uri lookupManual(Uri video) {
+        return existingFile(readBinding(video, true));
+    }
+
+    private static Uri existingFile(Uri uri) {
         if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) return uri;
         String path = uri.getPath();
         return path != null && new File(path).isFile() ? uri : null;
     }
 
-    private Uri readBinding(Uri video) {
+    private Uri readBinding(Uri video, boolean manualOnly) {
+        if (video == null) return null;
+        String where = manualOnly ? "media_uri=? AND is_manual=1" : "media_uri=?";
         try (Cursor cursor = getReadableDatabase().query("subtitle_binding", new String[]{"subtitle_uri"},
-                "media_uri=?", new String[]{video.toString()}, null, null, null)) {
+                where, new String[]{video.toString()}, null, null, null)) {
             return cursor.moveToFirst() ? Uri.parse(cursor.getString(0)) : null;
         }
     }
+
     public static String preferenceKey(Uri video){
         try{byte[] digest=MessageDigest.getInstance("SHA-256").digest(video.toString().getBytes(StandardCharsets.UTF_8));StringBuilder key=new StringBuilder("cinema_subtitle_");for(byte b:digest)key.append(String.format(Locale.US,"%02x",b));return key.toString();}
         catch(Exception e){throw new IllegalStateException(e);}
     }
-    public void bind(Uri video,Uri subtitle){CinemaTrackChoices.clearEmbedded(context,video);writeBinding(video,subtitle);}
+
+    public void bind(Uri video, Uri subtitle) {
+        writeBinding(video, subtitle, true);
+        CinemaTrackChoices.saveSubtitle(context, video, false, "file:" + subtitle);
+    }
 
     public void bindDiscovered(Uri video, Uri subtitle, BooleanSupplier current) {
         requireCurrent(current);
-        writeBinding(video, subtitle);
+        writeBinding(video, subtitle, false);
     }
 
-    private void writeBinding(Uri video,Uri subtitle){ContentValues v=new ContentValues();v.put("media_uri",video.toString());v.put("subtitle_uri",subtitle.toString());getWritableDatabase().insertWithOnConflict("subtitle_binding",null,v,SQLiteDatabase.CONFLICT_REPLACE);
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit().putString(preferenceKey(video)+"_name",subtitle.getLastPathSegment()).putBoolean(preferenceKey(video)+"_manual",false).commit();SubtitleManager.invalidateCache(video);}
+    private void writeBinding(Uri video, Uri subtitle, boolean manual) {
+        ContentValues values = new ContentValues();
+        values.put("media_uri", video.toString());
+        values.put("subtitle_uri", subtitle.toString());
+        values.put("is_manual", manual ? 1 : 0);
+        if (manual) {
+            getWritableDatabase().replaceOrThrow("subtitle_binding", null, values);
+        } else {
+            SQLiteDatabase db = getWritableDatabase();
+            if (db.insertWithOnConflict("subtitle_binding", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L
+                    && db.update("subtitle_binding", values, "media_uri=? AND is_manual=0",
+                        new String[]{video.toString()}) == 0) return;
+        }
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putString(preferenceKey(video) + "_name", subtitle.getLastPathSegment())
+                .putBoolean(preferenceKey(video) + "_manual", false).commit();
+        SubtitleManager.invalidateCache(video);
+    }
+
+    Saved saveAutomatic(Uri video, Entry entry, String language, BooleanSupplier current) throws Exception {
+        requireCurrent(current);
+        int dot = entry.name.lastIndexOf('.');
+        String extension = dot < 0 ? "srt" : entry.name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        Saved saved = saveCurrent(video, sourceFolder(video), entry.bytes, language, extension, false, current);
+        bindDiscovered(video, saved.uri(), current);
+        return saved;
+    }
 
     private static Uri sourceFolder(Uri video) {
         String scheme = video.getScheme();
-        if (!"file".equalsIgnoreCase(scheme) && !isSmb(video)) return null;
+        if (scheme == null && video.getPath() != null && video.getPath().startsWith("/")) {
+            video = Uri.fromFile(new File(video.getPath()));
+        } else if (!"file".equalsIgnoreCase(scheme) && !isSmb(video)) {
+            return null;
+        }
         if (isSmb(video)) video = FileUtils.smbPathUri(video);
         String path = video.getEncodedPath();
         int slash = path == null ? -1 : path.lastIndexOf('/');
@@ -106,6 +210,17 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
         if (folder == null) return null;
         List<MetaFile2> files = RawListerFactoryWithUpnp.getRawListerForUrl(folder).getFileList();
         if (files == null) return null;
+        List<MetaFile2> candidates = new ArrayList<>(files);
+        for (MetaFile2 file : files) {
+            if (file == null || !file.isDirectory()
+                    || !("subs".equalsIgnoreCase(file.getName()) || "subtitles".equalsIgnoreCase(file.getName()))) continue;
+            try {
+                var nested = RawListerFactoryWithUpnp.getRawListerForUrl(file.getUri()).getFileList();
+                if (nested != null) candidates.addAll(nested);
+            } catch (Exception unavailable) {
+                // Keep looking among the files in the movie folder.
+            }
+        }
         String videoName = videoName(video);
         String videoStem = stem(videoName).toLowerCase(Locale.ROOT);
         var expected = episode > 0 ? new SubtitleMatch.EpisodeNumber(season, episode)
@@ -114,20 +229,20 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
                 && file.getName() != null && CinemaFileOperations.isVideoName(file.getName())).count();
         Uri best = null;
         int bestScore = 0;
-        for (MetaFile2 file : files) {
+        for (MetaFile2 file : candidates) {
             if (file == null || file.isDirectory() || file.getName() == null
                     || !file.getName().matches("(?i).*\\.(srt|ass|ssa|vtt)$")) continue;
             String name = stem(file.getName()).toLowerCase(Locale.ROOT);
-            boolean exact = name.equals(videoStem);
             boolean sameStem = name.startsWith(videoStem)
                     && name.substring(videoStem.length()).matches("^[ ._-].*");
             boolean languageMatches = matchesLanguage(file.getUri(), language);
             var number = SubtitleMatch.episodeNumber(file.getName(), season);
             boolean sameEpisode = expected != null && number != null && number.episode() == expected.episode()
                     && (expected.season() < 0 || number.season() < 0 || number.season() == expected.season());
-            int score = sameStem && languageMatches ? 5 : exact ? 4
-                    : languageMatches && sameEpisode ? 3
-                    : languageMatches && expected == null && number == null && videos == 1 ? 2 : 0;
+            if (!languageMatches) continue;
+            if (expected != null && number != null && !sameEpisode) continue;
+            int score = sameStem ? 5 : sameEpisode ? 3
+                    : expected == null && number == null && videos == 1 ? 2 : 0;
             if (score > bestScore) {
                 bestScore = score;
                 best = file.getUri();
@@ -139,7 +254,11 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
     public static boolean matchesLanguage(Uri file, String language) {
         if (file == null) return false;
         String name = stem(file.getLastPathSegment()).toLowerCase(Locale.ROOT);
-        name = name.replaceFirst("[ ._-](?:forced|sdh|cc)$", "");
+        name = name.replaceFirst("(?:[ ._-](?:forced|sdh|cc))+$", "");
+        var localeSuffix = java.util.regex.Pattern.compile("(?:^|[ ._-])([a-z]{2,3}[-_](?:[a-z]{2}|[a-z]{4}))$").matcher(name);
+        if (localeSuffix.find()) {
+            return language.equals(UnifiedSubtitleConfig.canonicalLangName(localeSuffix.group(1)));
+        }
         int delimiter = Math.max(Math.max(name.lastIndexOf('.'), name.lastIndexOf('_')),
                 Math.max(name.lastIndexOf('-'), name.lastIndexOf(' ')));
         return language.equals(UnifiedSubtitleConfig.canonicalLangName(name.substring(delimiter + 1)));
@@ -273,7 +392,7 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
             CinemaSubtitleLabels.recordSavedSource(context, saved.uri(), source, language,
                     selected.name, saved.besideVideo());
             if (manual) bind(video, saved.uri());
-            else writeBinding(video, saved.uri());
+            else writeBinding(video, saved.uri(), false);
         }
         return new Download(saved, decoded, installed, onTv, cached, skipped, pack);
     }
@@ -351,14 +470,14 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
         ContentValues binding = new ContentValues();
         binding.put("media_uri", video.toString());
         binding.put("subtitle_uri", subtitle.toString());
-        Uri previous = readBinding(video);
+        Uri previous = readBinding(video, false);
         if (previous == null) {
             getWritableDatabase().insertWithOnConflict("subtitle_binding", null, binding, SQLiteDatabase.CONFLICT_IGNORE);
         } else if ("file".equalsIgnoreCase(previous.getScheme())) {
             String path = previous.getPath();
             if (path != null && path.startsWith(context.getCacheDir().getAbsolutePath() + File.separator)
                     && !new File(path).isFile()) {
-                getWritableDatabase().update("subtitle_binding", binding, "media_uri=? AND subtitle_uri=?",
+                getWritableDatabase().update("subtitle_binding", binding, "media_uri=? AND subtitle_uri=? AND is_manual=0",
                         new String[]{video.toString(), previous.toString()});
             }
         }

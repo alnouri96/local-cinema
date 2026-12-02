@@ -73,7 +73,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        CinemaSubtitleSyncBridge.ensureBootstrapped(this);
+        UnifiedSubtitleConfig.restoreSettings(this);
         ContextCompat.registerReceiver(this, syncReceiver,
                 new IntentFilter(CinemaLinkServer.ACTION_API_SYNC_UPDATED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);

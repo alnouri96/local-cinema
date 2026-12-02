@@ -4,6 +4,9 @@
     let port;
     const frameToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
     let discoveryRevision = 1;
+    let nativeStreamsVideo = ""; // video ID the phone reports streams for (InnerTube/Gecko merged)
+    let navHref = location.href;
+    let navVideo = "";
     let hlsAbort = new AbortController();
     let currentZoomPercent = 100;
     const ZOOM_STYLE_ID = "__lc_page_zoom_style__";
@@ -42,15 +45,16 @@
     }
 
     const YT_VIDEO_ITAG_HEIGHT = {
-        313: 2160, 401: 2160, 315: 2160, 266: 2160, 138: 2160, 571: 2160, 701: 2160, 702: 2160,
-        271: 1440, 400: 1440, 308: 1440, 264: 1440, 700: 1440,
-        137: 1080, 248: 1080, 399: 1080, 299: 1080, 303: 1080, 699: 1080,
-        136: 720, 247: 720, 398: 720, 298: 720, 302: 720, 22: 720, 698: 720,
-        135: 480, 244: 480, 397: 480, 697: 480,
-        134: 360, 243: 360, 396: 360, 18: 360, 696: 360,
-        133: 240, 242: 240, 395: 240
+        313: 2160, 401: 2160, 315: 2160, 337: 2160, 266: 2160, 138: 2160, 571: 2160, 701: 2160, 702: 2160,
+        271: 1440, 400: 1440, 308: 1440, 336: 1440, 264: 1440, 700: 1440,
+        137: 1080, 248: 1080, 399: 1080, 299: 1080, 303: 1080, 335: 1080, 356: 1080, 699: 1080,
+        136: 720, 247: 720, 398: 720, 298: 720, 302: 720, 334: 720, 22: 720, 698: 720,
+        135: 480, 244: 480, 397: 480, 333: 480, 697: 480,
+        134: 360, 243: 360, 396: 360, 332: 360, 18: 360, 696: 360,
+        133: 240, 242: 240, 395: 240, 331: 240, 695: 240,
+        160: 144, 278: 144, 330: 144, 394: 144, 597: 144, 598: 144, 694: 144
     };
-    const YT_AUDIO_ITAGS = new Set(["140", "141", "251", "250", "249", "139", "256", "258", "327", "328"]);
+    const YT_AUDIO_ITAGS = new Set(["139", "140", "141", "233", "234", "249", "250", "251", "256", "258", "327", "328"]);
 
     function normalizeResolutionHeight(width, height) {
         const w = Number(width) || 0;
@@ -68,6 +72,7 @@
                 if (minDim >= 440) return 480;
                 if (minDim >= 320) return 360;
                 if (minDim >= 200) return 240;
+                if (minDim >= 120) return 144;
                 return minDim;
             }
             // Landscape / CinemaScope (e.g. 1920x800 -> 1080p, 3840x1600 -> 2160p)
@@ -78,6 +83,7 @@
             if (maxDim >= 800 || minDim >= 440) return 480;
             if (maxDim >= 580 || minDim >= 320) return 360;
             if (maxDim >= 380 || minDim >= 210) return 240;
+            if (maxDim >= 220 || minDim >= 120) return 144;
             return minDim;
         }
         return h;
@@ -386,7 +392,26 @@
         return "";
     }
 
+    function liveYoutubeDomTitle() {
+        return document.querySelector("h2.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, ytd-watch-metadata h1")?.textContent?.trim() || "";
+    }
+
     function extractCleanMediaTitle() {
+        if (thisIsYouTube) {
+            const id = youtubeVideoId();
+            if (!id) return "";
+            let current;
+            try { current = document.getElementById("movie_player")?.wrappedJSObject?.getPlayerResponse?.(); }
+            catch (_) {}
+            for (const response of [requestedResponse, watchResponse, playerResponse, current]) {
+                if (response?.videoDetails?.videoId === id && response.videoDetails.title) {
+                    return cleanMediaTitle(response.videoDetails.title);
+                }
+            }
+            const title = cleanMediaTitle(liveYoutubeDomTitle());
+            if (title && (!resourceStart || title !== previousYoutubeTitle)) return cleanMediaTitle(title);
+            return "";
+        }
         // Child iframe (embedded video player): extract player/embed title as fallback when top page is cloaked
         if (window !== window.top) {
             const playerUi = extractPlayerInternalTitle();
@@ -514,7 +539,7 @@
 
     function sendClearTab() {
         try {
-            browser.runtime.sendMessage({ action: "clearTab" }).catch(() => {});
+            browser.runtime.sendMessage({ action: "clearTab", allFrames: window === window.top, pageUrl: location.href }).catch(() => {});
         } catch (_) {}
     }
 
@@ -532,17 +557,20 @@
         subtitleNetwork.clear();
         torrentNetwork.clear();
         inspected.clear();
-        inspectedScripts = new WeakSet();
+        publishedStreams = false;
+        dismissedVideos = new WeakSet();
         youtubeTracks.clear();
         blobSubtitleCache.clear();
         blobSubtitleLoading.clear();
         if (includePlayerResponse) playerResponse = null;
+        nativeStreamsVideo = "";
         hideFloatingButton();
     }
 
     function rescanPage() {
-        clearDiscoveredState(false);
-        sendClearTab();
+        reset();
+        sendHello();
+        requestPlayerFormats(true);
         scanDomMedia();
         scanInlineScripts();
         scanDomTorrents();
@@ -575,6 +603,11 @@
                     publish(true);
                 } else if (message.action === "rescan") {
                     rescanPage();
+                } else if (message.action === "streamsState") {
+                    if (thisIsYouTube && message.videoId === youtubeVideoId()) {
+                        nativeStreamsVideo = Number(message.count) > 0 ? message.videoId : "";
+                        updateFloatingCastButton();
+                    }
                 } else if (message.action === "setZoom") {
                     applyPageZoom(message.percent);
                 }
@@ -601,6 +634,156 @@
             || (/(^|\.)shabakaty\.com$/i.test(location.hostname) && /cinemana/i.test(location.href));
     }
     let playerResponse = null;
+    let pageVideo = "";
+    let previousYoutubeTitle = "";
+    let displayedYoutubeTitle = "";
+    let requestVideo = "";
+    let playerRequestPending = false;
+    let resourceStart = 0;
+    let parentPageUrl = "";
+    let previousMedia = new Set();
+    navVideo = youtubeVideoId();
+
+    function youtubeVideoId() {
+        if (!thisIsYouTube) return "";
+        const routeId = new URL(location.href).searchParams.get("v")
+            || location.pathname.match(/^\/(?:shorts\/|embed\/|live\/)?([\w-]{11})$/)?.[1];
+        if (routeId) return routeId;
+        try {
+            return document.getElementById("movie_player")?.wrappedJSObject?.getVideoData?.()?.video_id || "";
+        } catch (_) { return ""; }
+    }
+
+    function youtubePlayerVideoId() {
+        if (!thisIsYouTube) return "";
+        try {
+            return document.getElementById("movie_player")?.wrappedJSObject?.getVideoData?.()?.video_id || "";
+        } catch (_) { return ""; }
+    }
+
+    function youtubeVisitorData() {
+        if (!thisIsYouTube) return "";
+        try {
+            const config = window.wrappedJSObject?.ytcfg;
+            const value = config?.get("VISITOR_DATA") || config?.get("INNERTUBE_CONTEXT")?.client?.visitorData;
+            if (typeof value === "string" && value) return value;
+        } catch (_) {}
+        return "";
+    }
+
+    // Single entry point for every SPA/history change: hide the pill, drop the old page's
+    // results and tell the phone straight away, before any extraction for the new video starts.
+    function noteNavigation() {
+        const href = location.href;
+        const id = youtubeVideoId();
+        if (href === navHref && id === navVideo) return;
+        navHref = href;
+        navVideo = id;
+        publishedStreams = false;
+        nativeStreamsVideo = "";
+        hideFloatingButton();
+        reset();
+        publish(true);
+    }
+
+    async function requestPlayerFormats(refresh = false) {
+        const id = youtubeVideoId();
+        if (!id || protectedVideo || (requestVideo === id && (playerRequestPending || !refresh))) return;
+        const revision = discoveryRevision;
+        if (document.readyState === "loading" && !refresh) return;
+        requestVideo = id;
+        playerRequestPending = true;
+        const pageFetch = typeof content !== "undefined" && content.fetch ? content.fetch.bind(content) : fetch;
+        const signal = AbortSignal.any ? AbortSignal.any([hlsAbort.signal, AbortSignal.timeout(10000)]) : hlsAbort.signal;
+        const current = () => revision === discoveryRevision && youtubeVideoId() === id && !protectedVideo;
+        try {
+            const config = window.wrappedJSObject?.ytcfg;
+            const context = config?.get("INNERTUBE_CONTEXT");
+            let result;
+            if (context?.client?.clientVersion) {
+                const timestamp = config.get("STS");
+                const playbackContext = Number.isInteger(timestamp) ? {
+                    contentPlaybackContext: { signatureTimestamp: timestamp }
+                } : undefined;
+                try {
+                    const response = await pageFetch(new URL("/youtubei/v1/player?prettyPrint=false", location.origin).href, {
+                        method: "POST", credentials: "include", signal,
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ context, videoId: id, playbackContext })
+                    });
+                    if (current() && response.ok) result = await response.json();
+                } catch (_) {
+                    // The current watch document can still expose the player response.
+                }
+                if (!current() || signal.aborted) return;
+                if (result?.playabilityStatus?.status && result.playabilityStatus.status !== "OK") return;
+                if (result?.videoDetails?.videoId === id && result.streamingData) {
+                    requestedResponse = result;
+                    publish(true);
+                    if (result.streamingData.adaptiveFormats?.some(track => track.url)
+                            || result.streamingData.hlsManifestUrl || result.streamingData.drmFamilies?.length
+                            || result.streamingData.licenseInfos?.length) return;
+                }
+            }
+            const watch = new URL("/watch", location.origin);
+            watch.searchParams.set("v", id);
+            const html = await pageFetch(watch.href, { credentials: "include", signal });
+            if (!current() || !html.ok || !html.body) return;
+            const reader = html.body.getReader();
+            const decoder = new TextDecoder();
+            let source = "";
+            let bytes = 0;
+            try {
+                while (bytes < 2 * 1024 * 1024 && current()) {
+                    const { value, done } = await reader.read();
+                    if (!done) {
+                        bytes += value.byteLength;
+                        if (bytes > 2 * 1024 * 1024) break;
+                        const tail = source.slice(-9);
+                        const chunk = decoder.decode(value, { stream: true });
+                        source += chunk;
+                        if (!(tail + chunk).includes("</script>")) continue;
+                    } else {
+                        source += decoder.decode();
+                    }
+                    const data = watchPlayerResponse(source);
+                    if (!data && !done) continue;
+                    if (!data) break;
+                    if (current() && data.videoDetails?.videoId === id && data.streamingData) {
+                        watchResponse = data;
+                        publish(true);
+                    }
+                    break;
+                }
+            } finally { await reader.cancel(); }
+        } catch (_) {
+            // Gecko's observed requests can still supply formats after a failed page lookup.
+        } finally {
+            if (revision === discoveryRevision) playerRequestPending = false;
+        }
+    }
+
+    let requestedResponse = null;
+    let watchResponse = null;
+
+    function watchPlayerResponse(html) {
+        const assignment = /(?:\bytInitialPlayerResponse\s*=|\["ytInitialPlayerResponse"\]\s*=)\s*(?=\{)/.exec(html);
+        if (!assignment) return null;
+        const start = assignment.index + assignment[0].length;
+        let depth = 0;
+        let quoted = false;
+        for (let pos = start; pos < html.length; pos++) {
+            const ch = html[pos];
+            if (quoted && ch === "\\") pos++;
+            else if (ch === '"') quoted = !quoted;
+            else if (!quoted && ch === "{") depth++;
+            else if (!quoted && ch === "}" && --depth === 0) {
+                try { return JSON.parse(html.slice(start, pos + 1)); }
+                catch (_) { return null; }
+            }
+        }
+        return null;
+    }
     const directMediaPattern = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mp4|mpd|mkv|webm|mov)(?:[?#][^\s"'<>\\]*)?/gi;
     const magnetTextPattern = /magnet:\?xt=urn:btih:[A-Za-z0-9]{32,40}[^\s"'<>\\]*/gi;
 
@@ -827,6 +1010,16 @@
 
     if (typeof exportFunction === "function" && window.wrappedJSObject) {
         const target = window.wrappedJSObject;
+        for (const method of ["pushState", "replaceState"]) {
+            try {
+                const original = target.history[method];
+                exportFunction(function (...args) {
+                    const result = Reflect.apply(original, this, args);
+                    noteNavigation();
+                    return result;
+                }, target.history, { defineAs: method });
+            } catch (_) {}
+        }
         const isPlayer = value => {
             try {
                 const url = new URL(String(value?.url || value), location.href);
@@ -844,6 +1037,7 @@
             if (typeof fetchFromPage === "function") {
                 exportFunction(function (...args) {
                     const reqUrl = String(args[0]?.url || args[0] || "");
+                    const revision = discoveryRevision;
                     const promise = Reflect.apply(fetchFromPage, this, args);
                     if (thisIsYouTube && isPlayer(args[0])) {
                         promise.then(exportFunction(response => {
@@ -858,6 +1052,7 @@
                                 const ct = (response.headers?.get?.("content-type") || "").toLowerCase();
                                 if (ct.includes("json") || ct.includes("mpegurl") || ct.includes("javascript") || ct.includes("text")) {
                                     response.clone().text().then(exportFunction(body => {
+                                        if (revision !== discoveryRevision) return;
                                         const before = network.size;
                                         collectUrlsFromText(body);
                                         if (network.size !== before) publish();
@@ -882,6 +1077,7 @@
             }, xhr, { defineAs: "open" });
             exportFunction(function (...args) {
                 const reqUrl = xhrUrls.get(this) || "";
+                const revision = discoveryRevision;
                 if (urls.get(this)) {
                     this.addEventListener("load", exportFunction(() => {
                         try {
@@ -893,7 +1089,7 @@
                         try {
                             const txt = typeof this.responseText === "string" ? this.responseText
                                 : (this.responseType === "json" && this.response ? JSON.stringify(this.response) : "");
-                            if (txt) {
+                            if (txt && revision === discoveryRevision) {
                                 const before = network.size;
                                 collectUrlsFromText(txt);
                                 if (network.size !== before) publish();
@@ -953,7 +1149,7 @@
                 referer: meta.referer || prev.referer || location.href,
                 origin: meta.origin || prev.origin || location.origin,
                 userAgent: meta.userAgent || prev.userAgent || navigator.userAgent,
-                cookie: meta.cookie || prev.cookie || document.cookie || "",
+                cookie: meta.cookie ?? prev.cookie ?? pageCookieFor(sub.href),
                 authorization: meta.authorization || prev.authorization || ""
             });
         } catch (_) {}
@@ -1045,6 +1241,7 @@
             const entries = performance.getEntriesByType("resource") || [];
             for (let i = Math.max(0, entries.length - 250); i < entries.length; i++) {
                 const res = entries[i];
+                if (res.startTime < resourceStart) continue;
                 const name = res?.name;
                 if (!name || typeof name !== "string") continue;
                 if (!/^https?:\/\//i.test(name)) continue;
@@ -1097,7 +1294,7 @@
                 referer: subInfo.referer || location.href,
                 origin: subInfo.origin || location.origin,
                 userAgent: subInfo.userAgent || navigator.userAgent,
-                cookie: subInfo.cookie || document.cookie || "",
+                cookie: subInfo.cookie ?? pageCookieFor(subInfo.url),
                 authorization: subInfo.authorization || ""
             });
         }
@@ -1123,16 +1320,29 @@
         return best;
     }
 
+    function sameOrigin(first, second) {
+        if (!first || !second) return false;
+        try {
+            return new URL(first, location.href).origin === new URL(second, location.href).origin;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function pageCookieFor(url) {
+        return sameOrigin(url, location.href) ? document.cookie : "";
+    }
+
     function entry(url, extra = {}) {
         const cleanTitle = extractCleanMediaTitle();
-        const fallbackTitle = window === window.top ? cleanMediaTitle(document.title || "") : "";
+        const fallbackTitle = !thisIsYouTube && window === window.top ? cleanMediaTitle(document.title || "") : "";
         return {
             url,
             title: cleanTitle || fallbackTitle,
             referer: extra.referer || location.href,
-            origin: extra.origin || location.origin,
+            origin: extra.origin || "",
             userAgent: extra.userAgent || navigator.userAgent,
-            cookie: extra.cookie || document.cookie || "",
+            cookie: extra.cookie ?? pageCookieFor(url),
             authorization: extra.authorization || "",
             ...extra
         };
@@ -1217,29 +1427,102 @@
     }
 
     function reset() {
-        if (page === location.href) return;
+        const video = youtubeVideoId();
+        const newVideo = video && pageVideo && pageVideo !== video;
+        if (page === location.href && !newVideo) {
+            if (video) pageVideo = video;
+            return;
+        }
         page = location.href;
-        clearDiscoveredState(true);
+        pageVideo = video;
+        invalidatePageMedia();
         sendClearTab();
-        sendHello();
+        browser.runtime.sendNativeMessage("cinemaVideo", JSON.stringify({
+            action: "pageChanged", frameToken, revision: discoveryRevision, isTopFrame: window === window.top, pageUrl: page,
+            videoId: thisIsYouTube ? video : "", visitorData: youtubeVisitorData()
+        })).catch(() => {});
+        queueMicrotask(() => publish(true));
+    }
+
+    function invalidatePageMedia() {
+        previousYoutubeTitle = thisIsYouTube ? cleanMediaTitle(liveYoutubeDomTitle()) || displayedYoutubeTitle : "";
+        displayedYoutubeTitle = "";
+        previousMedia = new Set(network.keys());
+        resourceStart = performance.now();
+        requestVideo = "";
+        playerRequestPending = false;
+        requestedResponse = null;
+        watchResponse = null;
+        clearDiscoveredState(true);
+    }
+
+    function youtubeMediaUrl(raw) {
+        try {
+            const url = new URL(raw);
+            if (url.protocol !== "https:" || !/(^|\.)googlevideo\.com$/i.test(url.hostname)
+                    || url.username || url.password || url.pathname !== "/videoplayback") return "";
+            const expires = Number(url.searchParams.get("expire"));
+            if (expires > 0 && expires * 1000 <= Date.now()) return "";
+            const transient = ["range", "rn", "rbuf"];
+            if (!transient.some(key => url.searchParams.has(key))) return raw;
+            const signed = ["sparams", "lsparams"].flatMap(name => (url.searchParams.get(name) || "").split(","));
+            if (signed.includes("range") && url.searchParams.has("range")) return "";
+            const queryStart = raw.indexOf("?");
+            const fragmentStart = raw.indexOf("#", queryStart);
+            const fragment = fragmentStart < 0 ? "" : raw.slice(fragmentStart);
+            const parts = raw.slice(queryStart + 1, fragmentStart < 0 ? raw.length : fragmentStart).split("&");
+            const query = parts.filter(part => {
+                try {
+                    const key = decodeURIComponent(part.split("=", 1)[0]);
+                    return !transient.includes(key) || signed.includes(key);
+                }
+                catch (_) { return true; }
+            }).join("&");
+            return raw.slice(0, queryStart) + (query ? "?" + query : "") + fragment;
+        } catch (_) {
+            return "";
+        }
+    }
+
+    function youtubeTrackHeaders(meta) {
+        let visitorId = meta?.visitorId;
+        if (visitorId === undefined) {
+            try {
+                const config = window.wrappedJSObject?.ytcfg;
+                visitorId = config?.get("VISITOR_DATA") || config?.get("INNERTUBE_CONTEXT")?.client?.visitorData;
+            } catch (_) {}
+        }
+        return {
+            referer: meta?.referer ?? (location.origin + "/"),
+            origin: meta?.origin ?? location.origin,
+            userAgent: meta?.userAgent || navigator.userAgent,
+            cookie: meta?.cookie || "",
+            visitorId: typeof visitorId === "string" ? visitorId : "",
+            authorization: meta?.authorization || ""
+        };
     }
 
     function youtubeOptions(items) {
         const original = window.wrappedJSObject;
-        const videoId = new URL(location.href).searchParams.get("v")
-            || location.pathname.match(/^\/(?:shorts\/|embed\/|live\/)?([\w-]{11})$/)?.[1];
+        const videoId = youtubeVideoId();
         if (!videoId) return;
 
-        let response = null;
+        const candidates = [];
+        for (const response of [requestedResponse, watchResponse]) {
+            if (response?.videoDetails?.videoId === videoId) candidates.push(response);
+        }
         if (original) {
             try {
                 const current = document.getElementById("movie_player")?.wrappedJSObject?.getPlayerResponse?.();
-                response = [playerResponse, current, original.ytInitialPlayerResponse].find(
-                    candidate => candidate?.videoDetails?.videoId === videoId && candidate?.streamingData);
+                for (const candidate of [current, playerResponse, resourceStart ? null : original.ytInitialPlayerResponse]) {
+                    if (candidate?.videoDetails?.videoId === videoId && candidate.streamingData) candidates.push(candidate);
+                }
             } catch (_) {}
         }
 
         try {
+            const response = candidates[0];
+            const responseMediaIds = new Set();
             if (response?.videoDetails?.videoId === videoId) {
                 const capTracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
                 if (Array.isArray(capTracks)) {
@@ -1265,118 +1548,160 @@
                     if (format === "hls") readHls(url, live, item);
                 }
                 if (response.videoDetails.isLive === true) return;
-                const formats = Array.from(data?.formats || []);
-                const adaptive = Array.from(data?.adaptiveFormats || []);
-                const usable = item => item?.url && /^https:\/\/[\w.-]+\.googlevideo\.com\//i.test(item.url)
-                    && !item.drmFamilies?.length;
-                const resolveTrackUrl = item => {
-                    const originalUrl = new URL(item.url);
-                    const observed = youtubeTracks.get(String(item.itag));
-                    if (observed?.url) {
-                        try {
-                            const obsUrl = new URL(observed.url);
-                            if (obsUrl.searchParams.get("id") === originalUrl.searchParams.get("id")) {
-                                const signed = (obsUrl.searchParams.get("sparams") || "").split(",");
-                                if (!signed.includes("range")) {
-                                    obsUrl.searchParams.delete("range");
-                                    return obsUrl.href;
-                                }
-                            }
-                        } catch (_) {}
+                const mergeFormats = key => {
+                    const byItag = new Map();
+                    for (const candidate of candidates) {
+                        const data = candidate.streamingData;
+                        if (data.licenseInfos?.length || data.drmFamilies?.length) continue;
+                        for (const item of data[key] || []) {
+                            if (!item || item.drmFamilies?.length) continue;
+                            const prior = byItag.get(item.itag);
+                            if (!prior || (!prior.url && item.url)) byItag.set(item.itag, item);
+                        }
                     }
-                    return item.url;
+                    return [...byItag.values()];
                 };
-                const trackSize = (item, resolvedUrl) => {
-                    const cLen = Number(item?.contentLength) || 0;
-                    if (cLen > 0) return cLen;
-                    try {
-                        const clenParam = Number(new URL(resolvedUrl).searchParams.get("clen")) || 0;
-                        if (clenParam > 0) return clenParam;
-                    } catch (_) {}
-                    return 0;
+                const formats = mergeFormats("formats");
+                const adaptive = mergeFormats("adaptiveFormats");
+                const declaredUrl = item => item.url
+                    || new URLSearchParams(item.signatureCipher || item.cipher || "").get("url");
+                const mediaId = url => {
+                    try { return new URL(url).searchParams.get("id") || ""; }
+                    catch (_) { return ""; }
                 };
-                const audio = adaptive.filter(item => usable(item) && /^audio\//.test(item.mimeType));
-                audio.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-                for (const item of formats.concat(adaptive).slice(0, 100)) {
-                    const isVideo = /^video\//.test(item?.mimeType || "");
-                    if (!usable(item) || !isVideo) continue;
-                    const h = normalizeResolutionHeight(item.width || 0, item.height || 0)
+                for (const candidate of candidates) {
+                    const cData = candidate?.streamingData;
+                    if (!cData || cData.licenseInfos?.length || cData.drmFamilies?.length) continue;
+                    for (const item of (cData.formats || []).concat(cData.adaptiveFormats || [])) {
+                        const id = item && mediaId(declaredUrl(item));
+                        if (id) responseMediaIds.add(id);
+                    }
+                }
+                const resolveTrack = item => {
+                    if (!item || item.drmFamilies?.length) return null;
+                    const declared = item.url || "";
+                    // Cipher-only entries can be paired with a URL already opened by Gecko.
+                    const expectedId = mediaId(declaredUrl(item));
+                    const observed = youtubeTracks.get(String(item.itag));
+                    const observedId = mediaId(observed?.url);
+                    const browserUrl = observed && (!expectedId || expectedId === observedId || (observedId && responseMediaIds.has(observedId)))
+                        ? youtubeMediaUrl(observed.url) : "";
+                    const url = browserUrl || youtubeMediaUrl(declared);
+                    if (!url) return null;
+                    // Signed variants of one video can use the same CDN origin and playback path.
+                    const request = browserUrl ? observed : [...youtubeTracks.values()].find(track =>
+                        expectedId && (mediaId(track.url) === expectedId || responseMediaIds.has(mediaId(track.url))) && sameOrigin(track.url, url));
+                    return { item, url, headers: youtubeTrackHeaders(request) };
+                };
+                const trackSize = track => {
+                    return track ? Number(track.item.contentLength) || Number(new URL(track.url).searchParams.get("clen")) || 0 : 0;
+                };
+                const audio = adaptive.filter(item => /^audio\//.test(item?.mimeType || "")).map(resolveTrack).filter(Boolean)
+                        .sort((a, b) => (b.item.bitrate || 0) - (a.item.bitrate || 0));
+                for (const item of formats.concat(adaptive)) {
+                    if (!/^video\//.test(item?.mimeType || "")) continue;
+                    const video = resolveTrack(item);
+                    if (!video) continue;
+                    const height = normalizeResolutionHeight(item.width || 0, item.height || 0)
                         || YT_VIDEO_ITAG_HEIGHT[String(item.itag)] || 0;
-                    if (!h) continue;
+                    if (!height) continue;
                     const split = !formats.includes(item);
-                    const track = split ? (audio.find(candidate =>
-                        candidate.mimeType.split(";")[0].slice(6) === item.mimeType.split(";")[0].slice(6)) || audio[0]) : null;
+                    const container = item.mimeType.split(";")[0].slice(6);
+                    const track = split ? audio.find(candidate =>
+                        candidate.item.mimeType.split(";")[0].slice(6) === container) || audio[0] : null;
                     if (split && !track) continue;
-                    const url = resolveTrackUrl(item);
-                    const aUrl = track ? resolveTrackUrl(track) : undefined;
-                    const vSize = trackSize(item, url);
-                    const aSize = track ? trackSize(track, aUrl) : 0;
-                    items.set(url, entry(url, {
+                    const videoSize = trackSize(video);
+                    const audioSize = trackSize(track);
+                    items.set(video.url, entry(video.url, {
+                        ...video.headers,
+                        videoId,
                         id: "yt:" + item.itag,
-                        title: String(response.videoDetails.title || document.title).slice(0, 160),
-                        height: h,
+                        title: String(response.videoDetails.title || extractCleanMediaTitle()).slice(0, 160),
+                        height,
                         fps: item.fps || 0,
                         bitrate: item.bitrate || 0,
-                        size: vSize > 0 ? vSize + aSize : 0,
+                        mime: item.mimeType,
+                        size: videoSize > 0 && (!split || audioSize > 0) ? videoSize + audioSize : 0,
                         format: split ? "split" : "progressive",
-                        audioUrl: aUrl
+                        audioUrl: track?.url,
+                        audioMime: track?.item.mimeType,
+                        audioHeaders: track?.headers
                     }));
                 }
-                const bestAudio = audio[0];
-                if (bestAudio) {
-                    const url = resolveTrackUrl(bestAudio);
-                    items.set(url, entry(url, {
-                        id: "yt:audio",
+                for (const track of audio) {
+                    items.set(track.url, entry(track.url, {
+                        ...track.headers,
+                        id: "yt:" + track.item.itag,
                         format: "audio",
-                        bitrate: bestAudio.bitrate || 0,
-                        size: trackSize(bestAudio, url)
+                        mime: track.item.mimeType,
+                        bitrate: track.item.bitrate || 0,
+                        size: trackSize(track)
                     }));
                 }
             }
 
             // Fallback / supplement from intercepted googlevideo.com/videoplayback requests
             if (youtubeTracks.size > 0) {
-                let bestObsAudio = null;
+                const playerVid = youtubePlayerVideoId();
+                const observed = [];
                 for (const [itag, meta] of youtubeTracks.entries()) {
-                    if (!YT_AUDIO_ITAGS.has(String(itag))) continue;
-                    try {
-                        const au = new URL(meta.url);
-                        const signed = (au.searchParams.get("sparams") || "").split(",");
-                        if (signed.includes("range")) continue;
-                        au.searchParams.delete("range");
-                        const clen = Number(au.searchParams.get("clen")) || Number(meta.size) || 0;
-                        if (!bestObsAudio || clen > bestObsAudio.size) {
-                            bestObsAudio = { url: au.href, size: clen, meta };
-                        }
-                    } catch (_) {}
+                    const url = youtubeMediaUrl(meta.url);
+                    if (!url) continue;
+                    const query = new URL(url).searchParams;
+                    const id = query.get("id") || "";
+                    const mime = /^(video|audio)\//i.test(meta.mime || "") ? meta.mime : (query.get("mime") || meta.mime || "");
+                    observed.push({ itag, url, id, mime, meta, size: Number(query.get("clen")) || Number(meta.size) || 0 });
                 }
-                for (const [itag, meta] of youtubeTracks.entries()) {
-                    const h = YT_VIDEO_ITAG_HEIGHT[String(itag)];
-                    if (!h) continue;
-                    const existingSameItag = [...items.values()].some(it => it.id === "yt:" + itag);
-                    if (existingSameItag) continue;
-                    try {
-                        const vu = new URL(meta.url);
-                        const signed = (vu.searchParams.get("sparams") || "").split(",");
-                        if (signed.includes("range")) continue;
-                        vu.searchParams.delete("range");
-                        const vSize = Number(vu.searchParams.get("clen")) || Number(meta.size) || 0;
-                        const isProg = itag === "18" || itag === "22";
-                        if (!isProg && !bestObsAudio) continue;
-                        items.set(vu.href, entry(vu.href, {
-                            id: "yt:" + itag,
-                            title: document.title.slice(0, 160),
-                            height: h,
-                            size: vSize > 0 ? vSize + (isProg ? 0 : (bestObsAudio?.size || 0)) : 0,
-                            format: isProg ? "progressive" : "split",
-                            audioUrl: isProg ? undefined : bestObsAudio.url,
-                            referer: meta.referer || location.href,
-                            origin: meta.origin || location.origin,
-                            userAgent: meta.userAgent || navigator.userAgent,
-                            cookie: meta.cookie || document.cookie || "",
-                            authorization: meta.authorization || ""
-                        }));
-                    } catch (_) {}
+                const anyMatchesResponse = responseMediaIds.size > 0
+                    && observed.some(track => track.id && responseMediaIds.has(track.id));
+                const activeTracks = anyMatchesResponse
+                    ? observed.filter(track => !track.id || responseMediaIds.has(track.id))
+                    : ((!playerVid || playerVid === videoId) ? observed : []);
+                let activeVideoHeight = 0;
+                for (const videoEl of document.querySelectorAll("#movie_player video, video.html5-main-video, video")) {
+                    if (isPlayerShowingAd(videoEl)) continue;
+                    if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+                        activeVideoHeight = normalizeResolutionHeight(videoEl.videoWidth, videoEl.videoHeight);
+                        if (activeVideoHeight > 0) break;
+                    }
+                }
+                const audio = activeTracks.filter(track => /^audio\//i.test(track.mime) || YT_AUDIO_ITAGS.has(track.itag))
+                        .sort((a, b) => b.size - a.size);
+                const hasItag = itag => [...items.values()].some(item => item.id === "yt:" + itag);
+                for (const video of activeTracks) {
+                    if (/^audio\//i.test(video.mime) || YT_AUDIO_ITAGS.has(video.itag)) continue;
+                    const height = YT_VIDEO_ITAG_HEIGHT[video.itag] || activeVideoHeight;
+                    if (!height || hasItag(video.itag)) continue;
+                    const progressive = video.itag === "18" || video.itag === "22";
+                    const matchingAudio = audio.filter(track => !video.id || !track.id || track.id === video.id);
+                    const container = (video.mime.split(";")[0].split("/")[1] || "").toLowerCase();
+                    const track = progressive ? null : matchingAudio.find(candidate =>
+                        container && candidate.mime.split(";")[0].toLowerCase() === "audio/" + container) || matchingAudio[0];
+                    if (!progressive && !track) continue;
+                    items.set(video.url, entry(video.url, {
+                        ...youtubeTrackHeaders(video.meta),
+                        videoId,
+                        id: "yt:" + video.itag,
+                        title: extractCleanMediaTitle().slice(0, 160),
+                        height,
+                        size: video.size > 0 && (progressive || track.size > 0) ? video.size + (track?.size || 0) : 0,
+                        format: progressive ? "progressive" : "split",
+                        mime: video.mime,
+                        audioUrl: track?.url,
+                        audioMime: track?.mime,
+                        audioHeaders: track ? youtubeTrackHeaders(track.meta) : undefined
+                    }));
+                }
+                for (const track of audio) {
+                    if (hasItag(track.itag)) continue;
+                    items.set(track.url, entry(track.url, {
+                        ...youtubeTrackHeaders(track.meta),
+                        videoId,
+                        id: "yt:" + track.itag,
+                        format: "audio",
+                        mime: track.mime,
+                        size: track.size
+                    }));
                 }
             }
         } catch (_) {}
@@ -1428,7 +1753,10 @@
                 }
             }
         }
-        if (thisIsYouTube && !protectedVideo) youtubeOptions(items);
+        if (thisIsYouTube && !protectedVideo) {
+            requestPlayerFormats();
+            youtubeOptions(items);
+        }
 
         // Mark currently playing stream(s) with active = true
         if (activeInfo.playing && !protectedVideo) {
@@ -1453,11 +1781,13 @@
             }
         }
 
+        for (const url of previousMedia) items.delete(url);
         const hardcodedSubs = isHardcodedSubsSite();
         const allSubs = protectedVideo ? [] : collectedSubtitles();
         const allTorrents = window === window.top ? collectedTorrents() : [];
         const sub = hardcodedSubs ? null : bestSubtitle(allSubs);
-        const out = [...items.values()].slice(0, 35).map(item => {
+        const out = [...items.values()].sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active))
+            || (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0)).slice(0, 80).map(item => {
             if (hardcodedSubs) {
                 const cleaned = { ...item };
                 delete cleaned.subtitleUrl;
@@ -1476,19 +1806,25 @@
                 subtitleReferer: sub.referer || item.referer || "",
                 subtitleOrigin: sub.origin || item.origin || "",
                 subtitleUserAgent: sub.userAgent || item.userAgent || "",
-                subtitleCookie: sub.cookie || item.cookie || "",
-                subtitleAuthorization: sub.authorization || item.authorization || ""
+                subtitleCookie: sub.cookie || (sameOrigin(sub.url, item.url) ? item.cookie : "") || "",
+                subtitleAuthorization: sub.authorization || (sameOrigin(sub.url, item.url) ? item.authorization : "") || ""
             };
         });
         const cleanTitle = extractCleanMediaTitle();
+        if (thisIsYouTube && cleanTitle) displayedYoutubeTitle = cleanTitle;
         const topCloaked = window === window.top && isTopDocumentCloaked();
-        updateFloatingCastButton(activeInfo, out.length > 0);
+        publishedStreams = out.length > 0;
+        updateFloatingCastButton(activeInfo);
         const payload = JSON.stringify({
             frameToken,
             isTopFrame: window === window.top,
             topCloaked,
+            pageUrl: page,
+            topPageUrl: (() => { try { return window.top.location.href; } catch (_) { return parentPageUrl; } })(),
             revision: discoveryRevision,
             metaTitle: cleanTitle,
+            videoId: thisIsYouTube ? youtubeVideoId() : "",
+            visitorData: youtubeVisitorData(),
             adPlaying: adPlayingNow,
             hardcodedSubtitles: hardcodedSubs,
             audioPlaying: isAudioPlaying(),
@@ -1510,7 +1846,8 @@
     let observedVideo = null;
     let videoResizeObs = null;
     let pillDismissed = false;
-    const dismissedVideos = new WeakSet();
+    let dismissedVideos = new WeakSet();
+    let publishedStreams = false;
     const dismissedUrls = new Set();
     let pillOffsetX = 0;
     let pillOffsetY = 0;
@@ -1745,7 +2082,7 @@
         observedVideo = null;
     }
 
-    function updateFloatingCastButton(activeInfo = null, hasStreams = null) {
+    function updateFloatingCastButton(activeInfo = null) {
         if (protectedVideo || pillDismissed) {
             hideFloatingButton();
             return;
@@ -1757,13 +2094,19 @@
             hideFloatingButton();
             return;
         }
-        if (hasStreams === false && network.size === 0 && youtubeTracks.size === 0) {
-            if (!info.url || info.url.startsWith("blob:")) {
-                if (network.size === 0 && !thisIsYouTube) {
-                    hideFloatingButton();
-                    return;
-                }
+        if (thisIsYouTube) {
+            // The old video's frame can stay on screen while the player switches to the new ID.
+            const routeId = youtubeVideoId();
+            const playerId = youtubePlayerVideoId();
+            if (routeId && playerId && routeId !== playerId) {
+                hideFloatingButton();
+                return;
             }
+        }
+        const nativeReady = thisIsYouTube && nativeStreamsVideo !== "" && nativeStreamsVideo === youtubeVideoId();
+        if (!publishedStreams && !nativeReady) {
+            hideFloatingButton();
+            return;
         }
         const rect = el.getBoundingClientRect();
         const vw = window.innerWidth || document.documentElement.clientWidth || 0;
@@ -1834,8 +2177,8 @@
                             referer: parent.referer,
                             origin: parent.origin,
                             userAgent: parent.userAgent,
-                            cookie: parent.cookie,
-                            authorization: parent.authorization
+                            cookie: sameOrigin(url, subAbs) ? parent.cookie : "",
+                            authorization: sameOrigin(url, subAbs) ? parent.authorization : ""
                         });
                     } catch (_) {}
                 }
@@ -1903,15 +2246,33 @@
     }
 
     browser.runtime.onMessage.addListener(message => {
+        if (message && message.action === "historyChanged") {
+            noteNavigation();
+            return;
+        }
         reset();
         if (!message) return;
+        if (message.action === "parentPage" && window !== window.top) {
+            if (message.topPageUrl !== parentPageUrl) {
+                if (parentPageUrl || message.changed) invalidatePageMedia();
+                parentPageUrl = message.topPageUrl;
+                publish(true);
+            }
+            return;
+        }
         if (thisIsYouTube && !protectedVideo && typeof message.youtubeTrack === "string") {
             try {
+                const routeId = youtubeVideoId();
+                const playerId = youtubePlayerVideoId();
+                if (routeId && playerId && routeId !== playerId) return;
                 const observed = new URL(message.youtubeTrack);
                 const itag = observed.searchParams.get("itag");
                 if (itag) {
+                    youtubeTracks.delete(itag);
                     youtubeTracks.set(itag, {
-                        url: observed.href,
+                        url: message.youtubeTrack,
+                        visitorId: message.visitorId || "",
+                        mime: message.mime || "",
                         size: Number(message.size) || 0,
                         referer: message.referer || "",
                         origin: message.origin || "",
@@ -1959,7 +2320,8 @@
         const mime = message.mime || "";
         const fname = message.filename || "";
         const format = /mpegurl/i.test(mime) || /\.m3u8$/i.test(url.pathname) || /\.m3u8$/i.test(fname) ? "hls"
-            : /dash\+xml/i.test(mime) || /\.mpd$/i.test(url.pathname) || /\.mpd$/i.test(fname) ? "dash" : "progressive";
+            : /dash\+xml/i.test(mime) || /\.mpd$/i.test(url.pathname) || /\.mpd$/i.test(fname) ? "dash"
+            : /^audio\//i.test(mime) ? "audio" : "progressive";
         const existing = network.get(url.href);
         const h = existing?.height || inferHeightFromUrl(url.href) || inferHeightFromUrl(fname);
         const resolvedRef = message.referer || existing?.referer || location.href;
@@ -1976,9 +2338,10 @@
             referer: resolvedRef,
             origin: resolvedOrigin,
             userAgent: message.userAgent || existing?.userAgent || navigator.userAgent,
-            cookie: message.cookie || existing?.cookie || document.cookie || "",
+            cookie: message.cookie ?? existing?.cookie ?? pageCookieFor(url.href),
             authorization: message.authorization || existing?.authorization || ""
         });
+        previousMedia.delete(url.href);
         network.set(url.href, item);
         if (format === "hls") readHls(url.href, false, item);
         publish();
@@ -2019,13 +2382,25 @@
     window.addEventListener("scroll", () => updateFloatingCastButton(), { passive: true, capture: true });
     window.addEventListener("resize", () => updateFloatingCastButton(), { passive: true });
     document.addEventListener("fullscreenchange", () => updateFloatingCastButton(), true);
-    for (const navEvent of ["yt-navigate-finish", "popstate", "hashchange"]) {
-        window.addEventListener(navEvent, () => {
+    for (const navEvent of ["yt-navigate-start", "state-navigatestart", "yt-navigate-finish", "state-navigatefinish",
+            "yt-page-data-updated", "popstate", "hashchange"]) {
+        const onNavigate = () => {
             syncPageZoomNow();
-            reset();
+            if (navEvent === "yt-navigate-start" || navEvent === "state-navigatestart") {
+                // The route is about to change: never keep the previous video's pill on screen.
+                publishedStreams = false;
+                nativeStreamsVideo = "";
+                hideFloatingButton();
+                return;
+            }
+            noteNavigation();
             publish(true);
-        }, true);
+        };
+        window.addEventListener(navEvent, onNavigate, true);
+        document.addEventListener(navEvent, onNavigate, true);
     }
+    // Some YouTube builds navigate through a captured history reference; a cheap URL/video-ID check catches them.
+    const navTimer = thisIsYouTube ? setInterval(noteNavigation, 250) : 0;
     window.addEventListener("pageshow", () => {
         if (!port && window === window.top) connectNative();
         syncPageZoomNow();
@@ -2049,6 +2424,7 @@
     window.addEventListener("pagehide", event => {
         if (!event.persisted) {
             clearInterval(timer);
+            clearInterval(navTimer);
             hideFloatingButton();
             try { hlsAbort.abort(); } catch (_) {}
             try {

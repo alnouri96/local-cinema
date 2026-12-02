@@ -46,6 +46,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
     private HorizontalScrollView episodeScroll,seasonPostersScroll;
     private final TreeMap<Integer,List<Episode>> data=new TreeMap<>();
     private final ExecutorService io=Executors.newFixedThreadPool(2);private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private CinemaSubtitleHubDialog.Builder openSubtitleHubControls;
     private long onlineId;private int imageGeneration;private final Map<Integer,ImageView> episodeImages=new HashMap<>();
     private final Map<Integer,ImageView> seasonPosterImages=new HashMap<>();private final Map<Integer,Uri> seasonStills=new HashMap<>();
     private record SeasonScore(double rating,int votes) {}
@@ -269,6 +270,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
                     try (SubtitleStorage storage = new SubtitleStorage(this)) {
                         storage.bind(ep.getFileUri(), subUri);
                         handler.post(() -> {
+                            if (openSubtitleHubControls != null) openSubtitleHubControls.refreshTrackRows();
                             if (!isDestroyed()) Toast.makeText(this,
                                     getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback),
                                     Toast.LENGTH_SHORT).show();
@@ -382,6 +384,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
     }
 
     private void subtitleMenu(View anchor){
+        if (openSubtitleHubControls != null) return;
         Episode episode = currentEpisode();
         if (episode == null) return;
         int savedChoice = episode.getFileUri() != null ? CinemaTrackChoices.embedded(this, episode.getFileUri()) : -2;
@@ -392,9 +395,12 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
             case -1 -> CinemaSubtitleHubDialog.MODE_OFF;
             default -> CinemaSubtitleHubDialog.MODE_CUSTOM_TRACK;
         };
-        CinemaSubtitleHubDialog.create(this)
+        var hub = CinemaSubtitleHubDialog.create(this)
                 .title(label(this, "مركز الترجمة · ", "Subtitle Hub · ")
                         + String.format(java.util.Locale.US, "S%02dE%02d", episode.getSeasonNumber(), episode.getEpisodeNumber()))
+                .activeSubtitleInfo(
+                        () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, episode.getFileUri(), episode.getMetadata(), false),
+                        () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, episode.getFileUri(), episode.getMetadata(), true))
                 .subtitleMode(activeMode,
                         () -> {
                             CinemaSubtitleHubDialog.saveCentralMode(this,
@@ -453,8 +459,9 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
                     SubtitleSources.search(this, episode, posterShow, null, knownImdb, onlineId, -1);
                 })
                 .onPickMovieSource(() -> startActivityForResult(
-                        CinemaFileBrowserActivity.subtitlePickerIntent(this, episode.getFileUri(), false), 914))
-                .show();
+                        CinemaFileBrowserActivity.subtitlePickerIntent(this, episode.getFileUri(), false), 914));
+        openSubtitleHubControls = hub;
+        hub.show().setOnDismissListener(dialog -> openSubtitleHubControls = null);
     }
 
     private void moreMenu(View anchor){

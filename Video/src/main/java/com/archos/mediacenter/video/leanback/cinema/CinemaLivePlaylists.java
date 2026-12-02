@@ -99,11 +99,15 @@ final class CinemaLivePlaylists {
     static IraqSnapshot cachedIraq(Context context) {
         var cache = iraqCache(context);
         var channels = new ArrayList<Channel>();
+        boolean legacyCache = false;
         try {
             var entries = new JSONArray(cache.getString("channels", "[]"));
             for (int i = 0; i < entries.length(); i++) {
                 var row = entries.getJSONArray(i);
-                channels.add(new Channel(row.getString(0), row.getString(1), "IQ",
+                legacyCache |= row.length() < 9;
+                var country = row.optString(8, "");
+                if (!LiveTvPreferences.parseCountryCodes(country).contains("IQ")) continue;
+                channels.add(new Channel(row.getString(0), row.getString(1), country,
                         row.getString(2), row.getString(3), row.getBoolean(4), row.getString(5),
                         row.getString(6), row.getString(7)));
             }
@@ -111,20 +115,22 @@ final class CinemaLivePlaylists {
             channels.clear();
         }
         return new IraqSnapshot(List.copyOf(channels), channels.isEmpty() ? 0 : cache.getLong("updated", 0),
-                cache.getLong("attempted", 0), cache.getBoolean("failed", false));
+                legacyCache && channels.isEmpty() ? 0 : cache.getLong("attempted", 0), cache.getBoolean("failed", false));
     }
 
-    static IraqSnapshot refreshIraq(Context context) {
+    static IraqSnapshot refreshIraq(Context context, boolean forceRefresh) {
         var cache = iraqCache(context);
         long attempted = System.currentTimeMillis();
         try {
             var loaded = load(new Source(context.getString(
-                    com.archos.mediacenter.video.R.string.addon_live_iraq_source), IRAQ_SOURCE_URL, true, "IQ"));
+                    com.archos.mediacenter.video.R.string.addon_live_iraq_source), IRAQ_SOURCE_URL, true, "IQ"), forceRefresh);
+            loaded = loaded.stream().filter(channel -> LiveTvPreferences.parseCountryCodes(channel.country()).contains("IQ")).toList();
             if (!loaded.isEmpty() && loaded.stream().noneMatch(channel -> IRAQ_SOURCE_URL.equals(channel.url()))) {
                 var entries = new JSONArray();
                 for (var channel : loaded) {
                     entries.put(new JSONArray(List.of(channel.title(), channel.group(), channel.logo(), channel.url(),
-                            channel.hls(), channel.userAgent(), channel.referer(), channel.favoriteKey())));
+                            channel.hls(), channel.userAgent(), channel.referer(), channel.favoriteKey(),
+                            channel.country())));
                 }
                 cache.edit().putString("channels", entries.toString()).putLong("updated", System.currentTimeMillis())
                         .putLong("attempted", attempted).putBoolean("failed", false).apply();
@@ -229,13 +235,15 @@ final class CinemaLivePlaylists {
     }
 
     private static String countryUrl(String code) {
-        return IPTV_ORG + "countries/" + code.toLowerCase(Locale.ROOT) + ".m3u";
+        return IPTV_ORG + "countries/" + countryPlaylistSlug(code) + ".m3u";
     }
 
     private static String nexonicCountryUrl(String code) {
-        String lower = code.toLowerCase(Locale.ROOT);
-        if ("gb".equals(lower)) lower = "uk";
-        return NEXONIC_BASE + lower + ".m3u";
+        return NEXONIC_BASE + countryPlaylistSlug(code) + ".m3u";
+    }
+
+    private static String countryPlaylistSlug(String code) {
+        return "GB".equalsIgnoreCase(code) ? "uk" : code.toLowerCase(Locale.ROOT);
     }
 
     static boolean builtIn(Context context, String url) {
@@ -263,13 +271,22 @@ final class CinemaLivePlaylists {
                 .build().toString();
     }
 
-    private static HttpURLConnection openPlaylistConnection(String initialUrl) throws IOException {
+    private static HttpURLConnection openPlaylistConnection(String initialUrl, boolean forceRefresh) throws IOException {
         String current = initialUrl;
         for (int hop = 0; hop < 6; hop++) {
-            var conn = (HttpURLConnection) java.net.URL.class.cast(new java.net.URL(current)).openConnection();
+            var url = new java.net.URL(current);
+            if (!"https".equalsIgnoreCase(url.getProtocol()) && !"http".equalsIgnoreCase(url.getProtocol())) {
+                throw new IOException("Unsupported playlist redirect");
+            }
+            var conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
             conn.setInstanceFollowRedirects(false);
+            if (forceRefresh) {
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
+                conn.setRequestProperty("Pragma", "no-cache");
+            }
             conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
             conn.setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/x-mpegurl, */*");
@@ -287,7 +304,11 @@ final class CinemaLivePlaylists {
     }
 
     static List<Channel> load(Source source) throws IOException {
-        var connection = openPlaylistConnection(source.url());
+        return load(source, false);
+    }
+
+    static List<Channel> load(Source source, boolean forceRefresh) throws IOException {
+        var connection = openPlaylistConnection(source.url(), forceRefresh);
         long deadline = android.os.SystemClock.elapsedRealtime() + 18_000;
         try (var reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
             String header = reader.readLine();
@@ -403,15 +424,7 @@ final class CinemaLivePlaylists {
         }
         int comma = metadata.indexOf(',', nameStart);
         if (comma >= 0 && !metadata.substring(comma + 1).isBlank()) title = metadata.substring(comma + 1).trim();
-        if (country.isBlank()) {
-            String channelId = id.split("@", 2)[0];
-            int dot = channelId.lastIndexOf('.');
-            if (dot >= 0) country = channelId.substring(dot + 1);
-        }
-        if (country.isBlank() && fallbackCountry != null && !fallbackCountry.isBlank()) {
-            country = fallbackCountry;
-        }
-        country = country.trim().toUpperCase(Locale.ROOT);
+        country = channelCountryCodes(country, id, fallbackCountry);
         boolean hls = Uri.parse(url).getPath() != null
                 && Uri.parse(url).getPath().toLowerCase(Locale.ROOT).endsWith(".m3u8");
         String cleanUa = headerValue(userAgent);
@@ -419,6 +432,18 @@ final class CinemaLivePlaylists {
         return new Channel(title, group, country, logo, url, hls, cleanUa, cleanRef,
                 LiveChannelFavorites.key(id, url),
                 extraHeaders.isEmpty() ? java.util.Map.of() : java.util.Map.copyOf(extraHeaders));
+    }
+
+    static String channelCountryCodes(String explicitCodes, String id, String sourceCountry) {
+        if (explicitCodes != null && !explicitCodes.isBlank()) {
+            return String.join(",", LiveTvPreferences.parseCountryCodes(
+                    explicitCodes.toUpperCase(Locale.ROOT).replaceAll("\\bUK\\b", "GB")));
+        }
+        String channelId = id == null ? "" : id.split("@", 2)[0];
+        int dot = channelId.lastIndexOf('.');
+        String suffix = dot < 0 ? "" : channelId.substring(dot + 1);
+        var idCodes = LiveTvPreferences.parseCountryCodes("UK".equalsIgnoreCase(suffix) ? "GB" : suffix);
+        return String.join(",", idCodes.isEmpty() ? LiveTvPreferences.parseCountryCodes(sourceCountry) : idCodes);
     }
 
     private static String headerValue(String value) {

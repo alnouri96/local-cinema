@@ -6,7 +6,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This procedure covers Android builds, A
 
 - **Official Repository:** `alnouri96/local-cinema` (`main`) holds both Android source code, Git tags, and public GitHub Release APKs (`LocalCinema-TV-<tag>.apk`, `LocalCinema-Manager-Phone-<tag>.apk`, `checksums.txt`).
 - **OTA Channel:** `https://meedx.pages.dev/api/v2/version.json` (allowlist strictly restricted to `github.com/alnouri96/local-cinema` and `meedx.pages.dev`).
-- **Current stable release** · `v1.0.1` (`versionCode = 21`). The first stable release was `v1.0.0` (`versionCode = 20`).
+- See [HANDOFF.md](../HANDOFF.md) for the current published release. The first stable release was `v1.0.0` (`versionCode = 20`).
 - `CHANGELOG.md` holds the bilingual stable release history. `version.json` holds the current distribution metadata.
 - `releases/v<version>/checksums.txt` identifies the exact published files. Keep the release signing certificate and Android package IDs stable.
 
@@ -30,6 +30,12 @@ java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapp
 ~~~
 
    The script checks package names, ABIs (`armeabi-v7a` for TV, `arm64-v8a` for Phone), version code/name, signer certificate continuity, and `python script/audit-provider-keys.py` (`PASS`), writing the staged APKs and `checksums.txt` to `releases/v<version>/`.
+
+   To stage a prebuilt pair that already uses the canonical APK filenames, pass its directory with `-InputDirectory`. If the working `version.json` already describes the incoming release, pass the previous published tag or commit with `-PublishedRef`. The previous release APKs must be present under `releases/<published-tag>/`.
+
+~~~powershell
+.\script\stage-clean-release.ps1 -Version <version> -ForRelease -InputDirectory <apk-directory> -PublishedRef <published-tag-or-commit>
+~~~
 
 ## Verify both devices via ADB
 

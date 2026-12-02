@@ -9,8 +9,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import androidx.preference.PreferenceManager;
-
 import com.archos.mediacenter.video.R;
 import com.meedx.providers.UnifiedSubtitleConfig;
 
@@ -39,27 +37,21 @@ public final class CinemaLanguagePreferences {
     private CinemaLanguagePreferences() {}
 
     public static String primarySubtitleLanguage(Context context) {
-        CinemaSubtitleSyncBridge.ensureBootstrapped(context);
         return UnifiedSubtitleConfig.primaryLanguage(context);
     }
 
     public static String secondarySubtitleLanguage(Context context) {
-        CinemaSubtitleSyncBridge.ensureBootstrapped(context);
         return UnifiedSubtitleConfig.secondaryLanguage(context);
     }
 
     public static void setPrimarySubtitleLanguage(Context context, String lang) {
         String safe = (lang == null || lang.isBlank()) ? "arabic" : lang.trim();
-        PreferenceManager.getDefaultSharedPreferences(context)
-                .edit().putString(KEY_PRIMARY_SUB, safe).apply();
         UnifiedSubtitleConfig.setPrimaryLanguage(context, safe);
         CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(context);
     }
 
     public static void setSecondarySubtitleLanguage(Context context, String lang) {
         String safe = lang == null ? "" : lang.trim();
-        PreferenceManager.getDefaultSharedPreferences(context)
-                .edit().putString(KEY_SECONDARY_SUB, safe).apply();
         UnifiedSubtitleConfig.setSecondaryLanguage(context, safe);
         CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(context);
     }

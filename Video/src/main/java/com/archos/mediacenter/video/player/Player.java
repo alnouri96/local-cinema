@@ -30,6 +30,7 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import androidx.preference.PreferenceManager;
 
 import android.view.Display;
@@ -44,10 +45,12 @@ import android.view.WindowManager.LayoutParams;
 import com.archos.filecorelibrary.FileUtils;
 import com.archos.mediacenter.video.CustomApplication;
 import com.archos.mediacenter.video.R;
+import com.archos.mediacenter.video.leanback.cinema.CinemaPcmOutput;
 import com.archos.mediacenter.video.utils.CodecDiscovery;
 import com.archos.mediacenter.video.utils.VideoMetadata;
 import com.archos.mediacenter.video.utils.VideoPreferencesCommon;
 import com.archos.medialib.IMediaPlayer;
+import com.archos.medialib.LibAvos;
 import com.archos.medialib.MediaFactory;
 import com.archos.medialib.MediaMetadata;
 import com.archos.medialib.Subtitle;
@@ -191,6 +194,7 @@ public class Player implements IPlayerControl,
                 if (mPlayerListener != null) {
                     mPlayerListener.onPrepared();
                 }
+                mRecoveringSurface = false;
             }
         }
     };
@@ -254,14 +258,21 @@ public class Player implements IPlayerControl,
         }
     };
 
-    private boolean hasBeenSet;
-    private SurfaceController mOldSurfaceController;
     private boolean mForceSoftwareDecoding;
+    private boolean mRequireNativeAudio;
+    private boolean mRecoverWithStereo;
+
+    void requireNativeAudio(boolean stereo) {
+        mRequireNativeAudio = true;
+        mRecoverWithStereo = stereo;
+    }
     private int mLastExistState = -1;
 
 
     private int mSubtitleDelayMs;
-    private int mSubtitleTimingTrack = -1;
+    private int mOpenGeneration;
+    private boolean mScreenOff;
+    private boolean mRecoveringSurface;
     private boolean mSubtitleTimelineAligned = true;
     private float mSubtitlePlaybackSpeed = 1f;
 
@@ -295,8 +306,6 @@ public class Player implements IPlayerControl,
             if (log.isDebugEnabled()) log.debug("onPrepared: subtitleTrack={}", mSubtitleTrack);
             if (mSubtitleTrack != -1)
                 mMediaPlayer.setSubtitleTrack(mSubtitleTrack);
-            if (mSubtitleDelayMs != 0)
-                mMediaPlayer.setSubtitleDelay(mSubtitleDelayMs);
             if (mSubtitleRatioN != -1 && mSubtitleRatioD != -1)
                 mMediaPlayer.setSubtitleRatio(mSubtitleRatioN, mSubtitleRatioD);
             if ((mAudioFilter != 0) || (mNightModeOn != 0))
@@ -381,14 +390,17 @@ public class Player implements IPlayerControl,
     public void setSurfaceController(SurfaceController surfaceController){
         if(surfaceController == mSurfaceController)
             return;
-        mOldSurfaceController = mSurfaceController;
-        mSurfaceController = surfaceController;
+        if (mSurfaceController != null) mSurfaceController.clearSurfaceCallbacks(this);
         Uri currentUri = mUri;
         stopPlayback();
+        mSurfaceHolder = null;
+        mVideoTexture = null;
+        mSurfaceController = surfaceController;
         mUri = currentUri;
         if (mSurfaceController != null) {
             mSurfaceController.setTextureCallback(this);
             mSurfaceController.setSurfaceCallback(this);
+            mSurfaceHolder = mSurfaceController.validSurfaceHolder();
         }
     }
     private void setGLSupportEnabled(boolean enable) {
@@ -429,9 +441,17 @@ public class Player implements IPlayerControl,
     }
 
     public void setVideoURI(Uri uri, Map<String, String> extraMap) {
+        setVideoURI(uri, extraMap, 0);
+    }
+
+    public void setVideoURI(Uri uri, Map<String, String> extraMap, int subtitleDelayMs) {
+        if (Looper.myLooper() != mHandler.getLooper()) {
+            mHandler.post(() -> setVideoURI(uri, extraMap, subtitleDelayMs));
+            return;
+        }
+        release();
         reset();
-        mSubtitleDelayMs = 0;
-        mSubtitleTimingTrack = -1;
+        mSubtitleDelayMs = subtitleDelayMs;
         mSubtitleTimelineAligned = true;
         mSubtitlePlaybackSpeed = 1f;
         mUri = uri;
@@ -461,6 +481,8 @@ public class Player implements IPlayerControl,
     synchronized public void stopPlayback() {
         // TODO used to have if (PlayerService.sPlayerService != null) PlayerService.sPlayerService.saveVideoStateIfReady();
         if (log.isDebugEnabled()) log.debug("stopPlayback");
+        mOpenGeneration++;
+        mRecoveringSurface = false;
         restoreCinemaDisplay();
         mHandler.removeCallbacks(mPreparedAsync);
         stayAwake(false);
@@ -474,24 +496,12 @@ public class Player implements IPlayerControl,
             } catch (IllegalStateException e) {
                 // not critical
             }
-            if (mSurfaceController != null)
-                mSurfaceController.setMediaPlayer(null);
-            mMediaPlayer.stop();
-            mMediaPlayer.release();
-            mMediaPlayer = null;
-            mUri = null;
-            mCurrentState = STATE_IDLE;
-            mTargetState  = STATE_IDLE;
-
-            // Abandone the audio focus
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (mAudioFocusRequest != null) mAudioManager.abandonAudioFocusRequest(mAudioFocusRequest);
-                mAudioFocusRequest = null;
-            } else {
-                mAudioManager.requestAudioFocus(afChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-            }
-
+            release();
         }
+        abandonPlaybackAudioFocus();
+        mUri = null;
+        mCurrentState = STATE_IDLE;
+        mTargetState = STATE_IDLE;
         mResumeCtx.reset();
     }
 
@@ -515,66 +525,141 @@ public class Player implements IPlayerControl,
     };
 
     public void openVideo() {
-        if (mUri == null || (mSurfaceHolder == null && mVideoTexture == null)) {
-            // not ready for playback just yet, will try again later
+        if (Looper.myLooper() != mHandler.getLooper()) {
+            mHandler.post(this::openVideo);
+            return;
+        }
+        if (mScreenOff || mUri == null || mCurrentState == STATE_PREPARING
+                || (mVideoTexture == null && (mSurfaceHolder == null || !mSurfaceHolder.getSurface().isValid()))) {
             return;
         }
 
-        boolean isDoViDisabled = PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean(VideoPreferencesCommon.KEY_DISABLE_DOLBY_VISION, false);
-        CodecDiscovery.disableDoVi(isDoViDisabled); // could be an autoswitch based on HDR DoVi screen capability
-
-        // we shouldn't clear the target state, because somebody might have
-        // called start() previously
-        log.info("openVideo: " + mUri);
-        release(false);
-        if (mStopPosition != -1) {
+        boolean disableDoVi = PreferenceManager.getDefaultSharedPreferences(mContext)
+                .getBoolean(VideoPreferencesCommon.KEY_DISABLE_DOLBY_VISION, false);
+        CodecDiscovery.disableDoVi(disableDoVi);
+        release();
+        if (mStopPosition >= 0) {
             mResumeCtx.setSeek(mStopPosition);
             mStopPosition = -1;
         }
+        final int generation = ++mOpenGeneration;
+        final Uri uri = mUri;
+        final Map<String, String> headers = mExtraMap;
+        mCurrentState = STATE_PREPARING;
         new Thread(() -> {
+            IMediaPlayer opened = null;
             try {
-                mMediaPlayer = MediaFactory.createPlayer(mContext, mForceSoftwareDecoding);
-                mMediaPlayer.setOnPreparedListener(this);
-                mMediaPlayer.setOnCompletionListener(this);
-                mMediaPlayer.setOnInfoListener(this);
-                mMediaPlayer.setOnErrorListener(this);
-                mMediaPlayer.setOnBufferingUpdateListener(this);
-                mMediaPlayer.setOnRelativePositionUpdateListener(this);
-                mMediaPlayer.setOnSeekCompleteListener(this);
-                mMediaPlayer.setOnVideoSizeChangedListener(this);
-                mMediaPlayer.setOnSubtitleListener(this);
-                mDuration = -1;
-                if (mExtraMap != null)
-                    mMediaPlayer.setDataSource(mContext, mUri, mExtraMap);
-                else
-                    mMediaPlayer.setDataSource(mContext, mUri);
-                if (mSurfaceHolder != null) {
-                    if (log.isDebugEnabled()) log.debug("openVideo: setDisplay based on SurfaceHolder");
-                    mMediaPlayer.setDisplay(mSurfaceHolder);
-                    hasBeenSet=true;
+                // The legacy Android-only preference would otherwise reopen the failed platform decoder.
+                var prefs = PreferenceManager.getDefaultSharedPreferences(mContext);
+                boolean androidOnly = "-1".equals(prefs.getString(VideoPreferencesCommon.KEY_DEC_CHOICE, null));
+                boolean overrideAndroid = mRequireNativeAudio && androidOnly;
+                if (LibAvos.isAvailable() && (mRequireNativeAudio || !androidOnly)) {
+                    if (mRecoverWithStereo) LibAvos.setMaxPcmChannels(2);
+                    else CinemaPcmOutput.prepareNativeSource(mContext, uri, headers);
                 }
-                else if (mVideoTexture != null) {
-                    if (log.isDebugEnabled()) log.debug("openVideo: setSurface based on SurfaceTexture");
-                    Surface surface = new Surface(mVideoTexture);
-                    mMediaPlayer.setSurface(surface);
+                opened = MediaFactory.createPlayer(mContext, mForceSoftwareDecoding || overrideAndroid);
+                if (overrideAndroid && opened.getType() == IMediaPlayer.TYPE_AVOS
+                        && !prefs.getBoolean(VideoPreferencesCommon.KEY_FORCE_SW, false)) {
+                    LibAvos.setDecoder(LibAvos.MP_DECODER_ANY);
+                }
+                if (headers == null) opened.setDataSource(mContext, uri);
+                else opened.setDataSource(mContext, uri, headers);
+                final IMediaPlayer ready = opened;
+                mHandler.post(() -> prepareOpenedPlayer(ready, generation));
+            } catch (IOException | RuntimeException error) {
+                if (opened != null) opened.release();
+                mHandler.post(() -> {
+                    if (generation == mOpenGeneration) {
+                        log.warn("Could not open the playback source", error);
+                        onError(null, IMediaPlayer.MEDIA_ERROR_UNKNOWN, 0, null);
+                    }
+                });
+            }
+        }, "CinemaVideoOpen").start();
+    }
+
+    private void prepareOpenedPlayer(IMediaPlayer opened, int generation) {
+        if (generation != mOpenGeneration) {
+            opened.release();
+            return;
+        }
+        mMediaPlayer = opened;
+        try {
+            opened.setOnPreparedListener(this);
+            opened.setOnCompletionListener(this);
+            opened.setOnInfoListener(this);
+            opened.setOnErrorListener(this);
+            opened.setOnBufferingUpdateListener(this);
+            opened.setOnRelativePositionUpdateListener(this);
+            opened.setOnSeekCompleteListener(this);
+            opened.setOnVideoSizeChangedListener(this);
+            opened.setOnSubtitleListener(this);
+            mDuration = -1;
+            if (mSurfaceHolder != null && mSurfaceHolder.getSurface().isValid()) {
+                opened.setDisplay(mSurfaceHolder);
+            } else if (mVideoTexture != null) {
+                Surface surface = new Surface(mVideoTexture);
+                try {
+                    opened.setSurface(surface);
+                } finally {
                     surface.release();
                 }
-
-                mMediaPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
-                mMediaPlayer.setScreenOnWhilePlaying(true);
-                if (mResumeCtx.getSeek() != -1 && !mSurfaceController.supportOpenGLVideoEffect()) {
-                    if (mMediaPlayer.setStartTime(mResumeCtx.getSeek()))
-                        mResumeCtx.setSeek(-1);
-                }
-                mMediaPlayer.prepareAsync();
-                // we don't set the target state here either, but preserve the
-                // target state that was there before.
-                mCurrentState = STATE_PREPARING;
-            } catch (NullPointerException | IOException | IllegalArgumentException | IllegalStateException ex) {
-                onError(mMediaPlayer, IMediaPlayer.MEDIA_ERROR_UNKNOWN, 0, null);
-                return;
             }
-        }).start();
+            opened.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            opened.setScreenOnWhilePlaying(true);
+            if (!mRecoveringSurface && mResumeCtx.getSeek() != -1
+                    && !mSurfaceController.supportOpenGLVideoEffect()
+                    && opened.setStartTime(mResumeCtx.getSeek())) {
+                mResumeCtx.setSeek(-1);
+            }
+            opened.prepareAsync();
+        } catch (RuntimeException error) {
+            log.warn("Could not prepare playback", error);
+            onError(opened, IMediaPlayer.MEDIA_ERROR_UNKNOWN, 0, null);
+        }
+    }
+
+    public void setScreenOff(boolean screenOff) {
+        if (mScreenOff == screenOff) return;
+        mScreenOff = screenOff;
+        if (screenOff) {
+            suspendSurface();
+            restoreCinemaDisplay();
+        } else if (mMediaPlayer == null && mCurrentState != STATE_PREPARING) {
+            openVideo();
+        }
+    }
+
+    boolean isRecoveringSurface() {
+        return mRecoveringSurface;
+    }
+
+    private void suspendSurface() {
+        if (mUri == null || (mRecoveringSurface && mMediaPlayer == null && mCurrentState != STATE_PREPARING)) return;
+        mRecoveringSurface = true;
+        if (isInPlaybackState()) {
+            pause(PlayerController.STATE_OTHER);
+            mStopPosition = getCurrentPosition();
+        } else if (mResumeCtx.getSeek() >= 0) {
+            mStopPosition = mResumeCtx.getSeek();
+        }
+        mHandler.removeCallbacks(mPreparedAsync);
+        mHandler.removeCallbacks(mRefreshRateCheckerAsync);
+        mOpenGeneration++;
+        if (mMediaPlayer != null) {
+            try {
+                if (mVideoTexture == null) mMediaPlayer.setDisplay(null);
+                else mMediaPlayer.setSurface(null);
+            } catch (RuntimeException error) {
+                log.debug("Could not detach the playback surface before release", error);
+            }
+        }
+        release();
+        mCurrentState = STATE_IDLE;
+        mIsBusy = false;
+        if (mEffectRenderer != null) mEffectRenderer.pause();
+        abandonPlaybackAudioFocus();
+        stayAwake(false);
     }
 
     /*
@@ -619,8 +704,8 @@ public class Player implements IPlayerControl,
     }
 
     public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+        suspendSurface();
         mVideoTexture = null;
-        stopPlayback();
         if(mContext instanceof PlayerActivity)
             ((PlayerActivity) mContext).setUIExternalSurface(null);
         if(mContext instanceof FloatingPlayerService)
@@ -674,27 +759,37 @@ public class Player implements IPlayerControl,
 
     public void surfaceDestroyed(SurfaceHolder holder)
     {
-        // after we return from this we can't use the surface any more
+        if (holder != mSurfaceHolder) return;
+        suspendSurface();
+        if (cinemaRateSurface == holder.getSurface()) cinemaRateSurface = null;
         mSurfaceHolder = null;
         mSurfaceWidth = 0;
         mSurfaceHeight = 0;
-        stopPlayback();
     }
 
     /*
      * release the media player in any state
      */
-    private void release(boolean cleartargetstate) {
+    private void release() {
         if (mMediaPlayer != null) {
+            IMediaPlayer old = mMediaPlayer;
+            mMediaPlayer = null;
             if (mSurfaceController != null)
                 mSurfaceController.setMediaPlayer(null);
-            mMediaPlayer.reset();
-            mMediaPlayer.release();
-            mMediaPlayer = null;
+            old.release();
             mCurrentState = STATE_IDLE;
-            if (cleartargetstate) {
-                mTargetState  = STATE_IDLE;
+        }
+    }
+
+    private void abandonPlaybackAudioFocus() {
+        mIsStoppedByFocusLost = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (mAudioFocusRequest != null) {
+                mAudioManager.abandonAudioFocusRequest(mAudioFocusRequest);
+                mAudioFocusRequest = null;
             }
+        } else {
+            mAudioManager.abandonAudioFocus(afChangeListener);
         }
     }
 
@@ -718,6 +813,7 @@ public class Player implements IPlayerControl,
     
     public void start(int state) {
         if (log.isDebugEnabled()) log.debug("start");
+        if (mScreenOff) return;
 
         mIsStoppedByFocusLost = false;
         stayAwake(true);
@@ -900,9 +996,8 @@ public class Player implements IPlayerControl,
         } else {
             mResumeCtx.setSubtitleTrack(stream);
         }
-        if (mSubtitleTimingTrack != stream) {
-            mSubtitleTimingTrack = stream;
-            if (mSubtitleDelayMs != 0) setSubtitleDelay(0);
+        if (mSubtitleDelayMs != 0 && isInPlaybackState()) {
+            mMediaPlayer.setSubtitleDelay(mSubtitleDelayMs);
         }
         return true;
     }
@@ -998,6 +1093,9 @@ public class Player implements IPlayerControl,
     public boolean setAudioTrack(int stream) {
         if (log.isDebugEnabled()) log.debug("setAudioTrack: select stream {}", stream);
         if (isInPlaybackState()) {
+            if (!mRecoverWithStereo && getType() == IMediaPlayer.TYPE_AVOS && stream >= 0 && stream < mVideoMetadata.getAudioTrackNb()) {
+                CinemaPcmOutput.prepareNativeTrack(mVideoMetadata.getAudioTrack(stream));
+            }
             return mMediaPlayer.setAudioTrack(stream);
         } else {
             mResumeCtx.setAudioTrack(stream);
@@ -1052,7 +1150,9 @@ public class Player implements IPlayerControl,
 
     /* IMediaPlayer.Listener */
     public void onPrepared(IMediaPlayer mp) {
+        if (mp != mMediaPlayer) return;
         mCurrentState = STATE_PREPARED;
+        if (mSubtitleDelayMs != 0) mp.setSubtitleDelay(mSubtitleDelayMs);
         if (mSurfaceController != null)
             mSurfaceController.setMediaPlayer(mMediaPlayer);
 
@@ -1281,6 +1381,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onCompletion(IMediaPlayer mp) {
+        if (mp != mMediaPlayer) return;
         mCurrentState = STATE_PLAYBACK_COMPLETED;
         mTargetState = STATE_PLAYBACK_COMPLETED;
         stayAwake(false);
@@ -1296,6 +1397,7 @@ public class Player implements IPlayerControl,
     }
     public double getVideoAspect() { return mVideoAspect; }
     public void onVideoSizeChanged(IMediaPlayer mp, int width, int height) {
+        if (mp != mMediaPlayer) return;
         mVideoWidth = width;
         mVideoHeight = height;
         if (log.isDebugEnabled()) log.debug("CONFIG OnVideoSizeChanged: {}x{}", mVideoWidth, mVideoHeight);
@@ -1305,6 +1407,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onVideoAspectChanged(IMediaPlayer mp, double aspect) {
+        if (mp != mMediaPlayer) return;
         mVideoAspect = aspect;
         if (log.isDebugEnabled()) log.debug("CONFIG OnVideoAspectChanged: {}", mVideoAspect);
         mSurfaceController.setVideoSize(mVideoWidth, mVideoHeight, mVideoAspect);
@@ -1313,6 +1416,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onSeekComplete(IMediaPlayer mp) {
+        if (mp != mMediaPlayer) return;
         if (log.isDebugEnabled()) log.debug("onSeekComplete");
         if (mPlayerListener != null) {
             mPlayerListener.onSeekComplete();
@@ -1320,6 +1424,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onAllSeekComplete(IMediaPlayer mp) {
+        if (mp != mMediaPlayer) return;
         mIsBusy = false;
         if (mUpdateMetadata) {
             if (log.isDebugEnabled()) log.debug("onAllSeekComplete: mUpdateMetadata = true -> handleMetadata");
@@ -1334,10 +1439,12 @@ public class Player implements IPlayerControl,
     }
 
     public void onRelativePositionUpdate(IMediaPlayer mp, int permil) {
+        if (mp != mMediaPlayer) return;
         mRelativePosition = permil;
     }
 
     public boolean onInfo(IMediaPlayer mp, int what, int extra) {
+        if (mp != mMediaPlayer) return true;
         if (log.isDebugEnabled()) log.debug("onInfo: {} {}", what, extra);
         switch(what) {
         case IMediaPlayer.MEDIA_INFO_METADATA_UPDATE:
@@ -1355,6 +1462,7 @@ public class Player implements IPlayerControl,
     }
 
     public boolean onError(IMediaPlayer mp, int errorCode, int errorQualCode, String msg) {
+        if (mp != null && mp != mMediaPlayer) return true;
         log.warn("onError: Error: {},{}", errorCode, errorQualCode);
         mCurrentState = STATE_ERROR;
         mTargetState = STATE_ERROR;
@@ -1375,6 +1483,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onBufferingUpdate(IMediaPlayer mp, int percent) {
+        if (mp != mMediaPlayer) return;
         mBufferPosition = percent * 10;
         if (mPlayerListener != null) {
             mPlayerListener.onBufferingUpdate(percent);
@@ -1382,6 +1491,7 @@ public class Player implements IPlayerControl,
     }
 
     public void onSubtitle(IMediaPlayer mp, Subtitle subtitle) {
+        if (mp != mMediaPlayer) return;
         if (log.isDebugEnabled()) log.debug("onSubtitle");
         if (mPlayerListener != null) {
             mPlayerListener.onSubtitle(subtitle);

@@ -156,8 +156,8 @@ android {
         // below version tracks the one from F-Droid or universal package when generated with ./gradlew -Puniversal
         // this is overridden when using split apk and normal split apk generation or oneapk amazon generation
         // amazon apk is generated with ./gradlew -Poneapk
-        versionCode = 22
-        versionName = "1.0.2"
+        versionCode = 23
+        versionName = "1.0.3"
         //archivesBaseName = "" + applicationId + "-" + versionCode + "-" + versionName
         project.extensions.getByType(BasePluginExtension).archivesName.set("Local-Cinema-" + versionCode + "-" + versionName)
         def archivesNameValue = project.extensions.getByType(BasePluginExtension).archivesName.get()
@@ -332,6 +332,7 @@ dependencies {
     }
     implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.1'
     implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'io.put:media3-ffmpeg-decoder:1.11.1+2'
     implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
     implementation 'androidx.media3:media3-ui:1.11.1'

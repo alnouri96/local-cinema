@@ -15,12 +15,14 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
   - `CinemaNovaLegacyPrefs.java` — Quarantines legacy Nova `SharedPreferences` keys (`ui_lang`, `enable_dynamic_audio_delay`, `playback_speed`, `pref_smbj`, `PlayerActivity.KEY_SUBTITLE_*`, `pref_dual_sub_position`) and legacy Nova preference/list screens away from modern Cinema UI.
   - `CinemaPlaybackOption.java` & `CinemaPlaybackFilters.java` — Family Viewing (`CleanStream` / `MovieHavenDB` / `.mcf` / caption cues) and Skip Ads (`.edl` / chapters) engine.
   - `CinemaTrackChoices.java` & `CinemaEmbeddedChapters.java` — Per-media remembered audio/embedded-subtitle track indices and MKV/MP4 chapter parsing.
+  - `CinemaEmbeddedAudio.java` orders Media3 tracks by container index and handles embedded audio selection. `CinemaPcmOutput.java` negotiates PCM channels and mixes decoded audio before AudioTrack.
 - **Stream, Torrent & Cast Players (`leanback/cinema/`):**
   - `CinemaHlsActivity.java` — ExoPlayer / Media3 VOD, HLS/DASH, Stremio add-on, torrent, and Live TV player with custom HTTP headers, rotation-safe `AspectRatioFrameLayout`, live subtitle hub, and failover sources.
   - `CinemaTorrentStream.java` & `CinemaTorrentHttpServer.java` — Sequential `libtorrent4j` piece streaming and local HTTP range server for magnet/torrent playback.
   - `CinemaLocalMediaActivity.java` & `AudioReactiveCanvasView.java` — Phone-cast audio/photo receiver with `MediaSession` and reactive audio visualizer.
 - **Native AVOS/FFmpeg Player (`player/`):**
   - `PlayerActivity.java`, `PlayerService.java`, `Player.java`, `PlayerController.java`, `SurfaceController.java` — Legacy native video player, playback lifecycle, OSD, and surface aspect controller (Info action routes to `CinemaMediaMoreDialog`).
+  - `CinemaNativeAudioActivity.java` opens an AVOS audio fallback in the same task while the calling player owns its stream proxy.
   - `CinemaDisplayModes.java` & `HardwareCapabilityProfiler.java` — Refresh-rate/resolution HDMI mode matcher and Dolby Vision / HDR10+ / RAM capability detector (accessed via `CinemaEngineBoundary`).
   - `CinemaDpadSeek.java` — Accelerated D-pad scrubbing helper shared across players.
   - `SubtitleManager.java`, `SubtitleTextView.java`, `Subtitle3DTextView.java`, `SubtitleGfxView.java`, `CinemaSecondarySubtitle.java`, `CinemaSubtitleAppearance.java`, `CinemaSubtitleText.java`, `AdaptiveSubtitleContrast.java` — Primary/dual subtitle rendering and tight per-line rounded background boxes.

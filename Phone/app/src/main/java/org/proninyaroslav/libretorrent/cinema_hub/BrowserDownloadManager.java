@@ -64,6 +64,8 @@ public final class BrowserDownloadManager {
         public String userAgent;
         public String cookie;
         public String authorization;
+        public String visitorId;
+        PhoneModuleBridges.MediaHeaders audioHeaders;
         public long downloadedBytes;
         public long totalBytes;
         public long speedBytesPerSec;
@@ -89,6 +91,7 @@ public final class BrowserDownloadManager {
             this.userAgent = userAgent == null ? "" : userAgent;
             this.cookie = cookie == null ? "" : cookie;
             this.authorization = authorization == null ? "" : authorization;
+            this.visitorId = "";
             this.downloadedBytes = downloadedBytes;
             this.totalBytes = totalBytes;
             this.speedBytesPerSec = speedBytesPerSec;
@@ -117,8 +120,15 @@ public final class BrowserDownloadManager {
                 obj.put("referer", referer);
                 obj.put("origin", origin);
                 obj.put("userAgent", userAgent);
-                obj.put("cookie", cookie);
-                obj.put("authorization", authorization);
+                obj.put("visitorId", visitorId == null ? "" : visitorId);
+                if (audioHeaders != null) {
+                    JSONObject aud = new JSONObject();
+                    aud.put("referer", audioHeaders.referer());
+                    aud.put("origin", audioHeaders.origin());
+                    aud.put("userAgent", audioHeaders.userAgent());
+                    aud.put("visitorId", audioHeaders.visitorId());
+                    obj.put("audioHeaders", aud);
+                }
                 obj.put("downloadedBytes", downloadedBytes);
                 obj.put("totalBytes", totalBytes);
                 obj.put("status", status);
@@ -137,7 +147,7 @@ public final class BrowserDownloadManager {
             if (STATUS_RUNNING.equals(status)) status = STATUS_PAUSED;
             String fp = migratePathString(obj.optString("filePath", ""));
             String sp = migratePathString(obj.optString("stagingPath", fp));
-            return new DownloadItem(
+            DownloadItem item = new DownloadItem(
                     id,
                     url,
                     obj.optString("audioUrl", ""),
@@ -157,6 +167,18 @@ public final class BrowserDownloadManager {
                     status,
                     obj.optString("error", ""),
                     obj.optLong("createdAt", System.currentTimeMillis()));
+            item.visitorId = obj.optString("visitorId", "");
+            JSONObject aud = obj.optJSONObject("audioHeaders");
+            if (aud != null) {
+                item.audioHeaders = new PhoneModuleBridges.MediaHeaders(
+                        aud.optString("referer", ""),
+                        aud.optString("origin", ""),
+                        aud.optString("userAgent", ""),
+                        "",
+                        "",
+                        aud.optString("visitorId", ""));
+            }
+            return item;
         }
 
         private static String migratePathString(String p) {
@@ -211,6 +233,10 @@ public final class BrowserDownloadManager {
     }
 
     public static String buildStreamFilename(String cleanTitle, int height, boolean adaptive, String kind, String url) {
+        return buildStreamFilename(cleanTitle, height, adaptive, kind, url, "");
+    }
+
+    static String buildStreamFilename(String cleanTitle, int height, boolean adaptive, String kind, String url, String mime) {
         String title = (cleanTitle == null ? "" : cleanTitle)
                 .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", " ")
                 .replaceAll("\\s+", " ")
@@ -230,7 +256,13 @@ public final class BrowserDownloadManager {
         }
 
         String ext = ".mp4";
-        if (!"hls".equalsIgnoreCase(kind) && !"split".equalsIgnoreCase(kind)) {
+        if (!"hls".equalsIgnoreCase(kind) && mime.contains("/webm")) {
+            ext = ".webm";
+        } else if ("audio".equalsIgnoreCase(kind) && mime.startsWith("audio/mpeg")) {
+            ext = ".mp3";
+        } else if ("audio".equalsIgnoreCase(kind) && mime.startsWith("audio/ogg")) {
+            ext = ".ogg";
+        } else if (!"hls".equalsIgnoreCase(kind) && !"split".equalsIgnoreCase(kind)) {
             String path = "";
             try {
                 String p = Uri.parse(url == null ? "" : url).getPath();
@@ -314,31 +346,43 @@ public final class BrowserDownloadManager {
                                       String userAgent,
                                       String cookie,
                                       String authorization) {
-        if (url == null || url.isBlank()) return null;
+        var video = new PhoneModuleBridges.MediaHeaders(referer, origin, userAgent, cookie, authorization);
+        var audio = PhoneModuleBridges.sameMediaOrigin(url, audioUrl) ? video : video.withoutCredentials();
+        return enqueueStream(new PhoneModuleBridges.BrowserStream(url, audioUrl, kind, targetHeight, false,
+                video, audio), filename, knownSize);
+    }
+
+    DownloadItem enqueueStream(PhoneModuleBridges.BrowserStream stream, String filename, long knownSize) {
+        if (stream.url() == null || stream.url().isBlank()) return null;
+        var video = stream.videoHeaders() != null
+                ? stream.videoHeaders()
+                : new PhoneModuleBridges.MediaHeaders("", "", "", "", "", "");
         File dir = writableOutputDir();
         String safeName = sanitizeFilename(filename, dir);
         File finalFile = new File(dir, safeName);
         File partFile = new File(dir, "." + safeName + ".part");
         DownloadItem item = new DownloadItem(
                 UUID.randomUUID().toString(),
-                url,
-                audioUrl,
-                kind,
-                targetHeight,
+                stream.url(),
+                stream.audioUrl(),
+                stream.kind(),
+                stream.height(),
                 safeName,
                 finalFile.getAbsolutePath(),
                 partFile.getAbsolutePath(),
-                referer,
-                origin,
-                userAgent == null || userAgent.isBlank() ? DEFAULT_UA : userAgent,
-                cookie,
-                authorization,
+                video.referer(),
+                video.origin(),
+                video.userAgent(),
+                video.cookie(),
+                video.authorization(),
                 0L,
                 knownSize,
                 0L,
                 STATUS_RUNNING,
                 "",
                 System.currentTimeMillis());
+        item.audioHeaders = stream.audioHeaders();
+        item.visitorId = video.visitorId();
         synchronized (this) {
             items.add(0, item);
             saveToPrefs();
@@ -457,6 +501,14 @@ public final class BrowserDownloadManager {
                 }
                 MediaScannerConnection.scanFile(app, new String[]{candidatePath}, null, null);
             }
+            File muxStage = new File(app.getCacheDir(), "stream_mux_stage");
+            if (muxStage.isDirectory() && target.id != null && !target.id.isBlank()) {
+                for (String prefix : new String[]{"split_v_", "split_a_"}) {
+                    File tmp = new File(muxStage, prefix + target.id + ".tmp");
+                    if (tmp.exists()) //noinspection ResultOfMethodCallIgnored
+                        tmp.delete();
+                }
+            }
         } catch (Exception ignored) {}
         return deleted;
     }
@@ -506,17 +558,16 @@ public final class BrowserDownloadManager {
         pool.execute(() -> {
             try {
                 File partFile = ensurePartFile(item);
-                CinemaMediaDownloader.StreamRequest req = new CinemaMediaDownloader.StreamRequest(
-                        item.id,
-                        item.url,
-                        item.audioUrl,
-                        item.kind,
-                        item.targetHeight,
-                        item.referer,
-                        item.origin,
-                        item.userAgent,
-                        item.cookie,
-                        item.authorization);
+                var video = new PhoneModuleBridges.MediaHeaders(
+                        item.referer, item.origin, item.userAgent, item.cookie, item.authorization, item.visitorId);
+                var audio = item.audioHeaders;
+                if (audio == null) {
+                    audio = PhoneModuleBridges.sameMediaOrigin(item.url, item.audioUrl) ? video : video.withoutCredentials();
+                }
+                var stream = new PhoneModuleBridges.BrowserStream(item.url, item.audioUrl, item.kind,
+                        item.targetHeight, false, video, audio);
+                var req = new CinemaMediaDownloader.StreamRequest(item.id, stream,
+                        item.filename.toLowerCase(Locale.ROOT).endsWith(".webm"));
 
                 final long[] lastNotifyMs = {0L};
                 CinemaMediaDownloader.downloadToTarget(
@@ -563,7 +614,7 @@ public final class BrowserDownloadManager {
             } catch (Exception e) {
                 if (!cancelFlag.get() && !deletedIds.contains(item.id)) {
                     item.status = STATUS_FAILED;
-                    item.error = e.getMessage() == null ? "Download failed" : e.getMessage();
+                    item.error = CinemaMediaDownloader.downloadErrorMessage(app, e);
                     item.speedBytesPerSec = 0L;
                     synchronized (BrowserDownloadManager.this) { saveToPrefs(); }
                     notifyListeners();
@@ -615,7 +666,7 @@ public final class BrowserDownloadManager {
                 ContentResolver cr = app.getContentResolver();
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.Downloads.DISPLAY_NAME, item.filename);
-                cv.put(MediaStore.Downloads.MIME_TYPE, guessMimeType(item.filename));
+                cv.put(MediaStore.Downloads.MIME_TYPE, guessMimeType(item.filename, item.kind));
                 cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Local Cinema/Download");
                 cv.put(MediaStore.Downloads.IS_PENDING, 1);
                 Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
@@ -653,9 +704,12 @@ public final class BrowserDownloadManager {
         MediaScannerConnection.scanFile(app, new String[]{localFinal.getAbsolutePath()}, null, null);
     }
 
-    private static String guessMimeType(String filename) {
+    private static String guessMimeType(String filename, String kind) {
         String lower = filename == null ? "" : filename.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".webm")) return "video/webm";
+        if (lower.endsWith(".webm")) return "audio".equals(kind) ? "audio/webm" : "video/webm";
+        if (lower.endsWith(".m4a")) return "audio/mp4";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        if (lower.endsWith(".ogg")) return "audio/ogg";
         if (lower.endsWith(".mkv")) return "video/x-matroska";
         if (lower.endsWith(".avi")) return "video/x-msvideo";
         if (lower.endsWith(".mov")) return "video/quicktime";
@@ -715,6 +769,8 @@ public final class BrowserDownloadManager {
                 DownloadItem item = DownloadItem.fromJson(arr.optJSONObject(i));
                 if (item != null) items.add(item);
             }
+            // Rewrite legacy entries without storing browser credentials in download history.
+            if (raw.contains("\"cookie\"") || raw.contains("\"authorization\"")) saveToPrefs();
         } catch (Exception ignored) {}
     }
 

@@ -86,7 +86,7 @@ public final class CinemaAutoSubtitleFetcher {
                 : targetVideoUri == null ? "" : targetVideoUri.getLastPathSegment();
         var params = new UnifiedSubtitleEngine.VideoParams(leaf, Math.max(0L, videoSize),
                 videoHash == null ? "" : videoHash, addonItemId == null ? "" : addonItemId);
-        runFetch(activity, targetVideoUri, false, true, () -> true,
+        runFetch(activity, targetVideoUri, UnifiedSubtitleConfig.primaryLanguage(activity), false, true, () -> true,
                 () -> UnifiedSubtitleEngine.resolveQuery(activity.getApplicationContext(),
                         rawTitle, englishTitleHint, alternateDbTitle, knownImdb, knownTmdbId,
                         knownYear, isSeries, season, episode, authoritativePosterTitle),
@@ -96,10 +96,20 @@ public final class CinemaAutoSubtitleFetcher {
     public static void fetchForPlayback(Activity activity, Uri video, long videoId, String showOrMovieTitle,
                                         int season, int episode, boolean startup, BooleanSupplier current,
                                         Consumer<Uri> onSavedUri, Runnable onNoMatch) {
+        fetchForPlayback(activity, video, videoId, showOrMovieTitle, season, episode,
+                UnifiedSubtitleConfig.primaryLanguage(activity), startup, false, current, onSavedUri, onNoMatch);
+    }
+
+    public static void fetchForPlayback(Activity activity, Uri video, long videoId, String showOrMovieTitle,
+                                        int season, int episode, String language, boolean startup, boolean explicit,
+                                        BooleanSupplier current, Consumer<Uri> onSavedUri, Runnable onNoMatch) {
+        BooleanSupplier active = () -> current.getAsBoolean() && (explicit
+                || canFetchAutomatically(activity, video, language));
+        if (!active.getAsBoolean()) return;
         if (!startup) {
             Toast.makeText(activity, R.string.cinema_sub_auto_fetching_now, Toast.LENGTH_SHORT).show();
         }
-        runFetch(activity, video, startup, false, current, () -> {
+        runFetch(activity, video, language, startup, explicit, active, () -> {
             var app = activity.getApplicationContext();
             var intent = activity.getIntent();
             var indexed = SubtitleSources.indexedVideo(app, videoId);
@@ -127,11 +137,17 @@ public final class CinemaAutoSubtitleFetcher {
                 onSavedUri, onNoMatch);
     }
 
-    private static void runFetch(Activity activity, Uri video, boolean startup, boolean manualBinding, BooleanSupplier current,
+    private static boolean canFetchAutomatically(Activity activity, Uri video, String language) {
+        var selection = UnifiedSubtitleConfig.primarySelection(activity, CinemaTrackChoices.primaryMode(activity, video));
+        return selection.language().equals(language) && selection.sources().contains(UnifiedSubtitleConfig.PRIO_ONLINE)
+                && !CinemaTrackChoices.hasManualPrimary(activity, video);
+    }
+
+    private static void runFetch(Activity activity, Uri video, String language, boolean startup,
+                                 boolean manualBinding, BooleanSupplier current,
                                  Supplier<UnifiedSubtitleEngine.ResolvedQuery> query,
                                  UnifiedSubtitleEngine.VideoParams params, Consumer<Uri> onSavedUri, Runnable onNoMatch) {
         BooleanSupplier active = () -> !activity.isFinishing() && !activity.isDestroyed() && current.getAsBoolean();
-        String language = UnifiedSubtitleConfig.primaryLanguage(activity);
         new Thread(() -> {
             if (!active.getAsBoolean()) return;
             Match found = null;
@@ -164,7 +180,7 @@ public final class CinemaAutoSubtitleFetcher {
         if (!current.getAsBoolean()) return null;
         var app = activity.getApplicationContext();
         var candidates = UnifiedSubtitleEngine.search(app, query, List.of(language),
-                UnifiedSubtitleConfig.enabledSources(app), params);
+                UnifiedSubtitleConfig.selectedSearchSources(app), params);
         int attempts = 0;
         for (var candidate : candidates) {
             if (!current.getAsBoolean() || attempts >= 3) break;

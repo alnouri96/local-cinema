@@ -3,15 +3,14 @@ package com.archos.mediacenter.video.leanback.cinema;
 import android.content.Context;
 import android.os.Looper;
 
-import androidx.media3.common.Format;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ForwardingRenderer;
 import androidx.media3.exoplayer.Renderer;
-import androidx.media3.exoplayer.RendererConfiguration;
-import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId;
-import androidx.media3.exoplayer.source.SampleStream;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.text.TextOutput;
 
 import java.util.ArrayList;
@@ -20,12 +19,29 @@ import java.util.function.LongSupplier;
 @UnstableApi
 public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactory {
     static final String SIDE_LOADED_TRACK_ID = "cinema-side-loaded-subtitle";
-    private static final long EMBEDDED_DELAY_US = 100_000L;
-    private final LongSupplier delayMs;
+    private final LongSupplier offsetMs;
 
-    CinemaSubtitleRenderersFactory(Context context, LongSupplier delayMs) {
+    CinemaSubtitleRenderersFactory(Context context, LongSupplier offsetMs) {
         super(context);
-        this.delayMs = delayMs;
+        this.offsetMs = offsetMs;
+        setEnableDecoderFallback(true);
+    }
+
+    @Override protected void buildAudioRenderers(Context context, int extensionMode,
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector codecs, boolean decoderFallback,
+            AudioSink sink, android.os.Handler handler, androidx.media3.exoplayer.audio.AudioRendererEventListener listener,
+            ArrayList<Renderer> renderers) {
+        int audioExtensions = android.os.Build.VERSION.SDK_INT >= 26 ? EXTENSION_RENDERER_MODE_ON : EXTENSION_RENDERER_MODE_OFF;
+        super.buildAudioRenderers(context, audioExtensions, codecs, decoderFallback, sink, handler, listener, renderers);
+    }
+
+    @Override protected AudioSink buildAudioSink(Context context, boolean floatOutput, boolean playbackParameters) {
+        // The int16 pipeline converts high-resolution PCM before applying custom processors.
+        return new DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(false)
+                .setEnableAudioOutputPlaybackParameters(playbackParameters)
+                .setAudioProcessors(new AudioProcessor[]{new CinemaPcmOutput()})
+                .build();
     }
 
     @Override
@@ -35,46 +51,22 @@ public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactor
         super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, renderers);
         for (int index = first; index < renderers.size(); index++) {
             renderers.set(index, new ForwardingRenderer(renderers.get(index)) {
-                private long embeddedDelayUs;
-
-                @Override
-                public void enable(RendererConfiguration configuration, Format[] formats,
-                                   SampleStream stream, long positionUs, boolean joining,
-                                   boolean mayRenderStartOfStream, long startPositionUs,
-                                   long offsetUs, MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
-                    updateEmbeddedDelay(formats);
-                    super.enable(configuration, formats, stream, positionUs, joining,
-                            mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId);
-                }
-
-                @Override
-                public void replaceStream(Format[] formats, SampleStream stream, long startPositionUs,
-                                          long offsetUs, MediaPeriodId mediaPeriodId) throws ExoPlaybackException {
-                    updateEmbeddedDelay(formats);
-                    super.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId);
-                }
-
-                private void updateEmbeddedDelay(Format[] formats) {
-                    embeddedDelayUs = formats.length > 0 && !SIDE_LOADED_TRACK_ID.equals(formats[0].id)
-                            ? EMBEDDED_DELAY_US : 0L;
-                }
-
-                private long subtitlePositionUs(long positionUs) {
-                    return positionUs - embeddedDelayUs + delayMs.getAsLong() * 1000L;
-                }
-
                 @Override
                 public void render(long positionUs, long elapsedRealtimeUs) throws ExoPlaybackException {
-                    // Media3 supplies the synchronized, offset-adjusted renderer position.
-                    super.render(subtitlePositionUs(positionUs), elapsedRealtimeUs);
+                    // The renderer clock changes while cue presentation timestamps stay in the media timeline.
+                    super.render(subtitlePositionUs(positionUs, offsetMs.getAsLong()), elapsedRealtimeUs);
                 }
 
                 @Override
                 public long getDurationToProgressUs(long positionUs, long elapsedRealtimeUs) {
-                    return super.getDurationToProgressUs(subtitlePositionUs(positionUs), elapsedRealtimeUs);
+                    return super.getDurationToProgressUs(subtitlePositionUs(positionUs, offsetMs.getAsLong()), elapsedRealtimeUs);
                 }
             });
         }
+    }
+
+    static long subtitlePositionUs(long positionUs, long offsetMs) {
+        return positionUs - offsetMs * 1000L;
     }
 
     /** Plays one embedded caption track against the main player's clock without decoding A/V. */
@@ -94,7 +86,7 @@ public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactor
 
         public SecondaryTrack(Context context, androidx.media3.exoplayer.source.MediaSource source, int ordinal,
                               LongSupplier position, java.util.function.BooleanSupplier playing,
-                              java.util.function.DoubleSupplier speed, LongSupplier delay,
+                              java.util.function.DoubleSupplier speed, LongSupplier offsetMs,
                               java.util.function.Consumer<java.util.List<androidx.media3.common.text.Cue>> output,
                               Runnable failed) {
             this.position = position;
@@ -102,7 +94,7 @@ public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactor
             this.speed = speed;
             this.ordinal = ordinal;
             this.output = output;
-            player = new androidx.media3.exoplayer.ExoPlayer.Builder(context, new CinemaSubtitleRenderersFactory(context, delay))
+            player = new androidx.media3.exoplayer.ExoPlayer.Builder(context, new CinemaSubtitleRenderersFactory(context, offsetMs))
                     .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                             .setBufferDurationsMs(2_000, 8_000, 200, 500)
                             .setTargetBufferBytes(4 * 1024 * 1024).build()).build();
@@ -169,6 +161,13 @@ public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactor
                 lastSeek = now;
             }
             handler.postDelayed(sync, 150);
+        }
+
+        void refreshTiming() {
+            long target = position.getAsLong();
+            if (!closed && target >= 0 && player.isCurrentMediaItemSeekable()) {
+                player.seekTo(target);
+            }
         }
 
         @Override public void close() {

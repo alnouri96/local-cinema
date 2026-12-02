@@ -11,7 +11,6 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
-import android.net.Uri;
 import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
@@ -62,57 +61,17 @@ import javax.crypto.spec.SecretKeySpec;
 final class CinemaMediaDownloader {
     private static final String CHANNEL_ID = "cinema_media_downloads";
     private static final int BASE_NOTIFY_ID = 44000;
-    private static final String DEFAULT_UA =
-            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
-
     private static final Pattern ATTR_PATTERN = Pattern.compile("([A-Z0-9-]+)=(\"([^\"]*)\"|[^,\\s]+)");
 
     interface ProgressCallback {
         void onProgress(long downloadedBytes, long totalBytes, long speedBytesPerSec);
     }
 
-    record StreamRequest(
-            String id,
-            String url,
-            String audioUrl,
-            String kind,
-            int targetHeight,
-            String referer,
-            String origin,
-            String userAgent,
-            String cookie,
-            String authorization) {}
-
-    static final class SessionHeaders {
-        final String rootUrl;
-        final String rootHost;
-        final String referer;
-        final String origin;
-        final String userAgent;
-        final String initialCookie;
-        final String authorization;
-        final ConcurrentHashMap<String, String> learnedCookies = new ConcurrentHashMap<>();
-
-        SessionHeaders(StreamRequest req) {
-            this.rootUrl = req.url() == null ? "" : req.url().trim();
-            this.rootHost = safeHostOf(this.rootUrl);
-            this.referer = req.referer() == null ? "" : req.referer().trim();
-            String orig = req.origin() == null ? "" : req.origin().trim();
-            if (orig.isEmpty() && !this.referer.isEmpty()) {
-                orig = deriveOrigin(this.referer);
-            }
-            this.origin = orig;
-            this.userAgent = (req.userAgent() == null || req.userAgent().isBlank()) ? DEFAULT_UA : req.userAgent().trim();
-            String ck = req.cookie() == null ? "" : req.cookie().trim();
-            if (ck.isEmpty() && !this.rootUrl.isEmpty()) {
-                try {
-                    String wk = android.webkit.CookieManager.getInstance().getCookie(this.rootUrl);
-                    if (wk != null) ck = wk.trim();
-                } catch (Throwable ignored) {}
-            }
-            this.initialCookie = ck;
-            this.authorization = req.authorization() == null ? "" : req.authorization().trim();
-        }
+    record StreamRequest(String id, PhoneModuleBridges.BrowserStream stream, boolean webm) {
+        String url() { return stream.url(); }
+        String audioUrl() { return stream.audioUrl(); }
+        String kind() { return stream.kind(); }
+        int targetHeight() { return stream.height(); }
     }
 
     private record FetchedManifest(URL finalUrl, String body, HttpURLConnection nonManifestConn) {}
@@ -157,7 +116,7 @@ final class CinemaMediaDownloader {
                                  AtomicBoolean cancelFlag,
                                  Map<String, HttpURLConnection> activeConns,
                                  ProgressCallback progressCb) throws Exception {
-        SessionHeaders headers = new SessionHeaders(req);
+        PhoneModuleBridges.MediaHttpSession headers = PhoneModuleBridges.mediaHttpSession(req.url(), req.stream().videoHeaders());
         if (isHlsRequest(req)) {
             downloadHlsStream(app, req, headers, partFile, cancelFlag, activeConns, progressCb);
         } else if (isSplitRequest(req)) {
@@ -166,17 +125,10 @@ final class CinemaMediaDownloader {
             try {
                 downloadProgressiveWithRedirects(req.id(), req.url(), headers, partFile, true, cancelFlag, activeConns, progressCb);
             } catch (RedirectedToHlsException hlsRedirect) {
-                StreamRequest redirectedReq = new StreamRequest(
-                        req.id(),
-                        hlsRedirect.finalUrl,
-                        req.audioUrl(),
-                        "hls",
-                        req.targetHeight(),
-                        req.referer(),
-                        req.origin(),
-                        req.userAgent(),
-                        req.cookie(),
-                        req.authorization());
+                var source = req.stream();
+                StreamRequest redirectedReq = new StreamRequest(req.id(), new PhoneModuleBridges.BrowserStream(
+                        hlsRedirect.finalUrl, source.audioUrl(), "hls", source.height(), source.live(),
+                        source.videoHeaders(), source.audioHeaders()), false);
                 downloadHlsStream(app, redirectedReq, headers, partFile, cancelFlag, activeConns, progressCb);
             }
         }
@@ -186,7 +138,7 @@ final class CinemaMediaDownloader {
 
     static void downloadProgressiveWithRedirects(String id,
                                                  String startUrl,
-                                                 SessionHeaders headers,
+                                                 PhoneModuleBridges.MediaHttpSession headers,
                                                  File targetFile,
                                                  boolean allowResume,
                                                  AtomicBoolean cancelFlag,
@@ -197,69 +149,135 @@ final class CinemaMediaDownloader {
             //noinspection ResultOfMethodCallIgnored
             parent.mkdirs();
         }
+        long urlClen = CinemaMediaHttpSession.extractGoogleVideoClen(startUrl);
+        boolean googleVideo = CinemaMediaHttpSession.isGoogleVideoPlaybackUrl(startUrl);
         long existing = (allowResume && targetFile.isFile()) ? targetFile.length() : 0L;
-        String rangeHeader = existing > 0 ? ("bytes=" + existing + "-") : null;
-        HttpURLConnection conn = openConnectionWithRedirects(startUrl, "GET", rangeHeader, headers);
-        if (activeConns != null && id != null) activeConns.put(id, conn);
-        try {
-            int code = conn.getResponseCode();
-            if (code == 416 && existing > 0) {
-                conn.disconnect();
-                existing = 0L;
-                conn = openConnectionWithRedirects(startUrl, "GET", null, headers);
-                if (activeConns != null && id != null) activeConns.put(id, conn);
-                code = conn.getResponseCode();
-            }
-            String ct = conn.getContentType();
-            String finalUrlStr = conn.getURL() != null ? conn.getURL().toString() : startUrl;
-            if (code >= 200 && code < 300 && existing == 0L
-                    && ((ct != null && ct.toLowerCase(Locale.ROOT).contains("mpegurl"))
-                        || pathOnlyLower(finalUrlStr).endsWith(".m3u8"))) {
-                byte[] manifestBytes = readBoundedBytes(conn.getInputStream(), 4 * 1024 * 1024);
-                conn.disconnect();
-                String body = stripBom(new String(manifestBytes, StandardCharsets.UTF_8));
-                if (body.trim().startsWith("#EXTM3U")) {
-                    throw new RedirectedToHlsException(finalUrlStr, body);
+        if (allowResume && urlClen > 0L && existing == urlClen) {
+            if (progressCb != null) progressCb.onProgress(existing, existing, 0L);
+            return;
+        }
+        if (urlClen > 0L && existing > urlClen) {
+            existing = 0L;
+        }
+        String validator = null;
+        boolean restarted = false;
+        boolean requestRange = true;
+        long knownTotal = urlClen > 0L ? urlClen : Long.MAX_VALUE;
+        String activeUrl = startUrl;
+        final long chunkSize = 4L * 1024L * 1024L;
+        while (!cancelFlag.get()) {
+            long rangeEnd = existing + Math.min(chunkSize - 1L, Math.max(0L, knownTotal - 1L - existing));
+            String rangeHeader = requestRange ? "bytes=" + existing + "-" + rangeEnd : null;
+            HttpURLConnection conn;
+            try {
+                conn = headers.open(activeUrl, "GET", rangeHeader, validator, 30_000, ignored -> true);
+            } catch (IOException edgeErr) {
+                if (!activeUrl.equals(startUrl)) {
+                    activeUrl = startUrl;
+                    validator = null;
+                    continue;
                 }
+                throw edgeErr;
             }
-            boolean append = (code == 206 && existing > 0);
-            if (!append) existing = 0L;
-            if (code < 200 || code >= 300) {
-                throw new IOException("HTTP " + code);
-            }
-            long contentLen = conn.getContentLengthLong();
-            long totalBytes = contentLen > 0 ? (append ? existing + contentLen : contentLen) : -1L;
-            long downloaded = existing;
-            if (progressCb != null) progressCb.onProgress(downloaded, totalBytes, 0L);
-
-            try (InputStream in = conn.getInputStream();
-                 RandomAccessFile raf = new RandomAccessFile(targetFile, "rw")) {
-                if (append) raf.seek(existing);
-                else raf.setLength(0L);
-                byte[] buf = new byte[65536];
-                int read;
-                long lastTick = System.currentTimeMillis();
-                long tickBytes = 0L;
-                while ((read = in.read(buf)) != -1) {
-                    if (cancelFlag.get()) return;
-                    raf.write(buf, 0, read);
-                    downloaded += read;
-                    tickBytes += read;
-                    long now = System.currentTimeMillis();
-                    if (now - lastTick >= 450) {
-                        long speed = (tickBytes * 1000L) / Math.max(1L, now - lastTick);
-                        lastTick = now;
-                        tickBytes = 0L;
-                        if (progressCb != null) progressCb.onProgress(downloaded, totalBytes, speed);
+            if (activeConns != null && id != null) activeConns.put(id, conn);
+            try {
+                int code = conn.getResponseCode();
+                if ((code < 200 || code >= 300) && !activeUrl.equals(startUrl)) {
+                    activeUrl = startUrl;
+                    validator = null;
+                    continue;
+                }
+                if (code == 416 && requestRange) {
+                    long unsatisfiedTotal = parseUnsatisfiedRangeTotal(conn.getHeaderField("Content-Range"));
+                    if (unsatisfiedTotal > 0L) {
+                        if (existing == unsatisfiedTotal) {
+                            if (progressCb != null) progressCb.onProgress(existing, existing, 0L);
+                            return;
+                        }
+                        knownTotal = unsatisfiedTotal;
+                        if (existing >= unsatisfiedTotal) existing = 0L;
+                        validator = null;
+                        continue;
+                    }
+                    if (existing > 0L) {
+                        existing = 0L;
+                        validator = null;
+                        continue;
                     }
                 }
+                if ((code == 416 || code == 400 || code == 403) && requestRange && !restarted && !googleVideo) {
+                    existing = 0L;
+                    validator = null;
+                    restarted = true;
+                    requestRange = false;
+                    continue;
+                }
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                String ct = conn.getContentType();
+                String finalUrl = conn.getURL().toExternalForm();
+                if (googleVideo && CinemaMediaHttpSession.sameGoogleVideoFamily(startUrl, finalUrl)) {
+                    activeUrl = finalUrl;
+                }
+                if (existing == 0L && ((ct != null && ct.toLowerCase(Locale.ROOT).contains("mpegurl"))
+                        || pathOnlyLower(finalUrl).endsWith(".m3u8"))) {
+                    try (InputStream in = conn.getInputStream()) {
+                        String body = stripBom(new String(readBoundedBytes(in, 4 * 1024 * 1024), StandardCharsets.UTF_8));
+                        if (body.trim().startsWith("#EXTM3U")) throw new RedirectedToHlsException(finalUrl, body);
+                        throw new IOException("Invalid media playlist");
+                    }
+                }
+                boolean partial = code == 206;
+                ByteRange range = partial ? parseMediaByteRange(conn.getHeaderField("Content-Range"), existing) : null;
+                if (!partial) existing = 0L;
+                long contentLength = range == null ? conn.getContentLengthLong() : range.end() - range.start() + 1L;
+                long totalBytes = range == null ? contentLength : range.total();
+                long downloaded = existing;
+                if (progressCb != null) progressCb.onProgress(downloaded, totalBytes, 0L);
+
+                try (InputStream in = conn.getInputStream();
+                     RandomAccessFile raf = new RandomAccessFile(targetFile, "rw")) {
+                    raf.setLength(existing);
+                    raf.seek(existing);
+                    byte[] buf = new byte[65536];
+                    long lastTick = System.currentTimeMillis();
+                    long tickBytes = 0L;
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        if (cancelFlag.get()) return;
+                        if (contentLength >= 0L && read > contentLength - (downloaded - existing)) {
+                            throw new IOException("Response exceeds the requested media byte range");
+                        }
+                        raf.write(buf, 0, read);
+                        downloaded += read;
+                        tickBytes += read;
+                        long now = System.currentTimeMillis();
+                        if (now - lastTick >= 450) {
+                            long speed = tickBytes * 1000L / (now - lastTick);
+                            if (progressCb != null) progressCb.onProgress(downloaded, totalBytes, speed);
+                            lastTick = now;
+                            tickBytes = 0L;
+                        }
+                    }
+                }
+                if (cancelFlag.get()) return;
+                if (contentLength >= 0L && downloaded - existing != contentLength) {
+                    throw new IOException("Media response ended before all bytes were received");
+                }
+                if (range == null || downloaded == totalBytes) {
+                    if (progressCb != null) progressCb.onProgress(downloaded, downloaded, 0L);
+                    return;
+                }
+                existing = downloaded;
+                requestRange = true;
+                knownTotal = totalBytes;
+                if (validator == null) {
+                    String etag = conn.getHeaderField("ETag");
+                    validator = etag != null && !etag.startsWith("W/") ? etag : conn.getHeaderField("Last-Modified");
+                }
+            } finally {
+                if (activeConns != null && id != null) activeConns.remove(id, conn);
+                conn.disconnect();
             }
-            if (!cancelFlag.get() && progressCb != null) {
-                progressCb.onProgress(downloaded, downloaded > 0 ? downloaded : totalBytes, 0L);
-            }
-        } finally {
-            if (activeConns != null && id != null) activeConns.remove(id);
-            conn.disconnect();
         }
     }
 
@@ -273,11 +291,11 @@ final class CinemaMediaDownloader {
         }
     }
 
-    // ---- Split Video + Audio Downloader & Lossless MP4 Muxer ----
+    // ---- Split Video + Audio Downloader and Lossless Remuxing ----
 
     private static void downloadAndMuxSplitStream(Context app,
                                                   StreamRequest req,
-                                                  SessionHeaders headers,
+                                                  PhoneModuleBridges.MediaHttpSession headers,
                                                   File outMp4File,
                                                   AtomicBoolean cancelFlag,
                                                   Map<String, HttpURLConnection> activeConns,
@@ -287,32 +305,52 @@ final class CinemaMediaDownloader {
             stageDir.mkdirs();
         File tmpVid = new File(stageDir, "split_v_" + req.id() + ".tmp");
         File tmpAud = new File(stageDir, "split_a_" + req.id() + ".tmp");
+        boolean cleanupTemp = true;
         try {
-            final long[] vTotal = {-1L};
+            long vClen = CinemaMediaHttpSession.extractGoogleVideoClen(req.url());
+            long aClen = CinemaMediaHttpSession.extractGoogleVideoClen(req.audioUrl());
+            final long[] vTotal = {vClen > 0L ? vClen : -1L};
             final long[] vDone = {0L};
             downloadProgressiveWithRedirects(req.id(), req.url(), headers, tmpVid, true, cancelFlag, activeConns,
                     (dl, tot, spd) -> {
                         vDone[0] = dl;
-                        vTotal[0] = tot;
-                        long estTot = tot > 0 ? (long) (tot * 1.15) : -1L;
-                        if (progressCb != null) progressCb.onProgress(dl, estTot, spd);
+                        if (tot > 0L) vTotal[0] = tot;
+                        long combinedTot = (vTotal[0] > 0L && aClen > 0L) ? (vTotal[0] + aClen) : -1L;
+                        if (progressCb != null) progressCb.onProgress(dl, combinedTot, spd);
                     });
-            if (cancelFlag.get()) return;
+            if (cancelFlag.get()) {
+                cleanupTemp = false;
+                return;
+            }
 
-            downloadProgressiveWithRedirects(req.id(), req.audioUrl(), headers, tmpAud, true, cancelFlag, activeConns,
+            var audioHeaders = req.stream().audioHeaders() != null
+                    ? req.stream().audioHeaders()
+                    : (PhoneModuleBridges.sameMediaOrigin(req.url(), req.audioUrl())
+                            ? req.stream().videoHeaders()
+                            : req.stream().videoHeaders().withoutCredentials());
+            var audioSession = PhoneModuleBridges.mediaHttpSession(req.audioUrl(), audioHeaders);
+            downloadProgressiveWithRedirects(req.id(), req.audioUrl(), audioSession, tmpAud, true, cancelFlag, activeConns,
                     (dl, tot, spd) -> {
                         long combinedDl = vDone[0] + dl;
-                        long combinedTot = (vTotal[0] > 0 && tot > 0) ? (vTotal[0] + tot) : -1L;
+                        long effATot = tot > 0L ? tot : aClen;
+                        long combinedTot = (vTotal[0] > 0L && effATot > 0L) ? (vTotal[0] + effATot) : -1L;
                         if (progressCb != null) progressCb.onProgress(combinedDl, combinedTot, spd);
                     });
-            if (cancelFlag.get()) return;
+            if (cancelFlag.get()) {
+                cleanupTemp = false;
+                return;
+            }
 
-            muxSeparateVideoAndAudioToMp4(tmpVid, tmpAud, outMp4File, cancelFlag);
+            if (!tryMuxWithMediaExtractor(tmpVid, tmpAud, outMp4File, cancelFlag, req.webm())) {
+                throw new IOException("Could not mux the selected video and audio tracks");
+            }
         } finally {
-            //noinspection ResultOfMethodCallIgnored
-            tmpVid.delete();
-            //noinspection ResultOfMethodCallIgnored
-            tmpAud.delete();
+            if (cleanupTemp) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpVid.delete();
+                //noinspection ResultOfMethodCallIgnored
+                tmpAud.delete();
+            }
         }
     }
 
@@ -320,7 +358,7 @@ final class CinemaMediaDownloader {
 
     private static void downloadHlsStream(Context app,
                                           StreamRequest req,
-                                          SessionHeaders headers,
+                                          PhoneModuleBridges.MediaHttpSession headers,
                                           File outMp4File,
                                           AtomicBoolean cancelFlag,
                                           Map<String, HttpURLConnection> activeConns,
@@ -452,7 +490,7 @@ final class CinemaMediaDownloader {
     }
 
     private static void downloadPlaylistSegmentsToFile(ParsedMediaPlaylist playlist,
-                                                       SessionHeaders headers,
+                                                       PhoneModuleBridges.MediaHttpSession headers,
                                                        File outFile,
                                                        boolean isFmp4,
                                                        AtomicBoolean cancelFlag,
@@ -522,7 +560,7 @@ final class CinemaMediaDownloader {
     }
 
     private static byte[] fetchSegmentWithRetry(SegmentSpec spec,
-                                                SessionHeaders headers,
+                                                PhoneModuleBridges.MediaHttpSession headers,
                                                 Map<String, byte[]> keyCache,
                                                 AtomicBoolean cancelFlag) throws Exception {
         Exception lastErr = null;
@@ -558,7 +596,7 @@ final class CinemaMediaDownloader {
 
     private static byte[] decryptAes128Segment(byte[] encrypted,
                                                SegmentSpec spec,
-                                               SessionHeaders headers,
+                                               PhoneModuleBridges.MediaHttpSession headers,
                                                Map<String, byte[]> keyCache) throws Exception {
         EncryptionKey ek = spec.key();
         if (ek == null || ek.uri() == null || ek.uri().isEmpty()) return encrypted;
@@ -618,19 +656,13 @@ final class CinemaMediaDownloader {
 
     // ---- Lossless Remuxer Stage 1: Android MediaExtractor -> MediaMuxer ----
 
-    private static void muxSeparateVideoAndAudioToMp4(File videoFile,
-                                                      File audioFile,
-                                                      File outMp4File,
-                                                      AtomicBoolean cancelFlag) throws Exception {
-        if (!tryMuxWithMediaExtractor(videoFile, audioFile, outMp4File, cancelFlag)) {
-            throw new IOException("Could not mux video and audio tracks into MP4");
-        }
+    private static boolean tryMuxWithMediaExtractor(File primaryFile, File externalAudioFile,
+                                                    File output, AtomicBoolean cancelFlag) {
+        return tryMuxWithMediaExtractor(primaryFile, externalAudioFile, output, cancelFlag, false);
     }
 
-    private static boolean tryMuxWithMediaExtractor(File primaryFile,
-                                                    File externalAudioFile,
-                                                    File outMp4File,
-                                                    AtomicBoolean cancelFlag) {
+    private static boolean tryMuxWithMediaExtractor(File primaryFile, File externalAudioFile,
+                                                    File output, AtomicBoolean cancelFlag, boolean webm) {
         MediaExtractor vEx = new MediaExtractor();
         MediaExtractor aEx = new MediaExtractor();
         MediaMuxer muxer = null;
@@ -646,11 +678,11 @@ final class CinemaMediaDownloader {
                 MediaFormat fmt = vEx.getTrackFormat(i);
                 String mime = fmt.getString(MediaFormat.KEY_MIME);
                 if (mime == null) continue;
-                if (vTrackIn < 0 && mime.startsWith("video/") && isMp4CompatibleMime(mime)) {
+                if (vTrackIn < 0 && mime.startsWith("video/") && isMuxCompatibleMime(mime, webm)) {
                     vTrackIn = i;
                     vFmt = fmt;
                 } else if (internalATrackIn < 0 && externalAudioFile == null
-                        && mime.startsWith("audio/") && isMp4CompatibleMime(mime)) {
+                        && mime.startsWith("audio/") && isMuxCompatibleMime(mime, webm)) {
                     internalATrackIn = i;
                     aFmt = fmt;
                 }
@@ -665,7 +697,7 @@ final class CinemaMediaDownloader {
                 for (int i = 0; i < aEx.getTrackCount(); i++) {
                     MediaFormat fmt = aEx.getTrackFormat(i);
                     String mime = fmt.getString(MediaFormat.KEY_MIME);
-                    if (mime != null && mime.startsWith("audio/") && isMp4CompatibleMime(mime)) {
+                    if (mime != null && mime.startsWith("audio/") && isMuxCompatibleMime(mime, webm)) {
                         extATrackIn = i;
                         aFmt = fmt;
                         break;
@@ -673,7 +705,9 @@ final class CinemaMediaDownloader {
                 }
             }
 
-            muxer = new MediaMuxer(outMp4File.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            if (externalAudioFile != null && (extATrackIn < 0 || vTrackIn < 0)) return false;
+            muxer = new MediaMuxer(output.getAbsolutePath(), webm
+                    ? MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM : MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int vTrackOut = vFmt != null ? muxer.addTrack(vFmt) : -1;
             int aTrackOut = aFmt != null ? muxer.addTrack(aFmt) : -1;
             muxer.start();
@@ -744,7 +778,7 @@ final class CinemaMediaDownloader {
 
             muxer.stop();
             muxerStarted = false;
-            return !cancelFlag.get() && writtenSamples > 5 && outMp4File.isFile() && outMp4File.length() > 1024L;
+            return !cancelFlag.get() && writtenSamples > 5 && output.isFile() && output.length() > 1024L;
         } catch (Throwable t) {
             return false;
         } finally {
@@ -759,7 +793,14 @@ final class CinemaMediaDownloader {
         }
     }
 
-    private static boolean isMp4CompatibleMime(String mime) {
+    private static boolean isMuxCompatibleMime(String mime, boolean webm) {
+        if (webm) {
+            return switch (mime.toLowerCase(Locale.ROOT)) {
+                case "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9", "audio/vorbis" -> true;
+                case "audio/opus" -> Build.VERSION.SDK_INT >= 29;
+                default -> false;
+            };
+        }
         return switch (mime.toLowerCase(Locale.ROOT)) {
             case "video/avc", "video/hevc", "video/mp4v-es", "video/av01",
                  "audio/mp4a-latm", "audio/ac3", "audio/eac3", "audio/opus", "audio/mpeg" -> true;
@@ -1150,7 +1191,7 @@ final class CinemaMediaDownloader {
 
     // ---- HLS Playlist Parsers ----
 
-    private static FetchedManifest fetchManifestOrDirect(String startUrl, SessionHeaders headers) throws IOException {
+    private static FetchedManifest fetchManifestOrDirect(String startUrl, PhoneModuleBridges.MediaHttpSession headers) throws IOException {
         HttpURLConnection conn = openConnectionWithRedirects(startUrl, "GET", null, headers);
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) {
@@ -1346,127 +1387,52 @@ final class CinemaMediaDownloader {
         }
     }
 
-    // ---- Shared HTTP Redirect & Cookie Jar Engine (mirrors PhoneVideoServer) ----
+    private record ByteRange(long start, long end, long total) {}
 
-    static HttpURLConnection openConnectionWithRedirects(String startUrl,
-                                                         String method,
-                                                         String rangeHeader,
-                                                         SessionHeaders headers) throws IOException {
-        String currentUrl = startUrl;
-        String currentMethod = method;
-        for (int hop = 0; hop <= 8; hop++) {
-            URL parsed = new URL(currentUrl);
-            String proto = parsed.getProtocol();
-            if (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto)) {
-                throw new IOException("Unsupported protocol: " + proto);
-            }
-            HttpURLConnection conn = (HttpURLConnection) parsed.openConnection();
-            conn.setRequestMethod(currentMethod);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setRequestProperty("Accept", "*/*");
-            conn.setRequestProperty("User-Agent", headers.userAgent);
-            if (!headers.referer.isEmpty()) conn.setRequestProperty("Referer", headers.referer);
-            if (!headers.origin.isEmpty()) conn.setRequestProperty("Origin", headers.origin);
-
-            String curHost = safeHostOf(currentUrl);
-            boolean sameDomain = hostMatchesDomain(curHost, headers.rootHost);
-            String cookieHeader = buildCookieHeader(headers, curHost, sameDomain);
-            if (!cookieHeader.isEmpty()) conn.setRequestProperty("Cookie", cookieHeader);
-            if (sameDomain && !headers.authorization.isEmpty()) {
-                conn.setRequestProperty("Authorization", headers.authorization);
-            }
-            if (rangeHeader != null && !rangeHeader.isBlank()) {
-                conn.setRequestProperty("Range", rangeHeader);
-            }
-
-            int code = conn.getResponseCode();
-            absorbSetCookies(headers, curHost, conn);
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (loc == null || loc.isBlank()) {
-                    throw new IOException("Redirect without Location");
-                }
-                currentUrl = new URL(parsed, loc.trim()).toString();
-                if (code == 303 && !"GET".equalsIgnoreCase(currentMethod) && !"HEAD".equalsIgnoreCase(currentMethod)) {
-                    currentMethod = "GET";
-                }
-                continue;
-            }
-            return conn;
+    private static long parseUnsatisfiedRangeTotal(String header) {
+        if (header == null) return -1L;
+        int slash = header.lastIndexOf('/');
+        if (slash < 0 || slash >= header.length() - 1) return -1L;
+        String tail = header.substring(slash + 1).trim();
+        if ("*".equals(tail)) return -1L;
+        try {
+            long v = Long.parseLong(tail);
+            return v > 0L ? v : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
         }
-        throw new IOException("Too many redirects");
     }
 
-    private static void absorbSetCookies(SessionHeaders headers, String host, HttpURLConnection conn) {
-        if (host.isEmpty()) return;
-        List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
-        if (setCookies == null) setCookies = conn.getHeaderFields().get("set-cookie");
-        if (setCookies == null || setCookies.isEmpty()) return;
-        LinkedHashMap<String, String> jar = parseCookieMap(headers.learnedCookies.get(host));
-        for (String header : setCookies) {
-            if (header == null) continue;
-            String[] parts = header.split(";");
-            if (parts.length == 0) continue;
-            int eq = parts[0].indexOf('=');
-            if (eq <= 0) continue;
-            String name = parts[0].substring(0, eq).trim();
-            String val = parts[0].substring(eq + 1).trim();
-            String domain = host;
-            for (int i = 1; i < parts.length; i++) {
-                String p = parts[i].trim();
-                if (p.regionMatches(true, 0, "domain=", 0, 7)) {
-                    String d = p.substring(7).trim().toLowerCase(Locale.ROOT);
-                    if (d.startsWith(".")) d = d.substring(1);
-                    if (!d.isEmpty() && hostMatchesDomain(host, d)) domain = d;
-                }
-            }
-            if (domain.equals(host)) {
-                jar.put(name, val);
-            } else {
-                LinkedHashMap<String, String> domJar = parseCookieMap(headers.learnedCookies.get(domain));
-                domJar.put(name, val);
-                headers.learnedCookies.put(domain, joinCookieMap(domJar));
+    private static ByteRange parseMediaByteRange(String header, long expectedStart) throws IOException {
+        if (header != null && header.regionMatches(true, 0, "bytes ", 0, 6)) {
+            String[] parts = header.substring(6).split("[-/]", -1);
+            if (parts.length == 3) {
+                try {
+                    long start = Long.parseLong(parts[0]);
+                    long end = Long.parseLong(parts[1]);
+                    long total = Long.parseLong(parts[2]);
+                    if (start == expectedStart && start <= end && end < total) {
+                        return new ByteRange(start, end, total);
+                    }
+                } catch (NumberFormatException ignored) {}
             }
         }
-        if (!jar.isEmpty()) headers.learnedCookies.put(host, joinCookieMap(jar));
+        throw new IOException("Unexpected media byte range");
     }
 
-    private static String buildCookieHeader(SessionHeaders headers, String curHost, boolean sameRootDomain) {
-        LinkedHashMap<String, String> merged = new LinkedHashMap<>();
-        if ((sameRootDomain || headers.learnedCookies.isEmpty()) && !headers.initialCookie.isEmpty()) {
-            merged.putAll(parseCookieMap(headers.initialCookie));
+    static String downloadErrorMessage(Context context, Exception error) {
+        String message = error.getMessage();
+        boolean arabic = isArabic(context);
+        if ("HTTP 401".equals(message) || "HTTP 403".equals(message)) {
+            return (arabic ? "أعد فتح الفيديو واختر تياراً جديداً" : "Reopen the video and select a fresh stream")
+                    + " · " + message;
         }
-        for (var e : headers.learnedCookies.entrySet()) {
-            if (hostMatchesDomain(curHost, e.getKey())) {
-                merged.putAll(parseCookieMap(e.getValue()));
-            }
-        }
-        return joinCookieMap(merged);
+        return message != null ? message : (arabic ? "تعذّر إكمال التحميل" : "Download failed");
     }
 
-    private static LinkedHashMap<String, String> parseCookieMap(String header) {
-        LinkedHashMap<String, String> map = new LinkedHashMap<>();
-        if (header == null || header.isBlank()) return map;
-        for (String part : header.split(";")) {
-            int eq = part.indexOf('=');
-            if (eq > 0) {
-                map.put(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
-            }
-        }
-        return map;
-    }
-
-    private static String joinCookieMap(LinkedHashMap<String, String> map) {
-        if (map.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (var e : map.entrySet()) {
-            if (sb.length() > 0) sb.append("; ");
-            sb.append(e.getKey()).append('=').append(e.getValue());
-        }
-        return sb.toString();
+    private static HttpURLConnection openConnectionWithRedirects(String url, String method, String range,
+                                                                  PhoneModuleBridges.MediaHttpSession session) throws IOException {
+        return session.open(url, method, range, null, 30_000, ignored -> true);
     }
 
     // ---- System Progress & Completion Notifications ----
@@ -1582,33 +1548,8 @@ final class CinemaMediaDownloader {
         return loc != null && "ar".equalsIgnoreCase(loc.getLanguage());
     }
 
-    private static String deriveOrigin(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) return "";
-        try {
-            Uri u = Uri.parse(rawUrl.trim());
-            String scheme = u.getScheme();
-            String auth = u.getEncodedAuthority();
-            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                    && auth != null && !auth.isBlank() && u.getUserInfo() == null) {
-                return scheme.toLowerCase(Locale.ROOT) + "://" + auth;
-            }
-        } catch (Exception ignored) {}
-        return "";
-    }
 
-    private static String safeHostOf(String rawUrl) {
-        try {
-            String h = new URL(rawUrl).getHost();
-            return h == null ? "" : h.toLowerCase(Locale.ROOT);
-        } catch (Exception ignored) {
-            return "";
-        }
-    }
 
-    private static boolean hostMatchesDomain(String host, String domain) {
-        if (host.isEmpty() || domain.isEmpty()) return false;
-        return host.equals(domain) || host.endsWith("." + domain);
-    }
 
     private static String pathOnlyLower(String urlStr) {
         if (urlStr == null) return "";

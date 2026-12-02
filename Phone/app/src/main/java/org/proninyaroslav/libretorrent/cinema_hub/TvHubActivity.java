@@ -135,9 +135,12 @@ public final class TvHubActivity extends AppCompatActivity {
             @Override
             public void castBrowserMedia(Context context, PhoneModuleBridges.BrowserCastPayload p) {
                 if (context == null || p == null) return;
+                var stream = p.stream();
+                var video = stream.videoHeaders();
                 castFromBrowser(context, new BrowserCastRequest(
-                        p.url(), p.audioUrl(), p.format(), p.title(), p.height(), p.live(),
-                        p.referer(), p.origin(), p.userAgent(), p.cookie(), p.authorization(),
+                        stream.url(), stream.audioUrl(), stream.kind(), p.title(),
+                        "hls".equals(stream.kind()) ? stream.height() : 0, stream.live(),
+                        video.referer(), video.origin(), video.userAgent(), video.cookie(), video.authorization(),
                         p.subtitleUrl(), p.subtitleMime(), p.subtitleLanguage(), p.subtitleContent(),
                         p.subtitleReferer(), p.subtitleOrigin(), p.subtitleUserAgent(),
                         p.subtitleCookie(), p.subtitleAuthorization(),
@@ -147,7 +150,7 @@ public final class TvHubActivity extends AppCompatActivity {
                         p.secondarySubtitleCookie(), p.secondarySubtitleAuthorization(),
                         p.subtitleCatalogJson(), p.suppressAutoSubtitles(),
                         PhoneModuleBridges.hostShell().browserReturnTabId(),
-                        p.pauseCallback()));
+                        p.pauseCallback()), video.visitorId(), stream.audioHeaders(), p.fallback());
             }
 
             @Override
@@ -432,6 +435,10 @@ public final class TvHubActivity extends AppCompatActivity {
 
     private String webVideo;
     private String webAudio;
+    private PhoneModuleBridges.MediaHeaders webAudioHeaders;
+    private PhoneModuleBridges.MediaHeaders webFallbackHeaders;
+    private String webFallback;
+    private String webVisitorId;
     private String webFormat;
     private String webSubtitle;
     private String webSubtitleMime;
@@ -543,6 +550,12 @@ public final class TvHubActivity extends AppCompatActivity {
     }
 
     static void castFromBrowser(Context context, BrowserCastRequest req) {
+        castFromBrowser(context, req, "", null, null);
+    }
+
+    private static void castFromBrowser(Context context, BrowserCastRequest req,
+                                        String visitorId, PhoneModuleBridges.MediaHeaders audioHeaders,
+                                        PhoneModuleBridges.BrowserStream fallback) {
         if (req == null) return;
         browserPause = req.pause();
         String memSubPath = (req.subtitleContent() != null && !req.subtitleContent().isBlank())
@@ -552,6 +565,10 @@ public final class TvHubActivity extends AppCompatActivity {
         context.startActivity(new Intent(context, TvHubActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("web_video", req.url())
+                .putExtra("web_audio_session", bundleMediaHeaders(audioHeaders))
+                .putExtra("web_visitor", visitorId)
+                .putExtra("web_fallback", fallback == null ? "" : fallback.url())
+                .putExtra("web_fallback_session", fallback == null ? null : bundleMediaHeaders(fallback.videoHeaders()))
                 .putExtra("web_title", cleanCastTitle(req.title()))
                 .putExtra("web_audio", req.audioUrl())
                 .putExtra("web_format", req.format())
@@ -2270,37 +2287,40 @@ public final class TvHubActivity extends AppCompatActivity {
         }
     }
 
-    private static boolean isGooglevideoUrl(String url) {
-        if (url == null) return false;
-        String host = android.net.Uri.parse(url).getHost();
-        return host != null && (host.equalsIgnoreCase("googlevideo.com")
-                || host.toLowerCase(java.util.Locale.ROOT).endsWith(".googlevideo.com"));
+    private static Bundle bundleMediaHeaders(PhoneModuleBridges.MediaHeaders headers) {
+        if (headers == null) return null;
+        Bundle bundle = new Bundle();
+        bundle.putString("referer", headers.referer());
+        bundle.putString("origin", headers.origin());
+        bundle.putString("userAgent", headers.userAgent());
+        bundle.putString("cookie", headers.cookie());
+        bundle.putString("authorization", headers.authorization());
+        bundle.putString("visitorId", headers.visitorId());
+        return bundle;
+    }
+
+    private static PhoneModuleBridges.MediaHeaders readMediaHeaders(Bundle bundle) {
+        return new PhoneModuleBridges.MediaHeaders(bundle.getString("referer"), bundle.getString("origin"),
+                bundle.getString("userAgent"), bundle.getString("cookie"), bundle.getString("authorization"),
+                bundle.getString("visitorId"));
     }
 
     private String maybeProxyUrl(String targetUrl, String referer, String origin, String ua,
                                  String cookie, String auth, boolean isLive) {
+        return maybeProxyUrl(targetUrl, new PhoneModuleBridges.MediaHeaders(referer, origin, ua, cookie, auth), isLive);
+    }
+
+    private String maybeProxyUrl(String targetUrl, PhoneModuleBridges.MediaHeaders headers, boolean isLive) {
         if (targetUrl == null || targetUrl.isBlank()) return targetUrl;
-        String lower = targetUrl.toLowerCase(java.util.Locale.ROOT);
-        boolean isGoogle = isGooglevideoUrl(targetUrl);
-        boolean needsProxy = isGoogle
-                || targetUrl.startsWith("http://")
-                || (referer != null && !referer.isBlank())
-                || (origin != null && !origin.isBlank())
-                || (ua != null && !ua.isBlank())
-                || (cookie != null && !cookie.isBlank())
-                || (auth != null && !auth.isBlank())
-                || lower.contains(".m3u8")
-                || lower.contains(".mpd");
-        if (!needsProxy || socket == null || !socket.isOpen()) return targetUrl;
         try {
             String host = ensurePhoneVideoServerHost();
-            if (host == null) return targetUrl;
-            String proxyPath = PhoneVideoServer.registerProxySession(targetUrl, referer, origin, ua, cookie, auth, isLive);
+            if (host == null) return "";
+            String proxyPath = PhoneVideoServer.registerProxySession(targetUrl, headers, isLive);
             if (proxyPath != null) return "http://" + host + ":8766" + proxyPath;
         } catch (Exception e) {
-            android.util.Log.w("CinemaProxy", "Fallback direct URL for web cast", e);
+            android.util.Log.w("CinemaProxy", "Could not start the local web cast proxy", e);
         }
-        return targetUrl;
+        return "";
     }
 
     private String ensurePhoneVideoServerHost() throws java.io.IOException {
@@ -2354,6 +2374,18 @@ public final class TvHubActivity extends AppCompatActivity {
         webUserAgent = intent.getStringExtra("web_ua");
         webCookie = intent.getStringExtra("web_cookie");
         webAuthorization = intent.getStringExtra("web_auth");
+        webVisitorId = intent.getStringExtra("web_visitor");
+        webFallback = intent.getStringExtra("web_fallback");
+        Bundle fallbackSession = intent.getBundleExtra("web_fallback_session");
+        webFallbackHeaders = fallbackSession == null ? null : readMediaHeaders(fallbackSession);
+        var audioSession = intent.getBundleExtra("web_audio_session");
+        if (audioSession == null || audioSession.isEmpty()) {
+            var videoHeaders = new PhoneModuleBridges.MediaHeaders(
+                    webReferer, webOrigin, webUserAgent, webCookie, webAuthorization, webVisitorId);
+            webAudioHeaders = PhoneModuleBridges.sameMediaOrigin(webVideo, webAudio) ? videoHeaders : videoHeaders.withoutCredentials();
+        } else {
+            webAudioHeaders = readMediaHeaders(audioSession);
+        }
         webCastLive = intent.getBooleanExtra("web_live", false);
         webSuppressAutoSubs = intent.getBooleanExtra("web_suppress_auto_subs", false);
         setWebLive(webCastLive);
@@ -2375,7 +2407,9 @@ public final class TvHubActivity extends AppCompatActivity {
         try {
             activeWatchExcluded = true;
             activeWatchKind = "web";
-            activeWatchKey = "web:" + webVideo;
+            String legacyWatchKey = "web:" + webVideo;
+            activeWatchKey = "web:" + java.util.UUID.nameUUIDFromBytes(
+                    webVideo.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             activeWatchTitle = browserCastTitle == null ? "Web Video" : browserCastTitle;
             activeWatchUri = webVideo;
             activeWatchTorrentId = "";
@@ -2389,32 +2423,46 @@ public final class TvHubActivity extends AppCompatActivity {
             activeCastId = castId;
             var savedWeb = PhoneWatchStore.findBestEntry(TvHubActivity.this, activeWatchKey,
                     "movie", activeWatchImdbId, activeWatchTmdbId, 0, 0, activeWatchTitle);
+            if (savedWeb == null) {
+                savedWeb = PhoneWatchStore.findBestEntry(this, legacyWatchKey, "movie",
+                        activeWatchImdbId, activeWatchTmdbId, 0, 0, activeWatchTitle);
+            }
             if (savedWeb != null) {
                 if (activeWatchImdbId.isEmpty() && savedWeb.imdbId != null) activeWatchImdbId = savedWeb.imdbId;
                 if (activeWatchTmdbId <= 0) activeWatchTmdbId = savedWeb.tmdbId;
             }
             long webResume = (webCastLive || savedWeb == null || savedWeb.watched) ? 0L : savedWeb.positionMs;
             String castUrl, castAudioUrl, castSubUrl, castSub2Url;
-            castUrl = maybeProxyUrl(webVideo, webReferer, webOrigin, webUserAgent, webCookie, webAuthorization, webCastLive);
+            castUrl = maybeProxyUrl(webVideo, new PhoneModuleBridges.MediaHeaders(webReferer, webOrigin,
+                    webUserAgent, webCookie, webAuthorization, webVisitorId), webCastLive);
             castAudioUrl = (webAudio == null || webAudio.isBlank()) ? ""
-                    : maybeProxyUrl(webAudio, webReferer, webOrigin, webUserAgent, webCookie, webAuthorization, webCastLive);
+                    : maybeProxyUrl(webAudio, webAudioHeaders, webCastLive);
+            if (castUrl.isBlank() || (webAudio != null && !webAudio.isBlank() && castAudioUrl.isBlank())) {
+                notifyStatus(l("تعذّر إعداد بث الفيديو عبر الهاتف", "Could not start the local video cast"));
+                webVideo = null;
+                return;
+            }
             castSubUrl = resolveSubtitleUrlForCast(
                     webSubtitle, webSubtitleMemPath,
                     firstNonBlank(webSubtitleReferer, webReferer),
                     firstNonBlank(webSubtitleOrigin, webOrigin),
                     firstNonBlank(webSubtitleUserAgent, webUserAgent),
-                    firstNonBlank(webSubtitleCookie, webCookie),
-                    firstNonBlank(webSubtitleAuthorization, webAuthorization));
+                    firstNonBlank(webSubtitleCookie, PhoneModuleBridges.sameMediaOrigin(webVideo, webSubtitle) ? webCookie : ""),
+                    firstNonBlank(webSubtitleAuthorization, PhoneModuleBridges.sameMediaOrigin(webVideo, webSubtitle) ? webAuthorization : ""));
             castSub2Url = resolveSubtitleUrlForCast(
                     webSecondarySubtitle, webSecondarySubtitleMemPath,
                     firstNonBlank(webSecondarySubtitleReferer, webReferer),
                     firstNonBlank(webSecondarySubtitleOrigin, webOrigin),
                     firstNonBlank(webSecondarySubtitleUserAgent, webUserAgent),
-                    firstNonBlank(webSecondarySubtitleCookie, webCookie),
-                    firstNonBlank(webSecondarySubtitleAuthorization, webAuthorization));
+                    firstNonBlank(webSecondarySubtitleCookie, PhoneModuleBridges.sameMediaOrigin(webVideo, webSecondarySubtitle) ? webCookie : ""),
+                    firstNonBlank(webSecondarySubtitleAuthorization, PhoneModuleBridges.sameMediaOrigin(webVideo, webSecondarySubtitle) ? webAuthorization : ""));
             String castPayload = new org.json.JSONObject().put("type", "CAST_WEB")
                     .put("url", castUrl)
                     .put("audio_url", castAudioUrl)
+                    .put("fallback_url", (webFallback == null || webFallback.isBlank()) ? ""
+                            : maybeProxyUrl(webFallback, webFallbackHeaders != null ? webFallbackHeaders
+                            : new PhoneModuleBridges.MediaHeaders(webReferer, webOrigin, webUserAgent,
+                                    webCookie, webAuthorization, webVisitorId).withoutCredentials(), false))
                     .put("subtitle_url", castSubUrl)
                     .put("subtitle_mime", webSubtitleMime != null ? webSubtitleMime : "")
                     .put("subtitle_language", webSubtitleLang != null ? webSubtitleLang : "")

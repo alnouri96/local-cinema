@@ -14,21 +14,20 @@ final class PhoneVideoServer extends NanoHTTPD {
     private boolean photo;
     private final java.util.LinkedHashMap<String, Uri> audioFiles = new java.util.LinkedHashMap<>();
 
-    record ProxyTarget(String url, String referer, String origin, String userAgent,
-                       String cookie, String authorization) {}
+    record ProxyTarget(String url, PhoneModuleBridges.MediaHeaders headers) {}
 
     static final class ProxySession {
         final String id;
         final ProxyTarget root;
         final byte[] secret;
-        final java.util.concurrent.ConcurrentHashMap<String, String> learnedCookies =
-                new java.util.concurrent.ConcurrentHashMap<>();
+        final PhoneModuleBridges.MediaHttpSession http;
         volatile boolean isLive;
         volatile long lastAccessMs;
 
         ProxySession(String id, ProxyTarget root, boolean isLive, byte[] secret) {
             this.id = id;
             this.root = root;
+            this.http = PhoneModuleBridges.mediaHttpSession(root.url(), root.headers());
             this.isLive = isLive;
             this.secret = secret;
             this.lastAccessMs = System.currentTimeMillis();
@@ -167,41 +166,29 @@ final class PhoneVideoServer extends NanoHTTPD {
 
     static String registerProxySession(String url, String referer, String origin, String userAgent,
                                        String cookie, String authorization, boolean isLive) {
+        return registerProxySession(url, new PhoneModuleBridges.MediaHeaders(referer, origin, userAgent, cookie, authorization), isLive);
+    }
+
+    /** Keeps X-Goog-Visitor-Id with the proxied session so googlevideo.com receives the full browser identity. */
+    static String registerProxySession(String url, String referer, String origin, String userAgent,
+                                       String cookie, String authorization, String visitorId, boolean isLive) {
+        return registerProxySession(url, new PhoneModuleBridges.MediaHeaders(referer, origin, userAgent, cookie,
+                authorization, visitorId), isLive);
+    }
+
+    static String registerProxySession(String url, PhoneModuleBridges.MediaHeaders headers, boolean isLive) {
         if (url == null || url.isBlank()) return null;
         pruneProxySessions();
         String id = java.util.UUID.randomUUID().toString().replace("-", "");
         byte[] secret = new byte[32];
         PROXY_RNG.nextBytes(secret);
-        String cleanRef = referer == null ? "" : referer.trim();
-        String cleanOrigin = origin == null ? "" : origin.trim();
-        if (cleanOrigin.isEmpty() && !cleanRef.isEmpty()) {
-            cleanOrigin = deriveOriginFromUrl(cleanRef);
-        }
-        ProxyTarget root = new ProxyTarget(
-                url.trim(),
-                cleanRef,
-                cleanOrigin,
-                userAgent == null ? "" : userAgent.trim(),
-                cookie == null ? "" : cookie.trim(),
-                authorization == null ? "" : authorization.trim());
+        if (isForbiddenSsrfUrl(url, url)) return null;
+        ProxyTarget root = new ProxyTarget(url.trim(), headers);
         ProxySession session = new ProxySession(id, root, isLive, secret);
         PROXY_SESSIONS.put(id, session);
         return session.rootPath();
     }
 
-    private static String deriveOriginFromUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) return "";
-        try {
-            Uri u = Uri.parse(rawUrl.trim());
-            String scheme = u.getScheme();
-            String auth = u.getEncodedAuthority();
-            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                    && auth != null && !auth.isBlank() && u.getUserInfo() == null) {
-                return scheme.toLowerCase(java.util.Locale.ROOT) + "://" + auth;
-            }
-        } catch (Exception ignored) {}
-        return "";
-    }
 
     private static void pruneProxySessions() {
         long now = System.currentTimeMillis();
@@ -543,6 +530,10 @@ final class PhoneVideoServer extends NanoHTTPD {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "Bad request");
         }
 
+        if (CinemaMediaHttpSession.isGoogleVideoPlaybackUrl(targetUrl)) {
+            return serveGoogleVideoProxy(ps, targetUrl, session.getMethod(), session.getHeaders());
+        }
+
         java.net.HttpURLConnection conn = null;
         try {
             conn = openProxyConnection(ps, targetUrl, session.getMethod().name(), session.getHeaders());
@@ -596,12 +587,17 @@ final class PhoneVideoServer extends NanoHTTPD {
                 String contentRange = conn.getHeaderField("Content-Range");
                 String acceptRanges = conn.getHeaderField("Accept-Ranges");
                 String retryAfter = conn.getHeaderField("Retry-After");
+                long contentLength = conn.getContentLengthLong();
                 conn.disconnect();
                 conn = null;
                 var res = newFixedLengthResponse(status, resolvedMime, "");
                 if (contentRange != null) res.addHeader("Content-Range", contentRange);
                 if (acceptRanges != null) res.addHeader("Accept-Ranges", acceptRanges);
+                else if (code == 206) res.addHeader("Accept-Ranges", "bytes");
                 if (retryAfter != null) res.addHeader("Retry-After", retryAfter);
+                if (session.getMethod() == Method.HEAD && code < 400 && contentLength >= 0L) {
+                    res.addHeader("Content-Length", String.valueOf(contentLength));
+                }
                 return res;
             }
 
@@ -618,7 +614,8 @@ final class PhoneVideoServer extends NanoHTTPD {
                     ? newFixedLengthResponse(status, resolvedMime, bodyStream, len)
                     : newChunkedResponse(status, resolvedMime, bodyStream);
             String acceptRanges = activeConn.getHeaderField("Accept-Ranges");
-            res.addHeader("Accept-Ranges", acceptRanges != null ? acceptRanges : "bytes");
+            if (acceptRanges != null) res.addHeader("Accept-Ranges", acceptRanges);
+            else if (code == 206) res.addHeader("Accept-Ranges", "bytes");
             String contentRange = activeConn.getHeaderField("Content-Range");
             if (contentRange != null) res.addHeader("Content-Range", contentRange);
             res.addHeader("Cache-Control", ps.isLive ? "no-store, no-cache, must-revalidate" : "no-cache");
@@ -630,130 +627,296 @@ final class PhoneVideoServer extends NanoHTTPD {
         }
     }
 
-    private static java.net.HttpURLConnection openProxyConnection(ProxySession ps, String startUrl,
-                                                                  String method,
-                                                                  java.util.Map<String, String> reqHeaders) throws IOException {
-        String currentUrl = startUrl;
-        String currentMethod = method;
-        String rootHost = safeHostOf(ps.root.url());
-        for (int hop = 0; hop <= 6; hop++) {
-            if (isForbiddenSsrfUrl(currentUrl, ps.root.url())) {
-                throw new IOException("Blocked redirect target");
-            }
-            java.net.URL parsed = new java.net.URL(currentUrl);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) parsed.openConnection();
-            conn.setRequestMethod(currentMethod);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(25000);
-            if (!ps.root.referer().isEmpty()) conn.setRequestProperty("Referer", ps.root.referer());
-            String effectiveOrigin = ps.root.origin();
-            if (effectiveOrigin.isEmpty() && !ps.root.referer().isEmpty()) {
-                effectiveOrigin = deriveOriginFromUrl(ps.root.referer());
-            }
-            if (!effectiveOrigin.isEmpty()) conn.setRequestProperty("Origin", effectiveOrigin);
-            if (!ps.root.userAgent().isEmpty()) conn.setRequestProperty("User-Agent", ps.root.userAgent());
+    private static java.net.HttpURLConnection openProxyConnection(ProxySession session, String url,
+                                                                 String method,
+                                                                 java.util.Map<String, String> requestHeaders) throws IOException {
+        return openProxyConnectionWithRange(session, url, method,
+                requestHeaders.get("range"), requestHeaders.get("if-range"));
+    }
 
-            String curHost = safeHostOf(currentUrl);
-            boolean sameDomain = hostMatchesDomain(curHost, rootHost);
-            String cookieHeader = buildCookieHeader(ps, curHost, sameDomain);
-            if (!cookieHeader.isEmpty()) conn.setRequestProperty("Cookie", cookieHeader);
-            if (sameDomain && !ps.root.authorization().isEmpty()) {
-                conn.setRequestProperty("Authorization", ps.root.authorization());
+    private static java.net.HttpURLConnection openProxyConnectionWithRange(ProxySession session, String url,
+                                                                          String method, String range,
+                                                                          String ifRange) throws IOException {
+        return session.http.open(url, method, range, ifRange,
+                25_000, candidate -> !isForbiddenSsrfUrl(candidate, session.root.url()));
+    }
+
+    private Response serveGoogleVideoProxy(ProxySession ps, String targetUrl, Method method,
+                                           java.util.Map<String, String> reqHeaders) {
+        final long chunkSize = 4L * 1024L * 1024L;
+        long clenHint = CinemaMediaHttpSession.extractGoogleVideoClen(targetUrl);
+        String rawRange = reqHeaders != null ? reqHeaders.get("range") : null;
+        String ifRange = reqHeaders != null ? reqHeaders.get("if-range") : null;
+
+        if (method == Method.HEAD) {
+            java.net.HttpURLConnection probe = null;
+            try {
+                probe = openProxyConnectionWithRange(ps, targetUrl, "GET", "bytes=0-1", null);
+                int code = probe.getResponseCode();
+                String finalUrlStr = probe.getURL() != null ? probe.getURL().toExternalForm() : targetUrl;
+                String rawCt = probe.getContentType();
+                String baseMime = (rawCt == null || rawCt.isBlank())
+                        ? "application/octet-stream"
+                        : rawCt.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+                String resolvedMime = inferProxyMime(baseMime, finalUrlStr);
+                long[] cr = parseContentRangeHeader(probe.getHeaderField("Content-Range"));
+                long total = (cr != null && cr[2] > 0L) ? cr[2] : (clenHint > 0L ? clenHint : probe.getContentLengthLong());
+                probe.disconnect();
+                probe = null;
+                if (code != 200 && code != 206) {
+                    return newFixedLengthResponse(mapHttpStatus(code), resolvedMime, "");
+                }
+                var res = newFixedLengthResponse(Response.Status.OK, resolvedMime, "");
+                res.addHeader("Accept-Ranges", "bytes");
+                res.addHeader("Cache-Control", "no-cache");
+                if (total > 0L) res.addHeader("Content-Length", Long.toString(total));
+                return res;
+            } catch (IOException | RuntimeException err) {
+                if (probe != null) probe.disconnect();
+                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Proxy error");
             }
-            if (reqHeaders != null) {
-                String range = reqHeaders.get("range");
-                if (range != null && !range.isBlank()) conn.setRequestProperty("Range", range);
-                String ifRange = reqHeaders.get("if-range");
-                if (ifRange != null && !ifRange.isBlank()) conn.setRequestProperty("If-Range", ifRange);
+        }
+
+        boolean clientSentRange = rawRange != null && !rawRange.isBlank();
+        long startOffset = 0L;
+        long requestedEnd = -1L;
+        if (clientSentRange) {
+            var m = java.util.regex.Pattern.compile("bytes=(\\d*)-(\\d*)").matcher(rawRange.trim());
+            if (m.matches()) {
+                try {
+                    String g1 = m.group(1);
+                    String g2 = m.group(2);
+                    if (g1.isEmpty() && !g2.isEmpty() && clenHint > 0L) {
+                        long suffix = Long.parseLong(g2);
+                        startOffset = Math.max(0L, clenHint - suffix);
+                        requestedEnd = clenHint - 1L;
+                    } else if (!g1.isEmpty()) {
+                        startOffset = Long.parseLong(g1);
+                        if (!g2.isEmpty()) {
+                            requestedEnd = Long.parseLong(g2);
+                            if (requestedEnd < startOffset) {
+                                return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "");
+                            }
+                        }
+                    }
+                } catch (NumberFormatException badRange) {
+                    return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "");
+                }
+            }
+        }
+
+        if (clenHint > 0L && startOffset >= clenHint) {
+            var res = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "");
+            res.addHeader("Content-Range", "bytes */" + clenHint);
+            return res;
+        }
+
+        long maxEnd = requestedEnd >= 0L ? requestedEnd : Long.MAX_VALUE;
+        if (clenHint > 0L) maxEnd = Math.min(maxEnd, clenHint - 1L);
+        long firstEnd = startOffset + Math.min(chunkSize - 1L, Math.max(0L, maxEnd - startOffset));
+
+        java.net.HttpURLConnection firstConn = null;
+        try {
+            firstConn = openProxyConnectionWithRange(ps, targetUrl, "GET",
+                    "bytes=" + startOffset + "-" + firstEnd, ifRange);
+            int code = firstConn.getResponseCode();
+            String edgeUrl = firstConn.getURL() != null ? firstConn.getURL().toExternalForm() : targetUrl;
+            String rawCt = firstConn.getContentType();
+            String baseMime = (rawCt == null || rawCt.isBlank())
+                    ? "application/octet-stream"
+                    : rawCt.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+            String resolvedMime = inferProxyMime(baseMime, edgeUrl);
+
+            if (code >= 400) {
+                String contentRange = firstConn.getHeaderField("Content-Range");
+                firstConn.disconnect();
+                firstConn = null;
+                var res = newFixedLengthResponse(mapHttpStatus(code), resolvedMime, "");
+                if (contentRange != null) res.addHeader("Content-Range", contentRange);
+                return res;
             }
 
-            int code = conn.getResponseCode();
-            absorbSetCookies(ps, curHost, conn);
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = conn.getHeaderField("Location");
+            if (code == 200) {
+                final var activeConn = firstConn;
+                var bodyStream = new java.io.FilterInputStream(
+                        new java.io.BufferedInputStream(activeConn.getInputStream(), 256 * 1024)) {
+                    @Override public void close() throws IOException {
+                        try { super.close(); } finally { activeConn.disconnect(); }
+                    }
+                };
+                firstConn = null;
+                long len = activeConn.getContentLengthLong();
+                Response res = len >= 0L
+                        ? newFixedLengthResponse(Response.Status.OK, resolvedMime, bodyStream, len)
+                        : newChunkedResponse(Response.Status.OK, resolvedMime, bodyStream);
+                res.addHeader("Accept-Ranges", "bytes");
+                res.addHeader("Cache-Control", "no-cache");
+                return res;
+            }
+
+            long[] cr = parseContentRangeHeader(firstConn.getHeaderField("Content-Range"));
+            long totalSize = (cr != null && cr[2] > 0L) ? cr[2] : clenHint;
+            long chunkActualEnd = (cr != null && cr[0] == startOffset && cr[1] >= startOffset)
+                    ? cr[1]
+                    : (firstConn.getContentLengthLong() > 0L ? startOffset + firstConn.getContentLengthLong() - 1L : firstEnd);
+            if (totalSize <= 0L) totalSize = chunkActualEnd + 1L;
+            long targetFinalEnd = requestedEnd >= 0L ? Math.min(requestedEnd, totalSize - 1L) : (totalSize - 1L);
+            long firstChunkBytes = Math.min(chunkActualEnd, targetFinalEnd) - startOffset + 1L;
+            long totalToServe = targetFinalEnd - startOffset + 1L;
+
+            var stitched = new GoogleVideoRangeInputStream(
+                    ps, targetUrl, edgeUrl, firstConn, firstChunkBytes,
+                    startOffset + firstChunkBytes, targetFinalEnd, chunkSize);
+            firstConn = null;
+
+            Response.IStatus status = clientSentRange ? Response.Status.PARTIAL_CONTENT : Response.Status.OK;
+            var res = newFixedLengthResponse(status, resolvedMime, stitched, totalToServe);
+            res.addHeader("Accept-Ranges", "bytes");
+            if (clientSentRange) {
+                res.addHeader("Content-Range", "bytes " + startOffset + "-" + targetFinalEnd + "/" + totalSize);
+            }
+            res.addHeader("Cache-Control", "no-cache");
+            return res;
+        } catch (IOException | RuntimeException error) {
+            if (firstConn != null) firstConn.disconnect();
+            android.util.Log.w("CinemaProxy", "GoogleVideo proxy failed for host=" + safeHostOf(targetUrl), error);
+            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Proxy error");
+        }
+    }
+
+    private static long[] parseContentRangeHeader(String header) {
+        if (header == null || !header.regionMatches(true, 0, "bytes ", 0, 6)) return null;
+        String[] parts = header.substring(6).trim().split("[-/]", -1);
+        if (parts.length != 3) return null;
+        try {
+            long s = Long.parseLong(parts[0].trim());
+            long e = Long.parseLong(parts[1].trim());
+            long t = "*".equals(parts[2].trim()) ? -1L : Long.parseLong(parts[2].trim());
+            return new long[]{s, e, t};
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static final class GoogleVideoRangeInputStream extends java.io.InputStream {
+        private final ProxySession session;
+        private final String rootUrl;
+        private String stickyEdgeUrl;
+        private final long finalEnd;
+        private final long chunkSize;
+        private java.net.HttpURLConnection currentConn;
+        private java.io.InputStream currentIn;
+        private long remainingInChunk;
+        private long nextChunkStart;
+        private boolean closed;
+
+        GoogleVideoRangeInputStream(ProxySession session, String rootUrl, String initialEdgeUrl,
+                                    java.net.HttpURLConnection firstConn, long firstChunkBytes,
+                                    long nextChunkStart, long finalEnd, long chunkSize) throws IOException {
+            this.session = session;
+            this.rootUrl = rootUrl;
+            this.stickyEdgeUrl = CinemaMediaHttpSession.sameGoogleVideoFamily(rootUrl, initialEdgeUrl)
+                    ? initialEdgeUrl : rootUrl;
+            this.currentConn = firstConn;
+            this.currentIn = new java.io.BufferedInputStream(firstConn.getInputStream(), 256 * 1024);
+            this.remainingInChunk = firstChunkBytes;
+            this.nextChunkStart = nextChunkStart;
+            this.finalEnd = finalEnd;
+            this.chunkSize = chunkSize;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n == -1 ? -1 : (one[0] & 0xFF);
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (closed) return -1;
+            if (len == 0) return 0;
+            while (true) {
+                if (remainingInChunk > 0L && currentIn != null) {
+                    int toRead = (int) Math.min(len, remainingInChunk);
+                    int n = currentIn.read(b, off, toRead);
+                    if (n > 0) {
+                        remainingInChunk -= n;
+                        if (remainingInChunk == 0L) closeCurrentChunk();
+                        return n;
+                    }
+                    closeCurrentChunk();
+                    if (remainingInChunk > 0L) {
+                        throw new IOException("Premature EOF in GoogleVideo chunk");
+                    }
+                }
+                if (nextChunkStart > finalEnd) {
+                    return -1;
+                }
+                openNextChunk();
+            }
+        }
+
+        private void openNextChunk() throws IOException {
+            long reqEnd = Math.min(nextChunkStart + chunkSize - 1L, finalEnd);
+            String rangeHeader = "bytes=" + nextChunkStart + "-" + reqEnd;
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = openProxyConnectionWithRange(session, stickyEdgeUrl, "GET", rangeHeader, null);
+                int code = conn.getResponseCode();
+                if (code != 206 && !stickyEdgeUrl.equals(rootUrl)) {
+                    conn.disconnect();
+                    stickyEdgeUrl = rootUrl;
+                    conn = openProxyConnectionWithRange(session, rootUrl, "GET", rangeHeader, null);
+                    code = conn.getResponseCode();
+                }
+                if (code != 206) {
+                    conn.disconnect();
+                    throw new IOException("GoogleVideo chunk HTTP " + code);
+                }
+                if (conn.getURL() != null) {
+                    String resolved = conn.getURL().toExternalForm();
+                    if (CinemaMediaHttpSession.sameGoogleVideoFamily(rootUrl, resolved)) {
+                        stickyEdgeUrl = resolved;
+                    }
+                }
+                long[] parsed = parseContentRangeHeader(conn.getHeaderField("Content-Range"));
+                long chunkBytes = (parsed != null && parsed[0] == nextChunkStart && parsed[1] >= nextChunkStart)
+                        ? (Math.min(parsed[1], finalEnd) - nextChunkStart + 1L)
+                        : (reqEnd - nextChunkStart + 1L);
+                this.currentConn = conn;
+                this.currentIn = new java.io.BufferedInputStream(conn.getInputStream(), 256 * 1024);
+                this.remainingInChunk = chunkBytes;
+                this.nextChunkStart = nextChunkStart + chunkBytes;
+            } catch (IOException ioErr) {
+                if (conn != null && conn != this.currentConn) conn.disconnect();
+                if (!stickyEdgeUrl.equals(rootUrl) && this.currentConn == null) {
+                    stickyEdgeUrl = rootUrl;
+                    openNextChunk();
+                    return;
+                }
+                throw ioErr;
+            }
+        }
+
+        private void closeCurrentChunk() {
+            var in = currentIn;
+            var conn = currentConn;
+            currentIn = null;
+            currentConn = null;
+            if (in != null) {
+                try { in.close(); } catch (IOException ignored) {}
+            }
+            if (conn != null) {
                 conn.disconnect();
-                if (loc == null || loc.isBlank()) {
-                    throw new IOException("Redirect without Location");
-                }
-                currentUrl = new java.net.URL(parsed, loc.trim()).toString();
-                if (code == 303 && !"GET".equalsIgnoreCase(currentMethod) && !"HEAD".equalsIgnoreCase(currentMethod)) {
-                    currentMethod = "GET";
-                }
-                continue;
             }
-            return conn;
         }
-        throw new IOException("Too many redirects");
-    }
 
-    private static void absorbSetCookies(ProxySession ps, String host, java.net.HttpURLConnection conn) {
-        if (host.isEmpty()) return;
-        java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
-        if (setCookies == null) setCookies = conn.getHeaderFields().get("set-cookie");
-        if (setCookies == null || setCookies.isEmpty()) return;
-        java.util.LinkedHashMap<String, String> jar = parseCookieMap(ps.learnedCookies.get(host));
-        for (String header : setCookies) {
-            if (header == null) continue;
-            String[] parts = header.split(";");
-            if (parts.length == 0) continue;
-            int eq = parts[0].indexOf('=');
-            if (eq <= 0) continue;
-            String name = parts[0].substring(0, eq).trim();
-            String val = parts[0].substring(eq + 1).trim();
-            String domain = host;
-            for (int i = 1; i < parts.length; i++) {
-                String p = parts[i].trim();
-                if (p.regionMatches(true, 0, "domain=", 0, 7)) {
-                    String d = p.substring(7).trim().toLowerCase(java.util.Locale.ROOT);
-                    if (d.startsWith(".")) d = d.substring(1);
-                    if (!d.isEmpty() && hostMatchesDomain(host, d)) domain = d;
-                }
-            }
-            if (domain.equals(host)) {
-                jar.put(name, val);
-            } else {
-                java.util.LinkedHashMap<String, String> domJar = parseCookieMap(ps.learnedCookies.get(domain));
-                domJar.put(name, val);
-                ps.learnedCookies.put(domain, joinCookieMap(domJar));
-            }
+        @Override
+        public void close() {
+            closed = true;
+            closeCurrentChunk();
         }
-        if (!jar.isEmpty()) ps.learnedCookies.put(host, joinCookieMap(jar));
-    }
-
-    private static String buildCookieHeader(ProxySession ps, String curHost, boolean sameRootDomain) {
-        java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
-        if (sameRootDomain && !ps.root.cookie().isEmpty()) {
-            merged.putAll(parseCookieMap(ps.root.cookie()));
-        }
-        for (var e : ps.learnedCookies.entrySet()) {
-            if (hostMatchesDomain(curHost, e.getKey())) {
-                merged.putAll(parseCookieMap(e.getValue()));
-            }
-        }
-        return joinCookieMap(merged);
-    }
-
-    private static java.util.LinkedHashMap<String, String> parseCookieMap(String header) {
-        java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
-        if (header == null || header.isBlank()) return map;
-        for (String part : header.split(";")) {
-            int eq = part.indexOf('=');
-            if (eq > 0) {
-                map.put(part.substring(0, eq).trim(), part.substring(eq + 1).trim());
-            }
-        }
-        return map;
-    }
-
-    private static String joinCookieMap(java.util.LinkedHashMap<String, String> map) {
-        if (map.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (var e : map.entrySet()) {
-            if (sb.length() > 0) sb.append("; ");
-            sb.append(e.getKey()).append('=').append(e.getValue());
-        }
-        return sb.toString();
     }
 
     private static byte[] readProxyManifest(java.io.InputStream in) throws IOException {
@@ -951,6 +1114,16 @@ final class PhoneVideoServer extends NanoHTTPD {
         if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
         if (lower.endsWith(".vtt")) return "text/vtt; charset=utf-8";
         if (lower.endsWith(".srt")) return "application/x-subrip; charset=utf-8";
+        if ((upstreamMime == null || upstreamMime.isBlank() || "application/octet-stream".equalsIgnoreCase(upstreamMime))
+                && urlStr != null) {
+            try {
+                String qMime = Uri.parse(urlStr).getQueryParameter("mime");
+                if (qMime != null) {
+                    String base = qMime.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+                    if (base.startsWith("video/") || base.startsWith("audio/")) return base;
+                }
+            } catch (Exception ignored) {}
+        }
         return upstreamMime;
     }
 
@@ -1022,10 +1195,6 @@ final class PhoneVideoServer extends NanoHTTPD {
         }
     }
 
-    private static boolean hostMatchesDomain(String host, String domain) {
-        if (host.isEmpty() || domain.isEmpty()) return false;
-        return host.equals(domain) || host.endsWith("." + domain);
-    }
 
     private static boolean isForbiddenSsrfUrl(String rawUrl, String rootUrl) {
         try {

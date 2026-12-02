@@ -10,6 +10,7 @@ import com.archos.mediacenter.video.browser.adapters.mappers.VideoCursorMapper;
 import com.archos.mediascraper.BaseTags;
 import com.meedx.providers.ApiKeyStore;
 import com.meedx.providers.SubtitleMatch;
+import com.meedx.providers.UnifiedSubtitleConfig;
 import org.json.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -25,7 +26,7 @@ public final class CinemaAutoSubtitles {
         return c.equals("ar")||c.equals("ara")||c.startsWith("ar-")||n.contains("arabic")||n.contains("العربية")||n.contains("عربي");
     }
     public static String preferredLanguage(Context context){
-        return PreferenceManager.getDefaultSharedPreferences(context).getString("subsource_language","arabic");
+        return UnifiedSubtitleConfig.primaryLanguage(context);
     }
 
     static String languageLabel(String language){
@@ -63,18 +64,26 @@ public final class CinemaAutoSubtitles {
     }
 
     public static boolean matchesPreferredLanguage(Context context,String code,String name){
-        String preferred=preferredLanguage(context);
-        if("arabic".equals(preferred))return arabic(code,name);
-        if(name!=null&&name.toLowerCase(Locale.ROOT).contains(preferred))return true;
-        if(code==null||code.isBlank())return false;
-        String display=Locale.forLanguageTag(code.replace('_','-')).getDisplayLanguage(Locale.ENGLISH);
-        return preferred.equalsIgnoreCase(display)||preferred.equalsIgnoreCase(code);
+        return preferredLanguage(context).equals(CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(code, name));
     }
+
     public static long selected(Context c,Uri uri){return PreferenceManager.getDefaultSharedPreferences(c).getLong(SubtitleStorage.preferenceKey(uri)+"_subsource_id",-1);}
     public static void remember(Context c,Uri uri,long id){PreferenceManager.getDefaultSharedPreferences(c).edit().putLong(SubtitleStorage.preferenceKey(uri)+"_subsource_id",id).commit();}
     public static synchronized Outcome fetch(Context c,Uri uri,long videoId,BooleanSupplier current) throws Exception {
-        if(!current.getAsBoolean()||!PreferenceManager.getDefaultSharedPreferences(c).getBoolean("subsource_enabled",true))return skip("disabled-or-cancelled");
-        try(SubtitleStorage storage=new SubtitleStorage(c)){if(storage.lookup(uri)!=null)return skip("already-bound");}
+        var selection = UnifiedSubtitleConfig.primarySelection(c, CinemaTrackChoices.primaryMode(c, uri));
+        // This background entry point has no playback metadata to rule out earlier sources.
+        if (!current.getAsBoolean() || selection.sources().isEmpty()
+                || !UnifiedSubtitleConfig.PRIO_ONLINE.equals(selection.sources().get(0))) {
+            return skip("disabled-or-cancelled");
+        }
+        if (CinemaTrackChoices.hasManualPrimary(c, uri)) return skip("manual-choice");
+        String language = selection.language();
+        try (SubtitleStorage storage = new SubtitleStorage(c)) {
+            if (storage.lookupManual(uri) != null
+                    || SubtitleStorage.matchesLanguage(storage.lookup(uri), language)) return skip("already-bound");
+        }
+        BooleanSupplier active = () -> current.getAsBoolean() && !CinemaTrackChoices.hasManualPrimary(c, uri)
+                && selection.equals(UnifiedSubtitleConfig.primarySelection(c, CinemaTrackChoices.primaryMode(c, uri)));
         List<String> keys=new ApiKeyStore(c).read();
         Video video=null;
         try(Cursor cursor=c.getContentResolver().query(com.archos.mediaprovider.video.VideoStore.Video.Media.EXTERNAL_CONTENT_URI,
@@ -93,14 +102,14 @@ public final class CinemaAutoSubtitles {
         }
         if(imdb==null||!imdb.matches("tt[0-9]+"))return skip("no-verified-imdb-id");
         if(keys.isEmpty()){
-            var freeSubs = com.meedx.providers.ZeroConfigSubtitles.search(imdb, season >= 0 || episode >= 0, season, episode, preferredLanguage(c));
+            var freeSubs = com.meedx.providers.ZeroConfigSubtitles.search(imdb, season >= 0 || episode >= 0, season, episode, language);
             for(var item : freeSubs){
-                if(!current.getAsBoolean())return skip("cancelled");
+                if(!active.getAsBoolean())return skip("cancelled");
                 try{
                     byte[] raw = com.meedx.providers.ZeroConfigSubtitles.download(item.url);
                     byte[] clean = SubtitleStorage.utf8(raw);
                     try(SubtitleStorage storage=new SubtitleStorage(c)){
-                        var saved = storage.save(uri, new SubtitleStorage.Entry("subtitle.srt", clean), 0L, current);
+                        var saved = storage.saveAutomatic(uri, new SubtitleStorage.Entry("subtitle.srt", clean), language, active);
                         return new Outcome(saved, "zero-config-free");
                     }
                 }catch(Exception ignored){}
@@ -112,10 +121,9 @@ public final class CinemaAutoSubtitles {
         long movie=-1;int count=0;Set<Long> seen=new HashSet<>();
         for(int i=0;i<titles.length();i++){JSONObject t=titles.getJSONObject(i);long id=t.optLong("movieId",-1);if(id>=0&&seen.add(id)&&imdb.equals(t.optString("imdbId"))&&(season<0||t.optInt("season",-1)==season)){movie=id;count++;}}
         if(count!=1)return skip("ambiguous-or-missing-title");
-        String language=preferredLanguage(c);
         long best=-1;String bestRelease="";SubtitleMatch.Result rank=null;
         for(int page=1,pages=1;page<=pages;page++){
-            if(!current.getAsBoolean())return skip("cancelled");
+            if(!active.getAsBoolean())return skip("cancelled");
             JSONObject response=api.json("/subtitles?movieId="+movie+"&language="+SubsourceClient.encode(language)+"&limit=100&page="+page+"&sort=rating");
             JSONObject pagination=response.optJSONObject("pagination");pages=pagination==null?1:pagination.optInt("pages",1);if(pages>10)return skip("too-many-pages-review-manually");
             JSONArray subs=response.getJSONArray("data");
@@ -129,7 +137,7 @@ public final class CinemaAutoSubtitles {
                 }
             }
         }
-        if(best<0||!current.getAsBoolean())return skip("no-confident-release-or-cancelled");
+        if(best<0||!active.getAsBoolean())return skip("no-confident-release-or-cancelled");
         List<SubtitleStorage.Entry> entries=SubtitleStorage.unpack(api.download(best));
         SubtitleStorage.Entry chosen=null;
         if(entries.size()==1){
@@ -141,7 +149,7 @@ public final class CinemaAutoSubtitles {
             for(var entry:entries){var match=SubtitleMatch.rank(video.getFileNameWithExtension(),entry.name(),true,season,episode,null,null,null,null,0,0);if(match.episodeConflict())continue;if(match.score()>score){chosen=entry;score=match.score();tie=false;}else if(match.score()==score)tie=true;}
             if(tie||score<40)return skip("ambiguous-archive");
         }
-        if(chosen==null||!current.getAsBoolean())return skip("cancelled");
-        try(SubtitleStorage storage=new SubtitleStorage(c)){var saved=storage.save(uri,chosen,best,current);remember(c,uri,best);PreferenceManager.getDefaultSharedPreferences(c).edit().putString(SubtitleStorage.preferenceKey(uri)+"_subsource_release",bestRelease).commit();return new Outcome(saved,saved.besideVideo()?"downloaded-beside-video":"downloaded-private-fallback");}
+        if(chosen==null||!active.getAsBoolean())return skip("cancelled");
+        try(SubtitleStorage storage=new SubtitleStorage(c)){var saved=storage.saveAutomatic(uri, chosen, language, active);remember(c,uri,best);PreferenceManager.getDefaultSharedPreferences(c).edit().putString(SubtitleStorage.preferenceKey(uri)+"_subsource_release",bestRelease).commit();return new Outcome(saved,saved.besideVideo()?"downloaded-beside-video":"downloaded-private-fallback");}
     }
 }

@@ -99,6 +99,21 @@ public final class CinemaEngineBoundary {
                 p.displayModes());
     }
 
+    public static boolean applyDisplayMode(android.view.Window window, float fps, int width, int height) {
+        Display display = window.getDecorView().getDisplay();
+        if (display == null || fps <= 0) return false;
+        int policy = getDisplayMode(window.getContext());
+        if (policy <= DISPLAY_MODE_OFF) return true;
+        Display.Mode mode = selectDisplayMode(display.getMode(), display.getSupportedModes(), fps, width, height, policy);
+        if (mode == null) return false;
+        var attributes = window.getAttributes();
+        if (attributes.preferredDisplayModeId != mode.getModeId()) {
+            attributes.preferredDisplayModeId = mode.getModeId();
+            window.setAttributes(attributes);
+        }
+        return true;
+    }
+
     /** Selects the optimal HDMI {@link Display.Mode} for the active frame rate and resolution policy. */
     public static Display.Mode selectDisplayMode(
             Display.Mode current,
@@ -129,6 +144,18 @@ public final class CinemaEngineBoundary {
             return VideoInfoCommonClass.retrieveMetadata(video, context.getApplicationContext());
         } catch (Exception ignored) {
             return video.getMetadata();
+        }
+    }
+
+    static VideoMetadata probeStreamMetadata(Context context, android.net.Uri source, java.util.Map<String, String> headers) {
+        String path = "file".equals(source.getScheme()) ? source.getPath() : source.toString();
+        if (path == null) return new VideoMetadata();
+        try {
+            VideoMetadata metadata = new VideoMetadata(path);
+            metadata.fillFromRetriever(context, headers);
+            return metadata;
+        } catch (RuntimeException | UnsatisfiedLinkError unavailable) {
+            return new VideoMetadata();
         }
     }
 

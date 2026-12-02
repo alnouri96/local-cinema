@@ -2073,10 +2073,12 @@ public final class CinemaLinkServer extends WebSocketServer {
                         main.post(() -> {
                             if (foreground instanceof CinemaHlsActivity hls) {
                                 if (castId.isEmpty() || hls.matchesCastId(castId)) {
-                                    hls.setSubtitle(decoded.ext(), decoded.utf8Bytes(), isSecondary);
+                                    hls.applyRemoteDecodedSubtitle(decoded, isSecondary,
+                                            dataB64.isBlank() ? android.net.Uri.parse(subUrl) : null);
                                 }
                             } else if (foreground instanceof com.archos.mediacenter.video.player.PlayerActivity activity) {
-                                activity.applyRemoteDecodedSubtitle(decoded, isSecondary);
+                                activity.applyRemoteDecodedSubtitle(decoded, isSecondary,
+                                        dataB64.isBlank() ? android.net.Uri.parse(subUrl) : null);
                             }
                         });
                     } catch (Exception error) {
@@ -2270,6 +2272,11 @@ public final class CinemaLinkServer extends WebSocketServer {
                 var url = android.net.Uri.parse(command.getString("url"));
                 String format = command.optString("format");
                 String audio = command.optString("audio_url");
+                var fallback = android.net.Uri.parse(command.optString("fallback_url", ""));
+                String fallbackUrl = validWebUrl(fallback) && url.getEncodedAuthority() != null
+                        && url.getEncodedAuthority().equals(fallback.getEncodedAuthority())
+                        && "http".equals(url.getScheme()) && "http".equals(fallback.getScheme()) && fallback.getPort() == 8766
+                        && fallback.getPath() != null && fallback.getPath().startsWith("/proxy/") ? fallback.toString() : "";
                 String subtitleUrl = command.optString("subtitle_url", "");
                 String secondarySubtitleUrl = command.optString("secondary_subtitle_url", "");
                 boolean urlOk = validWebUrl(url) || ("addon".equals(format)
@@ -2298,7 +2305,9 @@ public final class CinemaLinkServer extends WebSocketServer {
                     int vidW = command.optInt("video_width", 0);
                     int vidH = command.optInt("video_height", 0);
                     int vidRot = ((command.optInt("video_rotation", 0) % 360) + 360) % 360;
-                    boolean needsAdaptiveFit = !audio.isEmpty()
+                    boolean phoneProxy = url.getPort() == 8766 && lowerPath.startsWith("/proxy/")
+                            && "web".equals(command.optString("source_type"));
+                    boolean needsAdaptiveFit = phoneProxy || !audio.isEmpty() || !fallbackUrl.isEmpty()
                             || java.util.Set.of("dash", "hls", "audio", "split", "addon", "portrait_cast", "phone_local_media", "adaptive_file").contains(format)
                             || lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".mpd")
                             || vidRot != 0 || (vidW > 0 && vidH > 0 && vidW < vidH);
@@ -2333,6 +2342,7 @@ public final class CinemaLinkServer extends WebSocketServer {
                     }
                     var launchIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
                             url, libraryContext, playerType).putExtra("audio_url", audio).putExtra("format", resolvedFormat)
+                            .putExtra("fallback_url", fallbackUrl)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             .putExtra("is_live_cast", liveCast)
                             .putExtra("exclude_from_history", excludeHistory)

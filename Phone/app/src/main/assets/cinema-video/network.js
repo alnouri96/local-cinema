@@ -1,4 +1,4 @@
-const types = /^(video\/(mp4|webm|x-matroska|mkv|mp2t|3gpp|quicktime|x-msvideo|avi|mpeg|x-flv|ogg)|audio\/(mpegurl|x-mpegurl)|application\/(vnd\.apple\.mpegurl|x-mpegurl|mpegurl|dash\+xml))$/i;
+const types = /^(video\/(mp4|webm|x-matroska|mkv|mp2t|3gpp|quicktime|x-msvideo|avi|mpeg|x-flv|ogg)|audio\/(mp4|webm|aac|mpeg|ogg|mpegurl|x-mpegurl)|application\/(vnd\.apple\.mpegurl|x-mpegurl|mpegurl|dash\+xml))$/i;
 const subtitleTypes = /^(text\/(vtt|srt|x-ssa|x-ass)|application\/(x-subrip|ttml\+xml|srt))$/i;
 const torrentTypes = /^(application\/x-bittorrent|application\/bittorrent)$/i;
 const AD_HOST_RE = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|imasdk\.googleapis\.com|2mdn\.net|adnxs\.com|rubiconproject\.com|pubmatic\.com|criteo\.com|taboola\.com|outbrain\.com|exoclick\.com|exosrv\.com|magsrv\.com|tsyndicate\.com|propellerads\.com|popads\.net|popcash\.net|juicyads\.com|a-ads\.com|adsterra\.com|hilltopads\.net|clickadu\.com|galaksion\.com|bidgear\.com|springserve\.com|spotxchange\.com|innovid\.com|flashtalking\.com|teads\.tv|smartadserver\.com|adform\.net|vidoomy\.com|aniview\.com|connatix\.com)$/i;
@@ -7,6 +7,27 @@ const STORYBOARD_SUB_RE = /(?:#xywh=\d+|\.(?:jpe?g|png|webp|gif|bmp|avif|svg)(?:
 const requestHeadersById = new Map();
 const requestHeadersByUrl = new Map();
 const tabCache = new Map(); // `${tabId}:${frameId}` -> { media: Map, subs: Map, yt: Map, torrents: Map }
+const lastClearedTabUrl = new Map();
+
+const TRANSIENT_GV_PARAMS = ["range", "rn", "rbuf"];
+
+// Chunk-specific parameters make adaptive googlevideo URLs fail when reused for a whole track.
+// A parameter listed in sparams/lsparams is signed, so it is kept.
+function cleanGoogleVideoUrl(raw) {
+    try {
+        const url = new URL(raw);
+        if (!TRANSIENT_GV_PARAMS.some(key => url.searchParams.has(key))) return raw;
+        const signed = ["sparams", "lsparams"].flatMap(name => (url.searchParams.get(name) || "").split(","));
+        const query = url.search.slice(1).split("&").filter(part => {
+            let key = part.split("=", 1)[0];
+            try { key = decodeURIComponent(key); } catch (_) {}
+            return !TRANSIENT_GV_PARAMS.includes(key) || signed.includes(key);
+        }).join("&");
+        return url.origin + url.pathname + (query ? "?" + query : "") + url.hash;
+    } catch (_) {
+        return raw;
+    }
+}
 
 function isAdMediaUrl(urlObj) {
     if (!urlObj) return false;
@@ -61,7 +82,8 @@ function clearTabBuckets(tabId, frameId = null) {
 }
 
 function extractHeaders(details) {
-    const existing = requestHeadersById.get(details.requestId)
+    const byId = requestHeadersById.get(details.requestId);
+    const existing = (byId?.requestUrl === details.url ? byId : undefined)
         || requestHeadersByUrl.get(`${details.tabId}|${details.url}`)
         || {};
     let referer = existing.referer || details.originUrl || details.documentUrl || "";
@@ -69,22 +91,19 @@ function extractHeaders(details) {
     let userAgent = existing.userAgent || "";
     let cookie = existing.cookie || "";
     let authorization = existing.authorization || "";
+    let visitorId = existing.visitorId || "";
     for (const h of (details.requestHeaders || [])) {
         const n = (h.name || "").toLowerCase();
-        if (n === "referer" && h.value) referer = h.value;
+        if (n === "x-goog-visitor-id" && h.value) visitorId = h.value;
+        else if (n === "referer" && h.value) referer = h.value;
         else if (n === "origin" && h.value) origin = h.value;
         else if (n === "user-agent" && h.value) userAgent = h.value;
         else if (n === "cookie" && h.value) cookie = h.value;
         else if (n === "authorization" && h.value) authorization = h.value;
     }
-    if (!origin && referer) {
-        try {
-            const refOrigin = new URL(referer).origin;
-            if (refOrigin && refOrigin !== "null") origin = refOrigin;
-        } catch (_) {}
-    }
-    if (referer || origin || userAgent || cookie || authorization) {
-        const info = { referer, origin, userAgent, cookie, authorization };
+    if (referer || origin || userAgent || cookie || authorization || visitorId) {
+        const info = { requestUrl: details.url, bucket: byId?.bucket || getTabFrameBucket(details.tabId, details.frameId),
+            referer, origin, userAgent, cookie, authorization, visitorId };
         rememberBounded(details.requestId, requestHeadersById, info, 500);
         rememberBounded(`${details.tabId}|${details.url}`, requestHeadersByUrl, info, 500);
     }
@@ -105,6 +124,7 @@ const headerFilter = { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", 
 browser.webRequest.onBeforeRequest.addListener(details => {
     if (details.tabId < 0) return;
     if (details.type === "main_frame") {
+        lastClearedTabUrl.delete(details.tabId);
         clearTabBuckets(details.tabId, null);
     } else if (details.type === "sub_frame") {
         clearTabBuckets(details.tabId, details.frameId);
@@ -127,8 +147,21 @@ if (browser.webRequest.onBeforeRedirect) {
         const prev = requestHeadersById.get(details.requestId)
             || requestHeadersByUrl.get(`${details.tabId}|${details.url}`);
         if (prev) {
-            rememberBounded(details.requestId, requestHeadersById, prev, 500);
-            rememberBounded(`${details.tabId}|${details.redirectUrl}`, requestHeadersByUrl, prev, 500);
+            let sameOrigin = false;
+            let sameGvFamily = false;
+            try {
+                const fromUrl = new URL(details.url);
+                const toUrl = new URL(details.redirectUrl);
+                sameOrigin = fromUrl.origin === toUrl.origin;
+                sameGvFamily = fromUrl.protocol === "https:" && toUrl.protocol === "https:"
+                    && /(^|\.)googlevideo\.com$/i.test(fromUrl.hostname)
+                    && /(^|\.)googlevideo\.com$/i.test(toUrl.hostname);
+            } catch (_) {}
+            const context = { ...prev, requestUrl: details.redirectUrl,
+                cookie: (sameOrigin || sameGvFamily) ? prev.cookie : "",
+                authorization: sameOrigin ? prev.authorization : "" };
+            rememberBounded(details.requestId, requestHeadersById, context, 500);
+            rememberBounded(`${details.tabId}|${details.redirectUrl}`, requestHeadersByUrl, context, 500);
         }
     }, headerFilter);
 }
@@ -153,10 +186,11 @@ browser.webRequest.onHeadersReceived.addListener(details => {
     }
     const frameId = details.frameId || 0;
     const bucket = getTabFrameBucket(details.tabId, frameId);
+    if (reqHeaders.bucket && reqHeaders.bucket !== bucket) return;
 
     const range = /^bytes \d+-\d+\/(\d+)$/i.exec(header("content-range"));
     const contentLen = Number(header("content-length")) || 0;
-    const knownSize = contentLen > 0 ? contentLen : (range ? Number(range[1]) : 0);
+    const knownSize = range ? Number(range[1]) : contentLen;
 
     if (torrentTypes.test(mime)
             || /\.torrent(\?|$)/i.test(url.pathname)
@@ -206,13 +240,15 @@ browser.webRequest.onHeadersReceived.addListener(details => {
     const isLargeRange = (mime === "application/octet-stream" || mime === "binary/octet-stream")
         && (details.type === "media" || Boolean(dispName))
         && ((range && Number(range[1]) > 400000) || contentLen > 500000);
-    if (!isMediaMime && !isFileFallback && !isLargeRange) return;
 
     if (/(^|\.)googlevideo\.com$/i.test(url.hostname)) {
         if (url.pathname === "/videoplayback" && url.searchParams.has("itag")) {
             const clen = Number(url.searchParams.get("clen")) || 0;
+            const trackMime = /^(video|audio)\//i.test(mime) ? mime : (url.searchParams.get("mime") || mime);
             const ytPayload = {
-                youtubeTrack: url.href,
+                youtubeTrack: cleanGoogleVideoUrl(details.url),
+                visitorId: reqHeaders.visitorId || "",
+                mime: trackMime,
                 size: clen > 0 ? clen : knownSize,
                 referer: reqHeaders.referer || "",
                 origin: reqHeaders.origin || "",
@@ -225,6 +261,8 @@ browser.webRequest.onHeadersReceived.addListener(details => {
         }
         return;
     }
+
+    if (!isMediaMime && !isFileFallback && !isLargeRange) return;
 
     const mediaPayload = {
         mediaUrl: details.url,
@@ -246,10 +284,24 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const tabId = sender.tab.id;
     const frameId = sender.frameId || 0;
     if (message.action === "clearTab") {
-        clearTabBuckets(tabId, message.allFrames ? null : frameId);
+        const top = frameId === 0 && message.allFrames;
+        if (top) {
+            if (!message.pageUrl || lastClearedTabUrl.get(tabId) !== message.pageUrl) {
+                clearTabBuckets(tabId, null);
+                if (message.pageUrl) lastClearedTabUrl.set(tabId, message.pageUrl);
+            }
+            browser.tabs.sendMessage(tabId, {
+                action: "parentPage", changed: true, topPageUrl: message.pageUrl
+            }).catch(() => {});
+        } else {
+            clearTabBuckets(tabId, frameId);
+        }
         return;
     }
     if (!message.hello) return;
+    if (frameId && sender.tab.url) browser.tabs.sendMessage(tabId, {
+        action: "parentPage", topPageUrl: sender.tab.url
+    }, { frameId }).catch(() => {});
     const bucket = tabCache.get(`${tabId}:${frameId}`);
     if (!bucket) return;
     for (const subPayload of bucket.subs.values()) {
@@ -269,13 +321,19 @@ browser.runtime.onMessage.addListener((message, sender) => {
 if (browser.tabs && browser.tabs.onUpdated) {
     browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
         if (changeInfo && changeInfo.url) {
-            clearTabBuckets(tabId, null);
+            if (lastClearedTabUrl.get(tabId) !== changeInfo.url) {
+                clearTabBuckets(tabId, null);
+                lastClearedTabUrl.set(tabId, changeInfo.url);
+            }
+            // SPA navigations (pushState) change the tab URL without a main_frame request.
+            browser.tabs.sendMessage(tabId, { action: "historyChanged", url: changeInfo.url }, { frameId: 0 }).catch(() => {});
         }
     });
 }
 
 if (browser.tabs && browser.tabs.onRemoved) {
     browser.tabs.onRemoved.addListener(tabId => {
+        lastClearedTabUrl.delete(tabId);
         clearTabBuckets(tabId, null);
     });
 }

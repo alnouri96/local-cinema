@@ -6,6 +6,7 @@ import android.net.Uri;
 
 import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.browser.subtitlesmanager.SubtitleManager;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.SourceRow;
 import com.archos.mediacenter.video.utils.VideoMetadata;
 import com.meedx.providers.UnifiedSubtitleConfig;
 
@@ -59,10 +60,17 @@ public final class CinemaSubtitleLabels {
     }
 
     private static String[] lookupProvenance(Context context, String subPath) {
+        return lookupProvenance(context, subPath, true);
+    }
+
+    private static String[] lookupProvenance(Context context, String subPath, boolean allowNameFallback) {
         if (context == null || subPath == null || subPath.isBlank()) return null;
         SharedPreferences sp = context.getApplicationContext().getSharedPreferences(PROV_PREFS, Context.MODE_PRIVATE);
         String raw = sp.getString("u:" + normKey(subPath), null);
-        if (raw == null) {
+        if (raw == null && subPath.startsWith("/")) {
+            raw = sp.getString("u:" + normKey(Uri.fromFile(new File(subPath)).toString()), null);
+        }
+        if (raw == null && allowNameFallback) {
             String leaf = leafName(subPath);
             if (!leaf.isEmpty()) raw = sp.getString("f:" + normKey(leaf), null);
         }
@@ -272,6 +280,291 @@ public final class CinemaSubtitleLabels {
                 ? sourceHint.trim()
                 : context.getString(R.string.cinema_sub_active_primary);
         return langLabel + " · " + src;
+    }
+
+    /**
+     * Converts a raw subtitle file path or URI into a clean, decoded, credential-safe location string
+     * suitable for 2-line display in the Unified Subtitle Hub (e.g. "/storage/...", "smb://host/Share/...",
+     * or "https://host/path/sub.srt" without auth userInfo or query tokens).
+     */
+    public static String formatCleanSubtitleLocation(String rawUriOrPath) {
+        if (rawUriOrPath == null || rawUriOrPath.isBlank()) return "";
+        String path = rawUriOrPath.trim();
+        if (path.startsWith("/")) return path;
+        Uri uri = Uri.parse(path);
+        String scheme = uri.getScheme();
+        if (scheme == null) return path;
+        String decodedPath = uri.getPath() == null ? "" : uri.getPath();
+        if ("file".equalsIgnoreCase(scheme)) return decodedPath;
+        String authority = uri.getEncodedAuthority();
+        if (authority != null) {
+            return scheme + "://" + authority.substring(authority.lastIndexOf('@') + 1) + decodedPath;
+        }
+        return scheme + ":" + decodedPath;
+    }
+
+    static String embeddedLocationPath(Context context, int trackNumber) {
+        String prefix = CinemaUi.label(context, "مسار مدمج", "Embedded Track");
+        return trackNumber > 0 ? prefix + " #" + trackNumber : prefix;
+    }
+
+    /** Builds a complete {@link CinemaSubtitleHubDialog.ActiveSubtitleInfo} for an active embedded subtitle track. */
+    public static CinemaSubtitleHubDialog.ActiveSubtitleInfo buildEmbeddedActiveInfo(
+            Context context, int oneBasedTrackNum, String rawLanguage, String rawTitle) {
+        String embLabel = formatEmbeddedLabel(context, rawLanguage, rawTitle);
+        String switcherSummary = oneBasedTrackNum > 0 ? embLabel + " (#" + oneBasedTrackNum + ")" : embLabel;
+        return new CinemaSubtitleHubDialog.ActiveSubtitleInfo(
+                CinemaSubtitleHubDialog.ActiveSourceKind.EMBEDDED,
+                switcherSummary,
+                embLabel,
+                embeddedLocationPath(context, oneBasedTrackNum),
+                oneBasedTrackNum);
+    }
+
+    /** Builds a complete {@link CinemaSubtitleHubDialog.ActiveSubtitleInfo} for an active external/file/stream subtitle. */
+    public static CinemaSubtitleHubDialog.ActiveSubtitleInfo buildExternalActiveInfo(
+            Context context, String rawUriOrPath, String videoPath,
+            String fallbackLangCanon, String fallbackDisplayName) {
+        boolean ar = CinemaUi.arabic(context);
+        String rawPath = rawUriOrPath == null ? "" : rawUriOrPath.trim();
+        String leaf = rawPath.startsWith("/") ? new File(rawPath).getName() : Uri.parse(rawPath).getLastPathSegment();
+        if (leaf == null) leaf = "";
+        // A file with the same name in another folder can have a different source.
+        String[] prov = lookupProvenance(context, rawPath, false);
+        String provSource = prov != null && prov.length > 0 ? prov[0].trim() : "";
+        String provLang = prov != null && prov.length > 1 ? prov[1].trim() : "";
+        String provRelease = prov != null && prov.length > 2 ? prov[2].trim() : "";
+        String provLoc = prov != null && prov.length > 3 ? prov[3].trim() : "";
+
+        String langCanon = UnifiedSubtitleConfig.canonicalLangName(provLang);
+        if (langCanon.isEmpty()) langCanon = UnifiedSubtitleConfig.canonicalLangName(fallbackLangCanon);
+        if (langCanon.isEmpty() && !rawPath.isEmpty()) {
+            langCanon = resolveExternalLanguage(context, rawPath, videoPath, leaf, "");
+        }
+        if (langCanon.isEmpty() && fallbackDisplayName != null) {
+            langCanon = inferLanguageFromText(fallbackDisplayName);
+        }
+        String langLabel = langCanon.isEmpty()
+                ? (ar ? "لغة غير محددة" : "Unknown Language")
+                : UnifiedSubtitleConfig.languageDisplay(langCanon, ar);
+
+        boolean fromPhone = leaf.toLowerCase(Locale.ROOT).startsWith("phone-subtitle")
+                || isPhoneSourceName(provSource)
+                || context.getString(R.string.cinema_sub_loc_from_phone).equals(fallbackDisplayName);
+
+        String displayFile = leaf;
+        boolean opaqueUuidLeaf = displayFile.matches(
+                "(?i)^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\..*");
+        if ((displayFile.isEmpty() || opaqueUuidLeaf) && !provRelease.isEmpty()) {
+            displayFile = provRelease;
+        } else if ((displayFile.isEmpty() || opaqueUuidLeaf)
+                && !fromPhone && fallbackDisplayName != null && !fallbackDisplayName.isBlank()) {
+            displayFile = fallbackDisplayName.trim();
+        }
+        // Strip internal ".cinema-<uuid>" collision tag from display name while keeping real path intact below
+        if (!displayFile.isEmpty()) {
+            displayFile = displayFile.replaceAll("(?i)\\.cinema-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "");
+        }
+
+        String cleanLocation = formatCleanSubtitleLocation(rawPath);
+        boolean downloadedCache = opaqueUuidLeaf && cleanLocation.contains("/cast_subs/")
+                && fallbackDisplayName != null && !fallbackDisplayName.isBlank();
+        SourceRow sourceRow = externalSourceRow(cleanLocation, formatCleanSubtitleLocation(videoPath),
+                provSource, provLoc, fromPhone, downloadedCache);
+        String provider = sourceRow == SourceRow.SMART_SEARCH
+                ? detectProviderName(provSource, leaf.toLowerCase(Locale.ROOT)) : "";
+        String titleAndLang;
+        String switcherName;
+        if (fromPhone) {
+            String phoneTag = context.getString(R.string.cinema_sub_loc_from_phone);
+            titleAndLang = langLabel + " · " + phoneTag + (!displayFile.isEmpty() ? " · " + displayFile : "");
+            switcherName = phoneTag;
+        } else {
+            String langWithProv = provider.isEmpty() ? langLabel : (langLabel + " (" + provider + ")");
+            titleAndLang = !displayFile.isEmpty()
+                    ? (langWithProv + " · " + displayFile)
+                    : (langWithProv + " · " + resolveExternalSourceAndLocation(context, rawPath, leaf, provSource, provLoc));
+            switcherName = !displayFile.isEmpty() ? displayFile : langWithProv;
+        }
+
+        return new CinemaSubtitleHubDialog.ActiveSubtitleInfo(
+                CinemaSubtitleHubDialog.ActiveSourceKind.EXTERNAL,
+                switcherName,
+                titleAndLang,
+                cleanLocation,
+                0,
+                sourceRow);
+    }
+
+    private static SourceRow externalSourceRow(String location, String videoLocation, String source, String savedLocation,
+                                               boolean fromPhone, boolean downloadedCache) {
+        if (fromPhone) return SourceRow.FILE_BROWSER;
+        String lowerSource = source.toLowerCase(Locale.ROOT);
+        if (lowerSource.equals("movie source") || lowerSource.equals("movie folder")
+                || lowerSource.equals("video source") || source.equals("مصدر الفيلم") || source.equals("مصدر الفيديو")
+                || source.equals("مجلد الفيلم")) {
+            return SourceRow.MOVIE_FOLDER;
+        }
+        if (downloadedCache || (!source.isBlank() && !lowerSource.contains("local") && !source.contains("محلي"))) {
+            return SourceRow.SMART_SEARCH;
+        }
+        int subtitleSlash = location.lastIndexOf('/');
+        int videoSlash = videoLocation.lastIndexOf('/');
+        int authorityStart = location.indexOf("://");
+        boolean sameFolder = subtitleSlash >= 0 && subtitleSlash == videoSlash
+                && (authorityStart < 0 || subtitleSlash > authorityStart + 2)
+                && location.regionMatches(0, videoLocation, 0, subtitleSlash + 1);
+        if ("beside".equals(savedLocation) || sameFolder) return SourceRow.MOVIE_FOLDER;
+        return location.regionMatches(true, 0, "http://", 0, 7)
+                || location.regionMatches(true, 0, "https://", 0, 8)
+                ? SourceRow.SMART_SEARCH : SourceRow.FILE_BROWSER;
+    }
+
+    /**
+     * Resolves the currently active or bound Primary / Secondary subtitle for pre-playback screens
+     * ({@link CinemaDetailsActivity} and {@link CinemaSeriesActivity}) without blocking network I/O.
+     */
+    public static CinemaSubtitleHubDialog.ActiveSubtitleInfo resolvePrePlayActiveSubtitle(
+            Context context, Uri mediaUri, VideoMetadata metadata, boolean secondary) {
+        if (context == null || mediaUri == null) return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+        String videoPath = mediaUri.toString();
+        String choice = CinemaTrackChoices.primaryChoice(context, mediaUri);
+        int ordinal = CinemaTrackChoices.embeddedOrdinal(context, mediaUri, choice);
+        int mode = CinemaTrackChoices.primaryMode(context, mediaUri);
+        if (secondary) {
+            if (!UnifiedSubtitleConfig.dualSubtitlesEnabled(context)
+                    || ordinal == -1 || (mode == UnifiedSubtitleConfig.SUB_MODE_OFF
+                    && ordinal < 0 && CinemaTrackChoices.subtitleFile(choice) == null)) {
+                return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+            }
+            String secChoice = CinemaTrackChoices.subtitle(context, mediaUri, true);
+            if ("off".equals(secChoice)) return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+            if (secChoice.startsWith("file:") && secChoice.length() > 5) {
+                Uri fileUri = CinemaTrackChoices.subtitleFile(secChoice);
+                if (fileUri != null && isExistingOrRemoteUri(fileUri)) {
+                    return buildExternalActiveInfo(context, fileUri.toString(), videoPath,
+                            "", "");
+                }
+            }
+            if (secChoice.startsWith("track:")) {
+                try {
+                    int secOrd = Integer.parseInt(secChoice.substring(6));
+                    if (secOrd >= 0) {
+                        var track = findEmbeddedTrackByOrdinal(metadata, secOrd);
+                        if (track != null) {
+                            return buildEmbeddedActiveInfo(context, secOrd + 1, track.language, track.name);
+                        }
+                        return buildEmbeddedActiveInfo(context, secOrd + 1, "", "");
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            String secLang = UnifiedSubtitleConfig.secondaryLanguage(context);
+            if (secChoice.isEmpty() && secLang != null && !secLang.isBlank() && metadata != null) {
+                CinemaSubtitleHubDialog.ActiveSubtitleInfo prim = resolvePrePlayActiveSubtitle(context, mediaUri, metadata, false);
+                var order = UnifiedSubtitleConfig.automaticSecondarySources(
+                        mode,
+                        CinemaSubtitleSyncBridge.secondarySourceOrder(context, false),
+                        UnifiedSubtitleConfig.autoSubtitlesEnabled(context));
+                for (String src : order) {
+                    if (UnifiedSubtitleConfig.PRIO_ONLINE.equals(src)) break;
+                    if (UnifiedSubtitleConfig.PRIO_EMBEDDED.equals(src)) {
+                        for (int i = 0, embOrd = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                            var t = metadata.getSubtitleTrack(i);
+                            if (t == null || t.isExternal) continue;
+                            int curNum = ++embOrd;
+                            if (prim.isEmbedded() && prim.embeddedTrackNumber() == curNum) continue;
+                            if (secLang.equals(resolveEmbeddedLanguageCanonical(t.language, t.name))) {
+                                return buildEmbeddedActiveInfo(context, curNum, t.language, t.name);
+                            }
+                        }
+                    } else if (UnifiedSubtitleConfig.PRIO_SOURCE.equals(src)) {
+                        for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                            var t = metadata.getSubtitleTrack(i);
+                            if (t == null || !t.isExternal || t.path == null || t.path.isBlank()) continue;
+                            if (prim.isExternal() && formatCleanSubtitleLocation(t.path).equals(prim.locationPath())) continue;
+                            if (secLang.equals(resolveExternalLanguageCanonical(context, t, videoPath))) {
+                                return buildExternalActiveInfo(context, t.path, videoPath, secLang, "");
+                            }
+                        }
+                    }
+                }
+            }
+            return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+        }
+
+        if (ordinal == -1) {
+            return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+        }
+        if (choice.startsWith("file:")) {
+            Uri fileUri = CinemaTrackChoices.subtitleFile(choice);
+            if (fileUri != null && isExistingOrRemoteUri(fileUri)) {
+                return buildExternalActiveInfo(context, fileUri.toString(), videoPath,
+                        "", "");
+            }
+        }
+        if (ordinal >= 0) {
+            var track = findEmbeddedTrackByOrdinal(metadata, ordinal);
+            if (track != null) {
+                return buildEmbeddedActiveInfo(context, ordinal + 1, track.language, track.name);
+            }
+            return buildEmbeddedActiveInfo(context, ordinal + 1, "", "");
+        }
+
+        if (mode == UnifiedSubtitleConfig.SUB_MODE_OFF) {
+            return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+        }
+        var selection = UnifiedSubtitleConfig.primarySelection(context, mode);
+        String wantedLang = selection.language();
+        for (String src : selection.sources()) {
+            if (UnifiedSubtitleConfig.PRIO_ONLINE.equals(src)) break;
+            if (UnifiedSubtitleConfig.PRIO_SOURCE.equals(src)) {
+                try (SubtitleStorage storage = new SubtitleStorage(context)) {
+                    Uri bound = storage.lookup(mediaUri);
+                    if (bound != null && isExistingOrRemoteUri(bound)) {
+                        return buildExternalActiveInfo(context, bound.toString(), videoPath, wantedLang, "");
+                    }
+                } catch (Exception ignored) {}
+                if (metadata != null && wantedLang != null && !wantedLang.isBlank()) {
+                    for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                        var t = metadata.getSubtitleTrack(i);
+                        if (t == null || !t.isExternal || t.path == null || t.path.isBlank()) continue;
+                        if (wantedLang.equals(resolveExternalLanguageCanonical(context, t, videoPath))) {
+                            return buildExternalActiveInfo(context, t.path, videoPath, wantedLang, "");
+                        }
+                    }
+                }
+            } else if (UnifiedSubtitleConfig.PRIO_EMBEDDED.equals(src) && metadata != null
+                    && wantedLang != null && !wantedLang.isBlank()) {
+                for (int i = 0, embOrd = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                    var t = metadata.getSubtitleTrack(i);
+                    if (t == null || t.isExternal) continue;
+                    int curNum = ++embOrd;
+                    if (wantedLang.equals(resolveEmbeddedLanguageCanonical(t.language, t.name))) {
+                        return buildEmbeddedActiveInfo(context, curNum, t.language, t.name);
+                    }
+                }
+            }
+        }
+        return CinemaSubtitleHubDialog.ActiveSubtitleInfo.NONE;
+    }
+
+    private static VideoMetadata.SubtitleTrack findEmbeddedTrackByOrdinal(VideoMetadata metadata, int wantedOrdinal) {
+        if (metadata == null || wantedOrdinal < 0) return null;
+        for (int i = 0, ord = 0; i < metadata.getSubtitleTrackNb(); i++) {
+            var track = metadata.getSubtitleTrack(i);
+            if (track != null && !track.isExternal && ord++ == wantedOrdinal) return track;
+        }
+        return null;
+    }
+
+    private static boolean isExistingOrRemoteUri(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        if (scheme == null || "file".equalsIgnoreCase(scheme)) {
+            String p = uri.getPath();
+            return p != null && new File(p).isFile();
+        }
+        return true;
     }
 
     /**

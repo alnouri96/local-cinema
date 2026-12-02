@@ -29,6 +29,7 @@ public final class CinemaSubtitleTimingOverlay {
     public static final long MIN_DELAY_MS = -60_000L;
     public static final long MAX_DELAY_MS = 60_000L;
     private static final int STEP_MS = 100;
+    private static final int FINE_STEP_MS = 1;
     private static final int GOLD = 0xFFE5A93B;
     private static final int SOFT_WHITE = 0xE6FFFFFF;
 
@@ -102,8 +103,8 @@ public final class CinemaSubtitleTimingOverlay {
         controls.setFocusable(true);
         controls.setOnClickListener(v -> setOffset(0));
         controls.setContentDescription(rtl
-                ? "اليسار للتقديم، اليمين للتأخير، موافق للتصفير"
-                : "Left to advance, right to delay, OK to reset");
+                ? "اليسار للتقديم واليمين للتأخير، أعلى وأسفل لضبط الملي ثانية، موافق للتصفير"
+                : "Left to advance, right to delay, Up and Down for single milliseconds, OK to reset");
         panel.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         leftArrow = arrow("<", -STEP_MS);
         controls.addView(leftArrow, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 36)));
@@ -112,7 +113,8 @@ public final class CinemaSubtitleTimingOverlay {
         rightArrow = arrow(">", STEP_MS);
         controls.addView(rightArrow, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 36)));
         TextView closeHint = text(activity, 10, false);
-        closeHint.setText(rtl ? "اضغط رجوع للإغلاق" : "Press Back to close");
+        closeHint.setText(rtl ? "أعلى وأسفل للضبط بمقدار ١ مللي ثانية · رجوع للإغلاق"
+                : "Up or Down to adjust by 1 ms · Back to close");
         closeHint.setTextColor(0xB3FFFFFF);
         closeHint.setGravity(Gravity.END);
         panel.addView(closeHint, new LinearLayout.LayoutParams(-1, -2));
@@ -201,6 +203,7 @@ public final class CinemaSubtitleTimingOverlay {
         capturedKeys.put(code, event.getDownTime());
         if (close && event.getRepeatCount() == 0) dismiss();
         else if (direction) adjust(code == KeyEvent.KEYCODE_DPAD_LEFT ? -STEP_MS : STEP_MS, true);
+        else if (vertical) setOffset(offsetMs + (code == KeyEvent.KEYCODE_DPAD_DOWN ? -FINE_STEP_MS : FINE_STEP_MS));
         else if (reset && event.getRepeatCount() == 0) setOffset(0);
         return true;
     }
@@ -249,7 +252,7 @@ public final class CinemaSubtitleTimingOverlay {
         return drawable;
     }
 
-    private static long clamp(long ms) {
+    public static long clamp(long ms) {
         return Math.max(MIN_DELAY_MS, Math.min(MAX_DELAY_MS, ms));
     }
 

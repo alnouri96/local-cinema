@@ -75,6 +75,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
     private Double resolvedImdb;private int resolvedImdbVotes;private Integer resolvedCritics,resolvedMetacritic;private boolean seenBusy;
     private final ExecutorService io=Executors.newFixedThreadPool(2);
     private final Handler handler=new Handler(Looper.getMainLooper());
+    private CinemaSubtitleHubDialog.Builder openSubtitleHubControls;
     private String l(String ar,String en){return label(this,ar,en);}
     private boolean rtl;
     @Override public void onCreate(Bundle state){
@@ -279,6 +280,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
     }
 
     private void subtitleMenu(View anchor){
+        if (openSubtitleHubControls != null) return;
         int savedChoice = CinemaTrackChoices.embedded(this, video.getFileUri());
         int activeMode = switch (savedChoice) {
             case -2 -> CinemaSubtitleHubDialog.hubModeFromCentral(this);
@@ -291,6 +293,9 @@ public class CinemaDetailsActivity extends LeanbackActivity {
         String secondaryChoice = CinemaTrackChoices.subtitle(this, media, true);
         var hub = CinemaSubtitleHubDialog.create(this)
                 .title(getString(com.archos.mediacenter.video.R.string.cinema_sub_hub_short))
+                .activeSubtitleInfo(
+                        () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, media, trackMetadata, false),
+                        () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, media, trackMetadata, true))
                 .subtitleMode(activeMode,
                         () -> {
                             CinemaSubtitleHubDialog.saveCentralMode(this,
@@ -354,12 +359,10 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                 final int pickOrd = ordinal++;
                 String trackLabel = CinemaSubtitleLabels.formatEmbeddedLabel(this, track);
                 String langCanon = CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(track.language, track.name);
-                if (savedChoice != pickOrd) {
-                    String selection = "track:" + pickOrd;
-                    hub.addSecondaryEmbeddedTrack(trackLabel, langCanon, selection.equals(secondaryChoice),
-                            () -> saveDetailsSecondary(media, selection));
-                }
-                hub.addEmbeddedTrack(trackLabel, langCanon, savedChoice == pickOrd, () -> {
+                String selection = "track:" + pickOrd;
+                hub.addSecondaryEmbeddedTrack(trackLabel, langCanon, pickOrd + 1, selection.equals(secondaryChoice),
+                        () -> saveDetailsSecondary(media, selection));
+                hub.addEmbeddedTrack(trackLabel, langCanon, pickOrd + 1, savedChoice == pickOrd, false, () -> {
                     CinemaTrackChoices.embedded(this, video.getFileUri(), pickOrd);
                     Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback), Toast.LENGTH_SHORT).show();
                 });
@@ -392,11 +395,14 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                 .dualControls(true, !secondaryChoice.isEmpty() && !"off".equals(secondaryChoice), null, null,
                         () -> startActivityForResult(CinemaFileBrowserActivity.subtitlePickerIntent(this, null, true), 915),
                         () -> CinemaTrackChoices.saveSubtitle(this, media, true, "off"))
-                .show();
+                .show()
+                .setOnDismissListener(dialog -> openSubtitleHubControls = null);
+        openSubtitleHubControls = hub;
     }
 
     private void saveDetailsSecondary(Uri media, String choice) {
         CinemaTrackChoices.saveSecondary(this, media, choice);
+        if (openSubtitleHubControls != null) openSubtitleHubControls.refreshTrackRows();
         Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback),
                 Toast.LENGTH_SHORT).show();
     }
@@ -553,6 +559,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                         storage.bind(video.getFileUri(), subUri);
                         CinemaTrackChoices.saveSubtitle(this, video.getFileUri(), false, "file:" + subUri);
                         handler.post(() -> {
+                            if (openSubtitleHubControls != null) openSubtitleHubControls.refreshTrackRows();
                             if (!isDestroyed()) Toast.makeText(this,
                                     getString(com.archos.mediacenter.video.R.string.cinema_subtitle_choice_saved_for_playback),
                                     Toast.LENGTH_SHORT).show();

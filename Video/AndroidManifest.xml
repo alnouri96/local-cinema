@@ -21,6 +21,9 @@
 
     <supports-screens android:largeScreens="true" />
 
+    <!-- Only the optional Media3 FFmpeg renderer requires API 26. Its factory gates loading. -->
+    <uses-sdk tools:overrideLibrary="androidx.media3.decoder.ffmpeg" />
+
     <original-package android:name="${applicationId}" />
 
     <uses-feature
@@ -142,7 +145,8 @@
         android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".leanback.cinema.CinemaRatingsActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
         <activity android:name=".leanback.cinema.CinemaSeriesActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
-        <activity android:name=".leanback.cinema.CinemaLiveActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
+        <activity android:name=".leanback.cinema.CinemaLiveActivity" android:exported="false"
+            android:theme="@style/MyLeanbackTheme" android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity android:name=".leanback.cinema.CinemaAddonsActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
         <activity android:name=".leanback.cinema.CinemaDetailsActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
         <activity android:name=".leanback.cinema.CinemaActorActivity" android:exported="false" android:theme="@style/MyLeanbackTheme" />
@@ -262,6 +266,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
+
+        <activity
+            android:name=".player.CinemaNativeAudioActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/ArchosThemeBlueOverlay" />
 
         <activity
             android:name=".player.PlayerActivity"

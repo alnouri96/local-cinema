@@ -21,6 +21,7 @@ To enable lifting **Browser** and **TV Hub** cleanly into a brand-new `v2` Phone
 
 ### 1. Inter-Module Boundary & Host Adapter
 - `cinema_hub/PhoneModuleBridges.java` — Pure-Android port registry (`HostShellPort`, `TorrentCastPort`, `ByteRangeStreamSource`, `BrowserModulePort`, `TvHubModulePort`, `BrowserCastPayload`) isolating `Browser`, `TV Hub`, and `LibreTorrent`.
+- `cinema_hub/CinemaMediaHttpSession.java` — Shared browser media HTTP transport via PhoneModuleBridges, with per-origin credentials, redirect cookies and byte ranges.
 - `ui/LibreTorrentCinemaBridge.java` — v1 host adapter wiring `MainActivity`, `TorrentEngine`/`TorrentStream`/`TorrentMetaInfo`, and sequential video piece defaults into `PhoneModuleBridges`.
 
 ### 2. TV Hub Coordinator, Pairing, Sync & Cloud Backup (`cinema_hub/`)

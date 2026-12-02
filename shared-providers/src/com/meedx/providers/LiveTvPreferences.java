@@ -35,7 +35,8 @@ public final class LiveTvPreferences {
     }
 
     public static boolean showFavoriteCountriesMode(Context context) {
-        return store(context).getBoolean(FAVORITES_MODE_FIELD, true);
+        var prefs = store(context);
+        return prefs.getBoolean(FAVORITES_MODE_FIELD, prefs.contains(FAVORITE_COUNTRIES_FIELD));
     }
 
     public static void setFavoriteCountriesMode(Context context, boolean enabled) {
@@ -50,7 +51,6 @@ public final class LiveTvPreferences {
                 if (valid(code)) out.add(code);
             }
         }
-        if (out.isEmpty()) out.add(country(context));
         return out;
     }
 
@@ -61,11 +61,7 @@ public final class LiveTvPreferences {
                 if (valid(code)) clean.add(code);
             }
         }
-        var editor = store(context).edit().putStringSet(FAVORITE_COUNTRIES_FIELD, clean);
-        if (!clean.isEmpty() && !clean.contains(country(context))) {
-            editor.putString(COUNTRY_FIELD, clean.iterator().next());
-        }
-        editor.apply();
+        store(context).edit().putStringSet(FAVORITE_COUNTRIES_FIELD, clean).commit();
     }
 
     public static org.json.JSONArray exportFavoriteCountriesJson(Context context) {
@@ -81,13 +77,22 @@ public final class LiveTvPreferences {
             String code = arr.optString(i, "").trim().toUpperCase(Locale.ROOT);
             if (valid(code)) clean.add(code);
         }
-        if (clean.isEmpty()) return false;
         saveFavoriteCountries(context, clean);
         return true;
     }
 
     private static boolean valid(String code) {
-        return Arrays.asList(COUNTRIES).contains(code);
+        return code != null && Arrays.asList(COUNTRIES).contains(code);
+    }
+
+    public static java.util.Set<String> parseCountryCodes(String codes) {
+        var countries = new java.util.LinkedHashSet<String>();
+        if (codes != null) {
+            for (String code : codes.toUpperCase(Locale.ROOT).split("[,;|\\s]+")) {
+                if (valid(code)) countries.add(code);
+            }
+        }
+        return countries;
     }
 
     public static String countryName(Context context, String code) {

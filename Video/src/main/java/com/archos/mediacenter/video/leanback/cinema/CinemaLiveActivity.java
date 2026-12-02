@@ -8,6 +8,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -50,8 +51,11 @@ public final class CinemaLiveActivity extends FragmentActivity {
     private int generation;
     private int pending;
     private int failed;
+    private boolean showReloadTotal;
+    private boolean ignoreCachedIraq;
     private final android.os.Handler refreshHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean refreshingIraq;
+    private boolean queuedForcedIraqRefresh;
     private CinemaLivePlaylists.IraqSnapshot iraqSnapshot;
     private Runnable updateIraqSourceControls;
     private final Runnable refreshWhileVisible = new Runnable() {
@@ -135,6 +139,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         search.setSingleLine();
         search.setId(View.generateViewId());
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        activateSearchOnClick(search);
         var searchSize = new LinearLayout.LayoutParams(dp(252), dp(48));
         searchSize.setMarginEnd(dp(10));
         toolbar.addView(search, searchSize);
@@ -156,7 +161,8 @@ public final class CinemaLiveActivity extends FragmentActivity {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(search.getWindowToken(), 0);
             focusOpeningChannel = true;
-            if (!focusFirstChannelIfNeeded() && !grid.requestFocus()) categoryButton.requestFocus();
+            settings.requestFocus();
+            focusFirstChannelIfNeeded();
             return true;
         });
 
@@ -190,15 +196,13 @@ public final class CinemaLiveActivity extends FragmentActivity {
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1f));
         grid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LiveTvPreferences.store(this).registerOnSharedPreferenceChangeListener(liveSettingsChanged);
+        settings.requestFocus();
         loadChannels();
     }
 
     private List<String> activeCountryCodes() {
         if (custom) return List.of();
-        if (favoritesMode) {
-            var favs = new ArrayList<>(LiveTvPreferences.favoriteCountries(this));
-            return favs.isEmpty() ? List.of(LiveTvPreferences.country(this)) : favs;
-        }
+        if (favoritesMode) return new ArrayList<>(LiveTvPreferences.favoriteCountries(this));
         return List.of(country.isBlank() ? LiveTvPreferences.country(this) : country);
     }
 
@@ -223,7 +227,14 @@ public final class CinemaLiveActivity extends FragmentActivity {
     }
 
     private void loadChannels() {
+        loadChannels(false);
+    }
+
+    private void loadChannels(boolean forceRefresh) {
         int request = ++generation;
+        showReloadTotal = forceRefresh;
+        ignoreCachedIraq = forceRefresh;
+
         for (Future<?> task : requests) task.cancel(true);
         requests.clear();
         channels.clear();
@@ -233,13 +244,13 @@ public final class CinemaLiveActivity extends FragmentActivity {
                 ? CinemaLivePlaylists.sources(this, true).stream().filter(CinemaLivePlaylists.Source::enabled).toList()
                 : CinemaLivePlaylists.fetchSourcesForCountries(this, activeCountryCodes());
         pending = sources.size();
-        refreshIraqSource(false);
+        refreshIraqSource(forceRefresh && showIraqSource());
         filter();
         for (var source : sources) {
             requests.add(io.submit(() -> {
                 List<CinemaLivePlaylists.Channel> loaded;
                 try {
-                    loaded = CinemaLivePlaylists.load(source);
+                    loaded = CinemaLivePlaylists.load(source, forceRefresh);
                 } catch (Exception ignored) {
                     loaded = List.of();
                 }
@@ -248,7 +259,10 @@ public final class CinemaLiveActivity extends FragmentActivity {
                     if (request != generation || isFinishing() || isDestroyed()) return;
                     pending--;
                     if (result.isEmpty()) failed++;
-                    for (var channel : result) channels.putIfAbsent(channel.url(), channel);
+                    var activeCodes = activeCountryCodes();
+                    for (var channel : result) {
+                        if (custom || matchesCountry(channel, activeCodes)) channels.putIfAbsent(channel.url(), channel);
+                    }
                     filter();
                 });
             }));
@@ -260,7 +274,11 @@ public final class CinemaLiveActivity extends FragmentActivity {
     }
 
     private void refreshIraqSource(boolean force) {
-        if (custom || refreshingIraq) return;
+        if (custom) return;
+        if (refreshingIraq) {
+            queuedForcedIraqRefresh |= force;
+            return;
+        }
         if (!force) {
             if (!showIraqSource() || !CinemaLivePlaylists.iraqAutoRefresh(this)) return;
             long age = System.currentTimeMillis() - iraqSnapshot.attemptedAt();
@@ -269,11 +287,17 @@ public final class CinemaLiveActivity extends FragmentActivity {
         refreshingIraq = true;
         if (updateIraqSourceControls != null) updateIraqSourceControls.run();
         io.execute(() -> {
-            var snapshot = CinemaLivePlaylists.refreshIraq(this);
+            var snapshot = CinemaLivePlaylists.refreshIraq(this, force);
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 iraqSnapshot = snapshot;
                 refreshingIraq = false;
+                if (queuedForcedIraqRefresh) {
+                    queuedForcedIraqRefresh = false;
+                    refreshIraqSource(true);
+                    return;
+                }
+                if (!snapshot.failed()) ignoreCachedIraq = false;
                 if (updateIraqSourceControls != null) updateIraqSourceControls.run();
                 if (showIraqSource()) filter();
             });
@@ -281,12 +305,16 @@ public final class CinemaLiveActivity extends FragmentActivity {
     }
 
     private java.util.Collection<CinemaLivePlaylists.Channel> visibleSourceChannels() {
-        if (!showIraqSource() || iraqSnapshot == null || iraqSnapshot.channels().isEmpty()) {
+        if (!showIraqSource() || ignoreCachedIraq || iraqSnapshot == null || iraqSnapshot.channels().isEmpty()) {
             return channels.values();
         }
         var combined = new LinkedHashMap<>(channels);
         for (var channel : iraqSnapshot.channels()) combined.putIfAbsent(channel.url(), channel);
         return combined.values();
+    }
+
+    private static boolean matchesCountry(CinemaLivePlaylists.Channel channel, java.util.Collection<String> selected) {
+        return LiveTvPreferences.parseCountryCodes(channel.country()).stream().anyMatch(selected::contains);
     }
 
     private void filter() {
@@ -307,8 +335,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
 
         var results = available.stream().filter(channel ->
                         CinemaLiveCategories.matches(channel.group(), group)
-                                && (!custom || country.isEmpty()
-                                        || List.of(channel.country().split("[,;\\s]+")).contains(country))
+                                && (!custom || country.isEmpty() || matchesCountry(channel, List.of(country)))
                                 && (query.isEmpty() || channel.title().toLowerCase(Locale.ROOT).contains(query)))
                 .sorted(java.util.Comparator.comparingLong(
                         (CinemaLivePlaylists.Channel channel) -> favorites.getOrDefault(channel.favoriteKey(), 0L)).reversed())
@@ -318,13 +345,14 @@ public final class CinemaLiveActivity extends FragmentActivity {
         View currentFocus = getCurrentFocus();
         boolean toolbarFocused = currentFocus == search || currentFocus == categoryButton
                 || currentFocus == countryButton || currentFocus == settings;
-        boolean needFirstFocus = focusOpeningChannel || (!toolbarFocused && (currentFocus == null || currentFocus.getParent() == grid));
+        boolean needFirstFocus = currentFocus != search
+                && (focusOpeningChannel || (!toolbarFocused && (currentFocus == null || currentFocus.getParent() == grid)));
         adapter.items = results;
         adapter.notifyDataSetChanged();
         if (!results.isEmpty() && needFirstFocus) {
             focusOpeningChannel = true;
             focusFirstChannelIfNeeded();
-        } else if (!loading && results.isEmpty() && focusOpeningChannel) {
+        } else if (!loading && results.isEmpty() && focusOpeningChannel && currentFocus != search) {
             settings.requestFocus();
             focusOpeningChannel = false;
         }
@@ -334,13 +362,20 @@ public final class CinemaLiveActivity extends FragmentActivity {
         else if (results.isEmpty()) status.setText(R.string.addon_channels_no_match);
         else status.setText(getString(unavailableSource ? R.string.addon_channels_partial : R.string.addon_channels_count,
                 results.size()));
+        if (showReloadTotal && !loading) {
+            showReloadTotal = false;
+            String message = CinemaUi.label(this,
+                    unavailableSource ? "اكتمل التحديث جزئياً · %d قناة" : "تم تحديث القنوات · %d قناة",
+                    unavailableSource ? "Refresh completed with unavailable sources · %d channels" : "Channels refreshed · %d channels");
+            Toast.makeText(this, String.format(Locale.getDefault(), message, available.size()), Toast.LENGTH_LONG).show();
+        }
     }
 
     private boolean focusFirstChannelIfNeeded() {
         if (grid == null || adapter.items.isEmpty()) return false;
         grid.scrollToPosition(0);
         Runnable attemptFocus = () -> {
-            if (!focusOpeningChannel || isFinishing() || isDestroyed() || adapter.items.isEmpty()) return;
+            if (!focusOpeningChannel || search.hasFocus() || isFinishing() || isDestroyed() || adapter.items.isEmpty()) return;
             View first = null;
             var lm = grid.getLayoutManager();
             if (lm != null) first = lm.findViewByPosition(0);
@@ -429,7 +464,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         if (custom) {
             var sorted = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
             for (var channel : visibleSourceChannels()) {
-                for (String code : channel.country().split("[,;\\s]+")) {
+                for (String code : LiveTvPreferences.parseCountryCodes(channel.country())) {
                     if (!code.isBlank()) sorted.put(displayCountry(code), code);
                 }
             }
@@ -457,15 +492,18 @@ public final class CinemaLiveActivity extends FragmentActivity {
         var countrySearch = input(R.string.addon_country_search, InputType.TYPE_CLASS_TEXT);
         countrySearch.setId(View.generateViewId());
         countrySearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        activateSearchOnClick(countrySearch);
         content.addView(countrySearch, new LinearLayout.LayoutParams(-1, dp(48)));
 
         var list = new android.widget.ListView(this);
         list.setId(View.generateViewId());
-        list.setChoiceMode(editFavorites ? android.widget.ListView.CHOICE_MODE_MULTIPLE
-                : android.widget.ListView.CHOICE_MODE_SINGLE);
+        list.setChoiceMode(android.widget.ListView.CHOICE_MODE_NONE);
         list.setDivider(null);
         list.setDividerHeight(dp(4));
-        list.setSelector(CinemaUi.rounded(0xff35281b, dp(12), GOLD));
+        var focusSelector = CinemaUi.rounded(0xff35281b, dp(12), GOLD);
+        var clearSelector = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
+        list.setSelector(clearSelector);
+        list.setOnFocusChangeListener((view, focused) -> list.setSelector(focused ? focusSelector : clearSelector));
         list.setNextFocusUpId(countrySearch.getId());
         countrySearch.setNextFocusDownId(list.getId());
         var filteredChoices = new ArrayList<CountryChoice>();
@@ -532,18 +570,32 @@ public final class CinemaLiveActivity extends FragmentActivity {
                     filteredChoices.add(choice);
                 }
             }
-            list.clearChoices();
             results.notifyDataSetChanged();
-            for (int i = 0; i < filteredChoices.size(); i++) {
-                String code = filteredChoices.get(i).code();
-                boolean selected = editFavorites
-                        ? favoriteCountries.contains(code)
-                        : (custom ? code.equals(country)
-                                : (favoritesMode ? LiveTvPreferences.FAVORITES_MODE.equals(code) : code.equals(country)));
-                if (selected) list.setItemChecked(i, true);
-            }
             list.setSelection(0);
         };
+        TextView selectAll = editFavorites ? control("", () -> {}) : null;
+        Runnable updateSelectionAction = () -> {
+            if (selectAll == null) return;
+            boolean anySelected = !favoriteCountries.isEmpty();
+            selectAll.setText(anySelected
+                    ? CinemaUi.label(this, "إلغاء تحديد الكل", "Clear all")
+                    : CinemaUi.label(this, "تحديد الكل", "Select all"));
+        };
+        if (selectAll != null) {
+            selectAll.setId(View.generateViewId());
+            selectAll.setNextFocusUpId(countrySearch.getId());
+            selectAll.setNextFocusDownId(list.getId());
+            countrySearch.setNextFocusDownId(selectAll.getId());
+            list.setNextFocusUpId(selectAll.getId());
+            content.addView(selectAll, 1, new LinearLayout.LayoutParams(-1, dp(46)));
+            selectAll.setOnClickListener(view -> {
+                if (favoriteCountries.isEmpty()) favoriteCountries.addAll(codes);
+                else favoriteCountries.clear();
+                results.notifyDataSetChanged();
+                updateSelectionAction.run();
+            });
+            updateSelectionAction.run();
+        }
         countrySearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { filterChoices.run(); }
@@ -565,6 +617,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         if (editFavorites) {
             builder.setPositiveButton(R.string.addon_save_apply, (dialog, button) -> {
                 LiveTvPreferences.saveFavoriteCountries(this, favoriteCountries);
+                LiveTvPreferences.setFavoriteCountriesMode(this, true);
                 CinemaLinkServer.broadcastLiveTvPreferences(this);
             });
         } else if (!custom) {
@@ -578,6 +631,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
                 if (favoriteCountries.contains(choice.code())) favoriteCountries.remove(choice.code());
                 else favoriteCountries.add(choice.code());
                 results.notifyDataSetChanged();
+                updateSelectionAction.run();
                 return;
             }
             keyboard.hideSoftInputFromWindow(countrySearch.getWindowToken(), 0);
@@ -607,8 +661,11 @@ public final class CinemaLiveActivity extends FragmentActivity {
         filterChoices.run();
         dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        list.setSelection(0);
+        list.requestFocus();
         dialog.show();
-        CinemaUi.focusDialogControl(dialog, countrySearch);
+        list.requestFocus();
+        list.setSelection(0);
     }
 
     private void showSources() {
@@ -630,7 +687,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         addControl(controls, getString(R.string.addon_reload_channels), () -> {
             dialog.dismiss();
             focusOpeningChannel = true;
-            loadChannels();
+            loadChannels(true);
         });
         for (int i = 0; i < sources.size(); i++) {
             var source = sources.get(i);
@@ -852,6 +909,22 @@ public final class CinemaLiveActivity extends FragmentActivity {
         return size;
     }
 
+    private void activateSearchOnClick(EditText field) {
+        field.setShowSoftInputOnFocus(false);
+        field.setOnClickListener(view -> {
+            field.requestFocus();
+            var keyboard = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) field.post(() -> keyboard.showSoftInput(field,
+                    android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+        });
+        field.setOnKeyListener((view, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER
+                    && key != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) field.performClick();
+            return true;
+        });
+    }
+
     private EditText input(int hint, int type) {
         var field = new EditText(this);
         field.setTextSize(16);
@@ -950,8 +1023,9 @@ public final class CinemaLiveActivity extends FragmentActivity {
             boolean favorite = favorites.containsKey(channel.favoriteKey());
             holder.star.setVisibility(favorite ? View.VISIBLE : View.GONE);
             if (showCountryTag && channel.country() != null && !channel.country().isBlank()) {
-                String code = channel.country().split("[,;\\s]+")[0].trim();
-                holder.countryTag.setText(code.length() == 2 ? displayCountry(code) : code);
+                var codes = LiveTvPreferences.parseCountryCodes(channel.country());
+                String code = activeCountryCodes().stream().filter(codes::contains).findFirst().orElse("");
+                holder.countryTag.setText(code.isEmpty() ? "" : displayCountry(code));
                 holder.countryTag.setVisibility(View.VISIBLE);
             } else {
                 holder.countryTag.setVisibility(View.GONE);
@@ -973,7 +1047,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
             super.onViewAttachedToWindow(holder);
             if (!focusOpeningChannel || holder.getBindingAdapterPosition() != 0) return;
             holder.itemView.post(() -> {
-                if (focusOpeningChannel && holder.itemView.isAttachedToWindow()) {
+                if (focusOpeningChannel && !search.hasFocus() && holder.itemView.isAttachedToWindow()) {
                     if (holder.itemView.requestFocus()) {
                         focusOpeningChannel = false;
                     }

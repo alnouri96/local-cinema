@@ -1,5 +1,45 @@
 # Local Cinema Changelog / سجل تغييرات Local Cinema
 
+## v1.0.3 (`versionCode = 23`, 2026-12-03)
+
+### English
+
+#### Local Cinema TV
+
+- **Embedded multichannel audio**. Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓.
+
+- **Unified Subtitles Hub**. The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles.
+
+- **Playback after standby**. AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode.
+
+- **Live TV navigation and favorites**. Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels.
+
+#### Local Cinema Manager
+
+- **Browser scrolling and direct links**. The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need.
+
+<div dir="rtl" align="right">
+
+### العربية
+
+#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>
+
+- **الصوت المدمج متعدد القنوات**. يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي.
+
+- **مركز الترجمة الموحّد**. تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين.
+
+- **استعادة التشغيل بعد السكون**. يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI.
+
+- **التنقّل والمفضلة في البث المباشر**. يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار.
+
+#### تطبيق الهاتف <bdi>Local Cinema Manager</bdi>
+
+- **تمرير المتصفح والروابط المباشرة**. أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها.
+
+</div>
+
+[SHA-256 checksums / بصمات SHA-256](releases/v1.0.3/checksums.txt)
+
 ## v1.0.2 (`versionCode = 22`, 2026-12-01)
 
 ### English

@@ -3,7 +3,6 @@ package com.archos.mediacenter.video.leanback.cinema;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 
 import androidx.preference.PreferenceManager;
 
@@ -33,16 +32,6 @@ public final class CinemaNovaLegacyPrefs {
     public static final String KEY_LEGACY_SMBJ = VideoPreferencesCommon.KEY_SMBJ;
 
     private CinemaNovaLegacyPrefs() {}
-
-    public record LegacySubtitleSnapshot(
-            int textSize,
-            int vpos,
-            int textColor,
-            boolean opaqueBg,
-            int bgOpacity,
-            int outlineLevel,
-            int outlineColor,
-            int dualSubPosition) {}
 
     public static String getUiLanguageRaw(SharedPreferences sp) {
         if (sp == null) return "";
@@ -81,24 +70,6 @@ public final class CinemaNovaLegacyPrefs {
         if (editor != null) {
             editor.putBoolean(KEY_LEGACY_PLAYBACK_SPEED, true);
         }
-    }
-
-    /** Reads legacy PlayerActivity subtitle keys once during initial UnifiedSubtitleConfig bootstrap. */
-    public static LegacySubtitleSnapshot readLegacySubtitleSnapshot(SharedPreferences sp) {
-        int size = sp.getInt(PlayerActivity.KEY_SUBTITLE_SIZE, 36);
-        int vpos = sp.getInt(PlayerActivity.KEY_SUBTITLE_VPOS, 64);
-        int color = sp.getInt(PlayerActivity.KEY_SUBTITLE_COLOR, UnifiedSubtitleConfig.DEFAULT_TEXT_COLOR);
-        boolean bg = sp.getBoolean(PlayerActivity.KEY_SUBTITLE_BG, false);
-        int bgOp = sp.getInt(PlayerActivity.KEY_SUBTITLE_BG_OPACITY, 75);
-        int outlineLvl = sp.getInt(PlayerActivity.KEY_SUBTITLE_OUTLINE_LEVEL,
-                sp.getBoolean(PlayerActivity.KEY_SUBTITLE_OUTLINE, false) ? 2 : 0);
-        int outlineCol = sp.getInt(PlayerActivity.KEY_SUBTITLE_OUTLINE_COLOR, Color.BLACK);
-        int dualPos = sp.getInt(KEY_DUAL_SUB_POSITION, 1);
-        return new LegacySubtitleSnapshot(size, vpos, color, bg, bgOp, outlineLvl, outlineCol, dualPos);
-    }
-
-    public static int readLegacySecondarySubtitleSize(SharedPreferences sp) {
-        return sp.getInt("cinema_secondary_size", -1);
     }
 
     /** Mirrors {@link UnifiedSubtitleConfig} into legacy Nova player SharedPreferences keys. */

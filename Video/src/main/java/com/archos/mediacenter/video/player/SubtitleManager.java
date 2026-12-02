@@ -17,6 +17,7 @@ package com.archos.mediacenter.video.player;
 import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.utils.MiscUtils;
 import com.archos.medialib.Subtitle;
+import com.archos.mediacenter.video.player.tvmenu.TVUtils;
 import com.archos.medialib.Subtitle.SubtitleAlignment;
 
 import android.content.Context;
@@ -68,7 +69,6 @@ public class SubtitleManager {
     private int                 mScreenHeight;
     private int                 mSubtitleSize = 50;
     private int                 mSubtitleVPos = 10;
-    private int                 mSubtitleVPosPixel;
     private int                 mSubtitleEvadedVPos;
     SpannableStringBuilder      mSpannableStringBuilder = null;
     TextShadowSpan              mTextShadowSpan = null;
@@ -385,6 +385,9 @@ public class SubtitleManager {
             mSubtitleTxtView.setUIMode(uiMode);
     }
 
+    private static final long MIN_CUE_CHECK_MS = 4;
+    private static final long MAX_CUE_CHECK_MS = 12;
+
     private record TimedCue(Subtitle subtitle, long startMs, long endMs) {}
 
     // Preserve event order, including empty cues that clear the display at their timestamp.
@@ -394,16 +397,23 @@ public class SubtitleManager {
     private TimedCue activeCue;
     private boolean seeking;
     private boolean paused;
+    private boolean embeddedCueTrack;
+    private long displayFrameMs;
 
     private void updateTimedSubtitle() {
+        updateTimedSubtitle(false);
+    }
+
+    private void updateTimedSubtitle(boolean force) {
         mHandler.removeCallbacks(subtitleTick);
-        if (mSubtitleLayout == null || seeking || paused || subtitlePlayer == null
+        if (mSubtitleLayout == null || seeking || (!force && paused) || subtitlePlayer == null
                 || (activeCue == null && pendingCues.isEmpty())) return;
-        if (!subtitlePlayer.isPlaying()) {
-            mHandler.postDelayed(subtitleTick, 50);
+        if (!force && !subtitlePlayer.isPlaying()) {
+            mHandler.postDelayed(subtitleTick, MAX_CUE_CHECK_MS);
             return;
         }
-        long positionMs = subtitlePlayer.getCurrentPosition();
+        long positionMs = cueClockMs(subtitlePlayer.getCurrentPosition(),
+                embeddedCueTrack && !paused ? displayFrameMs : 0);
         TimedCue next;
         while ((next = pendingCues.peekFirst()) != null && positionMs >= next.startMs()) {
             pendingCues.removeFirst();
@@ -414,10 +424,17 @@ public class SubtitleManager {
 
         long boundaryMs = activeCue != null ? activeCue.endMs() : Long.MAX_VALUE;
         if (next != null) boundaryMs = Math.min(boundaryMs, next.startMs());
-        if (boundaryMs != Long.MAX_VALUE) {
-            // Recheck the playback clock near cue boundaries, including during buffering.
-            mHandler.postDelayed(subtitleTick, Math.max(8, Math.min(50, boundaryMs - positionMs)));
+        if (!paused && boundaryMs != Long.MAX_VALUE) {
+            mHandler.postDelayed(subtitleTick, cueCheckDelayMs(boundaryMs, positionMs));
         }
+    }
+
+    static long cueClockMs(long playbackMs, long displayLeadMs) {
+        return playbackMs + displayLeadMs;
+    }
+
+    static long cueCheckDelayMs(long boundaryMs, long positionMs) {
+        return Math.max(MIN_CUE_CHECK_MS, Math.min(MAX_CUE_CHECK_MS, boundaryMs - positionMs));
     }
 
     private void setDisplayedSubtitle(Subtitle subtitle) {
@@ -441,11 +458,13 @@ public class SubtitleManager {
         if (log.isDebugEnabled()) log.debug("setScreenSize: {}x{} mIsSubtitleGfx={}, mSubtitleLayout={}", displayWidth, displayHeight, mIsSubtitleGfx, (mSubtitleLayout == null ? "null" : "not null"));
         mScreenWidth = displayWidth;
         mScreenHeight = displayHeight;
+        float refreshRate = mWindow == null ? 0 : mWindow.getDefaultDisplay().getRefreshRate();
+        displayFrameMs = refreshRate > 0 ? Math.min(20, Math.round(1000f / refreshRate)) : 0;
         if (mSubtitleLayout != null) {
             // reset layout params to get full screen text subs since before it could have been gfx subs with different layout
             ViewGroup.LayoutParams lp = mSubtitleLayout.getLayoutParams();
-            lp.width = mScreenWidth;
-            lp.height = mScreenHeight;
+            lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
             mPlayerView.updateViewLayout(mSubtitleLayout, lp);
         }
         if (currentSubtitle != null) displaySubtitle(currentSubtitle); // redisplay when changing screen size or video surface format
@@ -521,10 +540,27 @@ public class SubtitleManager {
 
         }
 
-        mPlayerView.addView(mSubtitleLayout, mScreenWidth, mScreenHeight);
+        mPlayerView.addView(mSubtitleLayout, LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+        mSubtitleLayout.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (b - t != oldB - oldT) updateVerticalSpacer();
+        });
+        updateVerticalSpacer();
     }
 
     private void adjustView() {
+        if (!mIsSubtitleGfx && TVUtils.isTV(mContext)) {
+            ViewGroup.LayoutParams params = mSubtitleLayout.getLayoutParams();
+            if (params instanceof ViewGroup.MarginLayoutParams margins
+                    && (margins.bottomMargin != 0 || margins.topMargin != 0
+                        || params.height != LayoutParams.MATCH_PARENT)) {
+                margins.topMargin = 0;
+                margins.bottomMargin = 0;
+                params.height = LayoutParams.MATCH_PARENT;
+                mSubtitleLayout.setLayoutParams(params);
+            }
+            updateVerticalSpacer();
+            return;
+        }
         // strategy is videoView avoids cutout if not in fullscreen
         // adjust subtitle text height (bottom/top) to avoid system bars and playerController bar only if text subtitle but not left/right
         boolean avoidCutout = ! mFullScreenWithCutout;
@@ -692,32 +728,41 @@ public class SubtitleManager {
         }
     }
 
-    /**
-     * Sets Subtitle Vertical Position by sizing an invisible view<br>
-     * Space below Subtitle is max 1/3 of mScreenHeight.
-     * @param pos 0..255.
-     */
-    public void setVerticalPosition(int pos) {
-        if (mIsSubtitleGfx && SubtitleGfxView.RECT_COORDINATES)
-            mSubtitleVPos = 0;
-        else
-            mSubtitleVPos = pos;
-        // note: Increased the Range from 0.100 to 0.255 to make it smoother
-        // translate VPos 0..255 to 0..(1/3)DisplayHeight
-        // mScreenHeight / 3 * pos / 255
-        mSubtitleVPosPixel = (mScreenHeight * pos / 765) + 1;
-        setVerticalPositionInternal(mSubtitleVPosPixel);
+    public void setVerticalPosition(int position) {
+        mSubtitleVPos = position;
+        updateVerticalSpacer();
     }
 
-    private void setVerticalPositionInternal (int pos) {
-        if (mIsSubtitleGfx && SubtitleGfxView.RECT_COORDINATES) mSubtitleEvadedVPos = 0;
-        else mSubtitleEvadedVPos = pos;
-        if (mSubtitleSpacer == null) return;
+    private void updateVerticalSpacer() {
+        if (mIsSubtitleGfx && SubtitleGfxView.RECT_COORDINATES) {
+            mSubtitleEvadedVPos = 0;
+        } else {
+            int height = mSubtitleLayout != null && mSubtitleLayout.getHeight() > 0
+                    ? mSubtitleLayout.getHeight() : mScreenHeight;
+            mSubtitleEvadedVPos = SubtitleTextView.bottomInsetPx(mContext, height, mSubtitleVPos);
+            if (TVUtils.isTV(mContext)
+                    && PlayerController.isControlBarShowing()) {
+                mSubtitleEvadedVPos = Math.max(mSubtitleEvadedVPos, PlayerController.getControlBarCurrentHeight());
+            }
+        }
+        if (mSubtitleSpacer == null || mSubtitleSpacerParams.height == mSubtitleEvadedVPos) return;
         mSubtitleSpacerParams.height = mSubtitleEvadedVPos;
-        if (log.isDebugEnabled()) log.debug("setVerticalPositionInternal: new Height {}", mSubtitleSpacerParams.height);
         mSubtitleSpacer.setLayoutParams(mSubtitleSpacerParams);
-        mSubtitleSpacer.requestLayout();
-        mSubtitleSpacer.postInvalidate();
+    }
+
+    public void onOffsetChanged(long offsetChangeMs) {
+        if (activeCue != null) {
+            pendingCues.addFirst(activeCue);
+            activeCue = null;
+        }
+        int cueCount = pendingCues.size();
+        for (int i = 0; i < cueCount; i++) {
+            TimedCue cue = pendingCues.removeFirst();
+            pendingCues.addLast(new TimedCue(cue.subtitle(),
+                    cue.startMs() + offsetChangeMs, cue.endMs() + offsetChangeMs));
+        }
+        setDisplayedSubtitle(null);
+        updateTimedSubtitle(true);
     }
 
     public void addSubtitle(Subtitle subtitle) {
@@ -725,6 +770,14 @@ public class SubtitleManager {
     }
 
     public void addSubtitle(Subtitle subtitle, Player player) {
+        addSubtitle(subtitle, player, false);
+    }
+
+    void addSubtitle(Subtitle subtitle, Player player, boolean embedded) {
+        if (Looper.myLooper() != mHandler.getLooper()) {
+            mHandler.post(() -> addSubtitle(subtitle, player, embedded));
+            return;
+        }
         if (mSubtitleLayout == null || subtitle == null) return;
         if (!subtitle.isTimed()) {
             clear();
@@ -733,6 +786,8 @@ public class SubtitleManager {
         }
         if (player == null) return;
         subtitlePlayer = player;
+        embeddedCueTrack = embedded;
+        // AVOS has already accounted for the user offset in this timestamp.
         long startMs = player.getSubtitleCueStartMs(subtitle, player.getCurrentPosition());
         long endMs = startMs + player.getSubtitleCueDurationMs(subtitle);
         pendingCues.addLast(new TimedCue(subtitle, startMs, endMs));

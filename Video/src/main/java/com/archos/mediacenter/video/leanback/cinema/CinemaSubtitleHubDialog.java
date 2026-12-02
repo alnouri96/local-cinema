@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -79,12 +80,68 @@ public final class CinemaSubtitleHubDialog {
         }
     }
 
-    public record TrackChoice(String label, boolean selected, Runnable onSelect) {}
+    public enum ActiveSourceKind { NONE, EMBEDDED, EXTERNAL }
 
-    public record EmbeddedTrackChoice(String label, String langCanon, boolean selected, boolean secondary,
-                                      Runnable onSelect) {
+    enum SourceRow { EMBEDDED, MOVIE_FOLDER, FILE_BROWSER, SMART_SEARCH }
+
+    public record ActiveSubtitleInfo(
+            ActiveSourceKind kind,
+            String switcherName,
+            String titleAndLang,
+            String locationPath,
+            int embeddedTrackNumber,
+            SourceRow sourceRow) {
+        public static final ActiveSubtitleInfo NONE = new ActiveSubtitleInfo(ActiveSourceKind.NONE, "", "", "", 0);
+
+        public ActiveSubtitleInfo(ActiveSourceKind kind, String switcherName, String titleAndLang, String locationPath) {
+            this(kind, switcherName, titleAndLang, locationPath, 0);
+        }
+
+        public ActiveSubtitleInfo(ActiveSourceKind kind, String switcherName, String titleAndLang,
+                                  String locationPath, int embeddedTrackNumber) {
+            this(kind, switcherName, titleAndLang, locationPath, embeddedTrackNumber, null);
+        }
+
+        public ActiveSubtitleInfo {
+            kind = kind == null ? ActiveSourceKind.NONE : kind;
+            switcherName = switcherName == null ? "" : switcherName.trim();
+            titleAndLang = titleAndLang == null ? "" : titleAndLang.trim();
+            locationPath = locationPath == null ? "" : locationPath.trim();
+            sourceRow = switch (kind) {
+                case NONE -> null;
+                case EMBEDDED -> SourceRow.EMBEDDED;
+                case EXTERNAL -> sourceRow == null ? SourceRow.FILE_BROWSER : sourceRow;
+            };
+        }
+
+        public boolean isActive() {
+            return kind != ActiveSourceKind.NONE;
+        }
+
+        public boolean isEmbedded() {
+            return kind == ActiveSourceKind.EMBEDDED;
+        }
+
+        public boolean isExternal() {
+            return kind == ActiveSourceKind.EXTERNAL;
+        }
+    }
+
+    public record TrackChoice(String label, String locationPath, boolean selected, Runnable onSelect) {
+        public TrackChoice(String label, boolean selected, Runnable onSelect) {
+            this(label, "", selected, onSelect);
+        }
+    }
+
+    public record EmbeddedTrackChoice(String label, String langCanon, int trackNumber, boolean selected,
+                                      boolean secondary, Runnable onSelect) {
+        public EmbeddedTrackChoice(String label, String langCanon, boolean selected, boolean secondary,
+                                   Runnable onSelect) {
+            this(label, langCanon, 0, selected, secondary, onSelect);
+        }
+
         public EmbeddedTrackChoice(String label, String langCanon, boolean selected, Runnable onSelect) {
-            this(label, langCanon, selected, false, onSelect);
+            this(label, langCanon, 0, selected, false, onSelect);
         }
     }
 
@@ -122,6 +179,8 @@ public final class CinemaSubtitleHubDialog {
         Supplier<String> primarySelectionLabel;
         Supplier<String> primaryEmbeddedLabel;
         Supplier<String> secondaryEmbeddedLabel;
+        Supplier<ActiveSubtitleInfo> primaryActiveInfo;
+        Supplier<ActiveSubtitleInfo> secondaryActiveInfo;
         FontDocumentPicker fontDocuments;
         Runnable onFontChanged;
         boolean appearanceDialogOpen;
@@ -139,18 +198,27 @@ public final class CinemaSubtitleHubDialog {
 
         /** Adds a top-level external or stream subtitle track choice. */
         public Builder addTrack(String label, boolean selected, Runnable onSelect) {
-            tracks.add(new TrackChoice(label, selected, onSelect));
+            return addTrack(label, "", selected, onSelect);
+        }
+
+        public Builder addTrack(String label, String locationPath, boolean selected, Runnable onSelect) {
+            tracks.add(new TrackChoice(label, locationPath == null ? "" : locationPath, selected, onSelect));
             return this;
         }
 
         /** Adds an internal/embedded subtitle track to be grouped into the clean dropdown submenu. */
         public Builder addEmbeddedTrack(String cleanLabel, String langCanon, boolean selected, Runnable onSelect) {
-            return addEmbeddedTrack(cleanLabel, langCanon, selected, false, onSelect);
+            return addEmbeddedTrack(cleanLabel, langCanon, 0, selected, false, onSelect);
         }
 
         public Builder addEmbeddedTrack(String cleanLabel, String langCanon, boolean primary, boolean secondary,
                                         Runnable onSelect) {
-            embeddedTracks.add(new EmbeddedTrackChoice(cleanLabel, langCanon, primary, onSelect));
+            return addEmbeddedTrack(cleanLabel, langCanon, 0, primary, secondary, onSelect);
+        }
+
+        public Builder addEmbeddedTrack(String cleanLabel, String langCanon, int trackNumber, boolean primary,
+                                        boolean secondary, Runnable onSelect) {
+            embeddedTracks.add(new EmbeddedTrackChoice(cleanLabel, langCanon, trackNumber, primary, secondary, onSelect));
             return this;
         }
 
@@ -207,6 +275,12 @@ public final class CinemaSubtitleHubDialog {
         public Builder embeddedLabels(Supplier<String> primary, Supplier<String> secondary) {
             primaryEmbeddedLabel = primary;
             secondaryEmbeddedLabel = secondary;
+            return this;
+        }
+
+        public Builder activeSubtitleInfo(Supplier<ActiveSubtitleInfo> primary, Supplier<ActiveSubtitleInfo> secondary) {
+            this.primaryActiveInfo = primary;
+            this.secondaryActiveInfo = secondary;
             return this;
         }
 
@@ -274,7 +348,12 @@ public final class CinemaSubtitleHubDialog {
         }
 
         public Builder addSecondaryEmbeddedTrack(String label, String language, boolean selected, Runnable action) {
-            secondaryEmbeddedTracks.add(new EmbeddedTrackChoice(label, language, selected, true, action));
+            return addSecondaryEmbeddedTrack(label, language, 0, selected, action);
+        }
+
+        public Builder addSecondaryEmbeddedTrack(String label, String language, int trackNumber, boolean selected,
+                                                 Runnable action) {
+            secondaryEmbeddedTracks.add(new EmbeddedTrackChoice(label, language, trackNumber, selected, true, action));
             return this;
         }
 
@@ -328,9 +407,10 @@ public final class CinemaSubtitleHubDialog {
     }
 
     public static int hubModeForMedia(android.content.Context context, android.net.Uri media) {
-        String choice = CinemaTrackChoices.subtitle(context, media, false);
-        if (choice.startsWith("file:") || CinemaTrackChoices.embedded(context, media) >= 0) return MODE_CUSTOM_TRACK;
-        return hubModeFromPreference(CinemaSubtitleSyncBridge.primaryMode(context, media));
+        String choice = CinemaTrackChoices.primaryChoice(context, media);
+        if (CinemaTrackChoices.subtitleFile(choice) != null
+                || CinemaTrackChoices.embeddedOrdinal(context, media, choice) >= 0) return MODE_CUSTOM_TRACK;
+        return hubModeFromPreference(CinemaTrackChoices.primaryMode(context, media));
     }
 
     private static int hubModeFromPreference(int mode) {
@@ -387,22 +467,23 @@ public final class CinemaSubtitleHubDialog {
                 new ModeOption(MODE_AUTO, R.drawable.cinema_addons, autoModeTitle(a),
                         UnifiedSubtitleConfig.autoPriorityOrderLabel(a, ar),
                         () -> showAutoPriorityOrderDialog(a,
-                                () -> applyMode(a, UnifiedSubtitleConfig.SUB_MODE_AUTO, b.onModeAuto, refresh),
+                                () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_AUTO, b.onModeAuto, refresh),
                                 anchor, true, false)),
                 new ModeOption(MODE_EMBEDDED, R.drawable.cinema_subtitles,
                         label(a, "الترجمة المدمجة فقط", "Embedded Subtitles Only"), null,
-                        () -> applyMode(a, UnifiedSubtitleConfig.SUB_MODE_EMBEDDED, b.onModeEmbedded, refresh)),
+                        () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_EMBEDDED, b.onModeEmbedded, refresh)),
                 new ModeOption(MODE_MOVIE_SOURCE, R.drawable.cinema_folder,
                         label(a, "مجلد الفيلم والمدمجة", "Movie Folder and Embedded"), null,
-                        () -> applyMode(a, UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, b.onModeMovieSource, refresh)),
+                        () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, b.onModeMovieSource, refresh)),
                 new ModeOption(MODE_OFF, R.drawable.cinema_ic_system,
                         label(a, "إيقاف الترجمة افتراضياً", "Subtitles Off by Default"), null,
-                        () -> applyMode(a, UnifiedSubtitleConfig.SUB_MODE_OFF, b.onDisableSubtitles, refresh)));
+                        () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_OFF, b.onDisableSubtitles, refresh)));
         showModeOptions(a, defaultModeTitle(a, false), options, hubModeFromCentral(a), anchor, false);
     }
 
-    private static void applyMode(Activity a, int mode, Runnable liveAction, Runnable refresh) {
+    private static void applyMode(Activity a, Builder b, int mode, Runnable liveAction, Runnable refresh) {
         saveCentralMode(a, mode);
+        if (b != null) b.activeSubtitleMode = hubModeFromPreference(mode);
         if (liveAction != null) liveAction.run();
         refresh.run();
     }
@@ -684,13 +765,17 @@ public final class CinemaSubtitleHubDialog {
 
         for (int i = 0; i < sorted.size(); i++) {
             final EmbeddedTrackChoice tc = sorted.get(i);
-            final String displayLabel = cleanLabels.get(i);
+            final String baseLabel = cleanLabels.get(i);
+            final String displayLabel = tc.trackNumber() > 0
+                    ? ("#" + tc.trackNumber() + " · " + baseLabel)
+                    : baseLabel;
             Runnable select = tc.onSelect() == null ? null : () -> {
                 if (subDlgRef[0] != null) subDlgRef[0].dismiss();
-                if (onTrackPicked != null) onTrackPicked.run();
                 tc.onSelect().run();
+                if (onTrackPicked != null) onTrackPicked.run();
             };
-            LinearLayout row = trackChoiceCard(a, listBody, displayLabel, tc.selected(), tc.secondary(), select);
+            LinearLayout row = trackChoiceCard(a, listBody, displayLabel, tc.selected(),
+                    tc.trackNumber() < 0, tc.secondary(), select);
             if (select != null && (tc.selected() || initialFocus[0] == null)) {
                 initialFocus[0] = row;
             }
@@ -749,6 +834,7 @@ public final class CinemaSubtitleHubDialog {
         new Center(b, body, dlg, false, null, null);
         dlg.setOnShowListener(d -> {
             styleCompactHubDialogWindow(a, dlg);
+            b.refreshTrackRows();
             View title = dlg.findViewById(androidx.appcompat.R.id.alertTitle);
             if (title != null) title.setLayoutDirection(direction);
             var focusable = body.getFocusables(View.FOCUS_FORWARD);
@@ -767,12 +853,13 @@ public final class CinemaSubtitleHubDialog {
         private final LinearLayout body;
         private final LinearLayout panel;
         private final LinearLayout switcher;
-        private final ImageView icon;
         private final TextView title;
         private final TextView badge;
         private final AlertDialog host;
+        private final Consumer<View> manageSources;
         private final List<Runnable> refreshers = new ArrayList<>();
         private boolean secondary;
+        private ActiveSubtitleInfo activeInfo = ActiveSubtitleInfo.NONE;
 
         Center(Builder builder, LinearLayout body, AlertDialog host, boolean secondary,
                Consumer<View> manageSources, Runnable afterSync) {
@@ -780,20 +867,15 @@ public final class CinemaSubtitleHubDialog {
             activity = builder.activity;
             this.body = body;
             this.host = host;
+            this.manageSources = manageSources;
             this.secondary = secondary;
-            builder.refreshTrackRows = () -> refreshers.forEach(Runnable::run);
-            if (host != null) {
-                body.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
-                    if (focused && !isAppearanceDialogOpen()) builder.refreshTrackRows();
-                });
-            }
-
-            addDownloadActions(builder, body, manageSources);
-            View divider = new View(activity);
-            divider.setBackgroundColor(0x40FFFFFF);
-            LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(activity, 1));
-            dividerParams.setMargins(dp(activity, 10), dp(activity, 8), dp(activity, 10), dp(activity, 8));
-            body.addView(divider, dividerParams);
+            builder.refreshTrackRows = () -> {
+                activeInfo = resolveActiveInfo(builder, this.secondary);
+                refreshers.forEach(Runnable::run);
+            };
+            body.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+                if (focused && !isAppearanceDialogOpen()) builder.refreshTrackRows();
+            });
 
             TextView hint = text(activity, CinemaTokens.CAPTION, false);
             hint.setText(label(activity, "اضغط للتبديل بين إعدادات الترجمة الرئيسية / الثانوية",
@@ -806,16 +888,15 @@ public final class CinemaSubtitleHubDialog {
             switcher.setGravity(Gravity.CENTER_VERTICAL);
             switcher.setFocusable(true);
             switcher.setMinimumHeight(dp(activity, 56));
-            switcher.setPaddingRelative(dp(activity, 14), dp(activity, 9), dp(activity, 14), dp(activity, 9));
-            icon = new ImageView(activity);
-            icon.setImageResource(R.drawable.cinema_subtitles);
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(activity, 23), dp(activity, 23));
-            iconParams.setMarginEnd(dp(activity, 12));
-            switcher.addView(icon, iconParams);
+            switcher.setPaddingRelative(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 10));
             title = text(activity, CinemaTokens.BODY, true);
             title.setTextColor(Color.WHITE);
+            title.setSingleLine(true);
             title.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-            switcher.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            titleParams.setMarginEnd(dp(activity, 10));
+            switcher.addView(title, titleParams);
+
             badge = text(activity, CinemaTokens.CAPTION, true);
             badge.setText("⇄");
             badge.setPaddingRelative(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4));
@@ -855,7 +936,6 @@ public final class CinemaSubtitleHubDialog {
             outline.setCornerRadius(dp(activity, 12));
             outline.setStroke(dp(activity, switcher.hasFocus() ? 3 : 2), accent);
             switcher.setBackground(outline);
-            icon.setColorFilter(accent);
             badge.setTextColor(accent);
             badge.setBackground(rounded(tint, dp(activity, 8), accent));
         }
@@ -866,10 +946,12 @@ public final class CinemaSubtitleHubDialog {
             styleSwitcher();
             panel.removeAllViews();
             refreshers.clear();
+            activeInfo = resolveActiveInfo(builder, secondary);
             LinearLayout source = section(activity, panel,
                     label(activity, "المصدر والمسار", "Source & Track"), secondary);
             attachTrackToggle(builder, source, secondary, refreshers);
-            attachTrackControls(builder, source, secondary, refreshers);
+            attachTrackControls(builder, source, secondary, () -> activeInfo, refreshers);
+            attachSearchControls(builder, source, secondary, () -> activeInfo, manageSources, refreshers);
             if (secondary) attachDisplayOrder(builder, source);
             if (builder.onOpenLiveTimingOverlay != null) {
                 attachTimingControls(builder, panel, secondary, this::openTimingOverlay, refreshers);
@@ -902,17 +984,16 @@ public final class CinemaSubtitleHubDialog {
         }
     }
 
-    private static void addDownloadActions(Builder b, LinearLayout body, Consumer<View> manageSources) {
+    private static void attachSearchControls(Builder b, LinearLayout body, boolean secondary,
+                                             Supplier<ActiveSubtitleInfo> activeInfo, Consumer<View> manageSources,
+                                             List<Runnable> refreshers) {
         Activity a = b.activity;
         String noVideo = label(a, "اختر فيديو لبدء البحث", "Choose a video to start searching");
-        LinearLayout search = hubSettingsCard(a, body, R.drawable.cinema_globe,
+        SourceOptionRef search = sourceOptionRow(a, body, R.drawable.cinema_globe,
                 label(a, "بحث ذكي عن الترجمة", "Smart Subtitle Search"),
-                b.onSearchOnline == null ? noVideo : downloadSourceSummary(a),
-                b.onSearchOnline);
-        if (b.onSearchOnline == null) {
-            search.setFocusable(false);
-            search.setClickable(false);
-        }
+                SourceRow.SMART_SEARCH, activeInfo,
+                () -> b.onSearchOnline == null ? noVideo : downloadSourceSummary(a), secondary, b.onSearchOnline);
+        refreshers.add(search.refresh());
 
         LinearLayout[] source = {null};
         source[0] = dropdownCard(a, body, R.drawable.cinema_addons,
@@ -922,9 +1003,8 @@ public final class CinemaSubtitleHubDialog {
                         manageSources.accept(source[0]);
                     } else {
                         showHubSourcesPickerDialog(a, () -> {
-                            String summary = downloadSourceSummary(a);
-                            updateSettingsCardSubtitle(source[0], summary);
-                            if (b.onSearchOnline != null) updateSettingsCardSubtitle(search, summary);
+                            updateSettingsCardSubtitle(source[0], downloadSourceSummary(a));
+                            search.refresh().run();
                         }, source[0]);
                     }
                 });
@@ -936,108 +1016,168 @@ public final class CinemaSubtitleHubDialog {
         return addons.isEmpty() ? summary : summary + " · " + String.join(" · ", addons);
     }
 
-    private static void attachTrackControls(Builder b, LinearLayout body, boolean secondary, List<Runnable> refreshers) {
+    private static ActiveSubtitleInfo resolveActiveInfo(Builder b, boolean secondary) {
+        if (secondary && !UnifiedSubtitleConfig.dualSubtitlesEnabled(b.activity)) {
+            return ActiveSubtitleInfo.NONE;
+        }
+        if (!secondary && b.primaryEnabled != null && !b.primaryEnabled.getAsBoolean()) {
+            return ActiveSubtitleInfo.NONE;
+        }
+        Supplier<ActiveSubtitleInfo> explicit = secondary ? b.secondaryActiveInfo : b.primaryActiveInfo;
+        if (explicit != null) {
+            ActiveSubtitleInfo supplied = explicit.get();
+            return supplied != null ? supplied : ActiveSubtitleInfo.NONE;
+        }
+        if (!secondary && b.primaryEnabled == null && b.activeSubtitleMode == MODE_OFF) return ActiveSubtitleInfo.NONE;
+        List<EmbeddedTrackChoice> embList = secondary ? b.secondaryEmbeddedTracks : b.embeddedTracks;
+        Supplier<String> embSup = secondary ? b.secondaryEmbeddedLabel : b.primaryEmbeddedLabel;
+        String emb = embSup != null ? embSup.get()
+                : embList.stream().filter(EmbeddedTrackChoice::selected).map(EmbeddedTrackChoice::label).findFirst().orElse("");
+        if (emb != null && !emb.isBlank()) {
+            EmbeddedTrackChoice matched = embList.stream()
+                    .filter(t -> emb.equals(t.label())).findFirst().orElse(null);
+            int num = matched != null ? matched.trackNumber() : 0;
+            String loc = CinemaSubtitleLabels.embeddedLocationPath(b.activity, num);
+            return new ActiveSubtitleInfo(ActiveSourceKind.EMBEDDED, emb, emb, loc, num);
+        }
+        Supplier<String> selSup = secondary ? b.secondarySelectionLabel : b.primarySelectionLabel;
+        String sel = selSup != null ? selSup.get()
+                : (secondary ? b.activeSecondaryLabel
+                : b.tracks.stream().filter(TrackChoice::selected).map(TrackChoice::label).findFirst().orElse(""));
+        if (sel != null && !sel.isBlank()) {
+            String path = !secondary ? b.tracks.stream()
+                    .filter(t -> sel.equals(t.label()))
+                    .map(TrackChoice::locationPath)
+                    .filter(p -> p != null && !p.isBlank())
+                    .findFirst().orElse("") : "";
+            return new ActiveSubtitleInfo(ActiveSourceKind.EXTERNAL, sel, sel,
+                    CinemaSubtitleLabels.formatCleanSubtitleLocation(path));
+        }
+        return ActiveSubtitleInfo.NONE;
+    }
+
+    private static void attachTrackControls(Builder b, LinearLayout body, boolean secondary,
+                                            Supplier<ActiveSubtitleInfo> activeInfo, List<Runnable> refreshers) {
         Activity a = b.activity;
         List<EmbeddedTrackChoice> tracks = secondary ? b.secondaryEmbeddedTracks : b.embeddedTracks;
         Runnable turnOff = b.onTurnOffPrimary != null ? b.onTurnOffPrimary : b.onDisableSubtitles;
-        Supplier<String> embeddedLabel = secondary ? b.secondaryEmbeddedLabel : b.primaryEmbeddedLabel;
-        Supplier<String> selectionLabel = secondary ? b.secondarySelectionLabel : b.primarySelectionLabel;
         String embeddedTitle = secondary
                 ? label(a, "اختيار ترجمة مدمجة (ثانوية)", "Choose Embedded Subtitle (Secondary)")
                 : label(a, "اختيار ترجمة مدمجة (رئيسية)", "Choose Embedded Subtitle (Primary)");
         String noTrack = label(a, "لا يوجد مسار مدمج نشط", "No active embedded track");
         String noVideo = label(a, "متاح عند فتح فيديو", "Available when a video is open");
+        boolean hasVideoContext = b.onOpenLiveTimingOverlay != null || b.onSearchOnline != null
+                || b.onPickMovieSource != null || !tracks.isEmpty();
         boolean canPick = !tracks.isEmpty() || (!secondary && turnOff != null);
-        Supplier<String> currentEmbedded = () -> embeddedLabel != null ? embeddedLabel.get()
-                : tracks.stream().filter(EmbeddedTrackChoice::selected).map(EmbeddedTrackChoice::label).findFirst().orElse("");
-        Supplier<String> embeddedHint = () -> !canPick && b.onOpenLiveTimingOverlay == null ? noVideo
-                : currentEmbedded.get().isBlank() ? noTrack : currentEmbedded.get();
         LinearLayout[] embedded = {null};
-        embedded[0] = modeOptionRow(a, body, R.drawable.cinema_subtitles, embeddedTitle, embeddedHint.get(),
-                false, secondary, canPick ? () -> {
-                    String selected = currentEmbedded.get();
-                    String usedByPrimary = secondary && b.primaryEmbeddedLabel != null ? b.primaryEmbeddedLabel.get() : "";
-                    boolean knownPrimary = !usedByPrimary.isBlank()
+        SourceOptionRef embeddedRef = sourceOptionRow(a, body, R.drawable.cinema_subtitles, embeddedTitle,
+                SourceRow.EMBEDDED, activeInfo, () -> !canPick && !hasVideoContext ? noVideo : noTrack,
+                secondary, canPick ? () -> {
+                    ActiveSubtitleInfo curInfo = activeInfo.get();
+                    ActiveSubtitleInfo primInfo = secondary ? resolveActiveInfo(b, false) : ActiveSubtitleInfo.NONE;
+                    String selectedLbl = curInfo.isEmbedded() ? curInfo.titleAndLang() : "";
+                    int selectedNum = curInfo.isEmbedded() ? curInfo.embeddedTrackNumber() : 0;
+                    int primNum = primInfo.isEmbedded() ? primInfo.embeddedTrackNumber() : 0;
+                    String usedByPrimary = secondary && primInfo.isEmbedded() ? primInfo.titleAndLang() : "";
+                    boolean knownPrimaryByLabel = primNum <= 0 && !usedByPrimary.isBlank()
                             && tracks.stream().filter(item -> usedByPrimary.equals(item.label())).limit(2).count() == 1;
+                    boolean uniqueSelectedLabel = !selectedLbl.isBlank()
+                            && tracks.stream().filter(item -> selectedLbl.equals(item.label())).limit(2).count() == 1;
                     List<EmbeddedTrackChoice> choices = new ArrayList<>();
                     for (EmbeddedTrackChoice track : tracks) {
-                        Runnable action = knownPrimary && usedByPrimary.equals(track.label()) ? null : track.onSelect();
-                        choices.add(new EmbeddedTrackChoice(track.label(), track.langCanon(), track.label().equals(selected),
-                                track.secondary(), action));
+                        boolean sameAsPrimary = secondary && ((primNum > 0 && track.trackNumber() == primNum)
+                                || (knownPrimaryByLabel && usedByPrimary.equals(track.label())));
+                        Runnable action = sameAsPrimary || track.onSelect() == null ? null : () -> {
+                            track.onSelect().run();
+                            b.refreshTrackRows();
+                        };
+                        boolean isSelected = curInfo.isEmbedded() && (selectedNum > 0 && track.trackNumber() > 0
+                                ? track.trackNumber() == selectedNum
+                                : track.label().equals(selectedLbl) && (track.selected() || uniqueSelectedLabel));
+                        choices.add(new EmbeddedTrackChoice(track.label(), track.langCanon(), track.trackNumber(),
+                                isSelected, secondary, action));
                     }
                     if (!secondary && turnOff != null) {
-                        boolean off = b.primaryEnabled != null ? !b.primaryEnabled.getAsBoolean() : b.activeSubtitleMode == MODE_OFF;
+                        boolean off = !curInfo.isActive() && (b.primaryEnabled != null
+                                ? !b.primaryEnabled.getAsBoolean()
+                                : b.activeSubtitleMode == MODE_OFF);
                         choices.add(new EmbeddedTrackChoice(label(a, "إيقاف الترجمة الرئيسية", "Turn Off Primary Subtitle"),
-                                "", off, turnOff));
+                                "", -1, off, false, () -> {
+                                    b.activeSubtitleMode = MODE_OFF;
+                                    turnOff.run();
+                                    b.refreshTrackRows();
+                                }));
                     }
                     showTrackChoices(a, choices, () -> body.post(b::refreshTrackRows), embedded[0], embeddedTitle);
                 } : null);
-        refreshers.add(() -> updateModeSubtitle(embedded[0], embeddedHint.get()));
+        embedded[0] = embeddedRef.root();
+        refreshers.add(embeddedRef.refresh());
 
-        String fileTitle = secondary
+        String movieTitle = secondary
                 ? label(a, "اختيار ملف من مصدر الفيلم (ثانوية)", "Choose Movie Source File (Secondary)")
                 : label(a, "اختيار ملف من مصدر الفيلم (رئيسية)", "Choose Movie Source File (Primary)");
         Runnable movieFolder = secondary ? b.onPickSecondarySource : b.onPickMovieSource;
-        Runnable otherFile = secondary ? b.onPickSecondaryFile : null;
-        boolean canBrowse = movieFolder != null || otherFile != null
+        String formatHint = "SRT / ASS / VTT";
+        SourceOptionRef movie = sourceOptionRow(a, body, R.drawable.cinema_folder, movieTitle, SourceRow.MOVIE_FOLDER,
+                activeInfo, () -> movieFolder == null && !hasVideoContext ? noVideo : formatHint, secondary, movieFolder);
+        refreshers.add(movie.refresh());
+
+        String browseTitle = label(a, "تصفّح ملف ترجمة", "Browse Subtitle File");
+        Runnable browseFile = secondary ? b.onPickSecondaryFile : b.onPickMovieSource;
+        boolean canBrowse = browseFile != null
                 || (!secondary && (b.onPickFromPhone != null || b.tracks.stream().anyMatch(track -> track.onSelect() != null)));
-        Supplier<String> fileHint = () -> {
-            if (!canBrowse) return noVideo;
-            String active = selectionLabel == null ? "" : selectionLabel.get();
-            return !active.isBlank() && currentEmbedded.get().isBlank() ? active : "SRT / ASS / VTT";
-        };
-        LinearLayout[] file = {null};
-        file[0] = modeOptionRow(a, body, R.drawable.cinema_folder, fileTitle, fileHint.get(), false, secondary, canBrowse ? () -> {
-            List<ModeOption> options = new ArrayList<>();
-            if (movieFolder != null) options.add(new ModeOption(0, R.drawable.cinema_folder,
-                    label(a, "تصفح مجلد الفيلم", "Browse Movie Folder"), null, movieFolder));
-            if (otherFile != null) options.add(new ModeOption(1, R.drawable.cinema_folder,
-                    label(a, "تصفح مصادر أخرى", "Browse Other Sources"), null, otherFile));
-            if (!secondary) {
-                for (TrackChoice track : b.tracks) {
-                    options.add(new ModeOption(options.size() + 2, R.drawable.cinema_subtitles, track.label(),
-                            track.selected() ? label(a, "الملف النشط", "Active File") : null, track.onSelect()));
-                }
-                if (b.onPickFromPhone != null) options.add(new ModeOption(-2, R.drawable.cinema_ic_addons,
-                        label(a, "اختيار أو إرسال ترجمة من الهاتف", "Select Subtitle from Phone"), null, b.onPickFromPhone));
-            }
-            if (options.size() == 1) {
-                options.get(0).choose().run();
-                body.post(b::refreshTrackRows);
-            } else {
-                List<ModeOption> actions = new ArrayList<>();
-                for (ModeOption option : options) actions.add(new ModeOption(option.mode(), option.icon(),
-                        option.title(), option.description(), option.choose() == null ? null : () -> {
-                            option.choose().run();
-                            body.post(b::refreshTrackRows);
-                        }));
-                showModeOptions(a, fileTitle, actions, -1, file[0], secondary);
-            }
-        } : null);
-        refreshers.add(() -> updateModeSubtitle(file[0], fileHint.get()));
+        LinearLayout[] browser = {null};
+        SourceOptionRef browse = sourceOptionRow(a, body, R.drawable.cinema_folder, browseTitle,
+                SourceRow.FILE_BROWSER, activeInfo, () -> !canBrowse && !hasVideoContext ? noVideo : formatHint,
+                secondary, canBrowse ? () -> {
+                    ActiveSubtitleInfo curInfo = activeInfo.get();
+                    String curCleanPath = curInfo.isExternal() ? curInfo.locationPath() : "";
+                    List<ModeOption> options = new ArrayList<>();
+                    int selectedOptionMode = -1;
+                    if (browseFile != null) options.add(new ModeOption(0, R.drawable.cinema_folder,
+                            label(a, "تصفّح الملفات", "Browse Files"), null, browseFile));
+                    if (!secondary) {
+                        for (TrackChoice track : b.tracks) {
+                            int optionMode = options.size() + 2;
+                            String cleanTrackPath = CinemaSubtitleLabels.formatCleanSubtitleLocation(track.locationPath());
+                            boolean activeTrack = curInfo.isExternal() && (!curCleanPath.isEmpty()
+                                    ? curCleanPath.equals(cleanTrackPath)
+                                    : track.selected() && track.label().equals(curInfo.switcherName()));
+                            if (activeTrack) selectedOptionMode = optionMode;
+                            String desc = !activeTrack && !cleanTrackPath.isEmpty() ? cleanTrackPath : null;
+                            options.add(new ModeOption(optionMode, R.drawable.cinema_subtitles, track.label(),
+                                    desc, track.onSelect()));
+                        }
+                        if (b.onPickFromPhone != null) options.add(new ModeOption(-2, R.drawable.cinema_ic_addons,
+                                label(a, "اختيار أو إرسال ترجمة من الهاتف", "Select Subtitle from Phone"), null, b.onPickFromPhone));
+                    }
+                    if (options.size() == 1 && options.get(0).choose() != null) {
+                        options.get(0).choose().run();
+                        body.post(b::refreshTrackRows);
+                    } else {
+                        List<ModeOption> actions = new ArrayList<>();
+                        for (ModeOption option : options) actions.add(new ModeOption(option.mode(), option.icon(),
+                                option.title(), option.description(), option.choose() == null ? null : () -> {
+                                    option.choose().run();
+                                    b.refreshTrackRows();
+                                    body.post(b::refreshTrackRows);
+                                }));
+                        showModeOptions(a, browseTitle, actions, selectedOptionMode, browser[0], secondary);
+                    }
+                } : null);
+        browser[0] = browse.root();
+        refreshers.add(browse.refresh());
     }
 
     private static void attachTrackToggle(Builder b, LinearLayout body, boolean secondary, List<Runnable> refreshers) {
         Activity a = b.activity;
         if (!secondary && b.primaryEnabled == null) return;
         BooleanSupplier enabled = secondary ? () -> UnifiedSubtitleConfig.dualSubtitlesEnabled(a) : b.primaryEnabled;
-        Supplier<String> selection = () -> {
-            String name = secondary
-                    ? b.secondarySelectionLabel == null ? b.activeSecondaryLabel : b.secondarySelectionLabel.get()
-                    : b.primarySelectionLabel.get();
-            return enabled.getAsBoolean() && name != null && !name.isBlank() ? name : secondary
-                    ? label(a, "لا توجد ترجمة ثانوية نشطة", "No active secondary subtitle")
-                    : label(a, "لا توجد ترجمة رئيسية نشطة", "No active primary subtitle");
-        };
         InPlaceToggleRef toggle = inPlaceToggleCard(a, body, R.drawable.cinema_subtitles, secondary
                         ? label(a, "تفعيل الترجمة الثانوية (المزدوجة)", "Enable Secondary Subtitle (Dual)")
                         : label(a, "تفعيل الترجمة الرئيسية", "Enable Primary Subtitle"),
-                selection.get(), enabled, secondary);
-        Runnable refresh = () -> {
-            toggle.refresh.run();
-            toggle.subtitleTv.setText(selection.get());
-        };
-        refreshers.add(refresh);
+                label(a, "إظهار أو إخفاء الترجمة على الشاشة", "Show or hide subtitles on screen"), enabled, secondary);
+        refreshers.add(toggle.refresh());
         toggle.root.setOnClickListener(v -> {
             if (secondary) {
                 UnifiedSubtitleConfig.setDualSubtitlesEnabled(a, !enabled.getAsBoolean());
@@ -1695,10 +1835,10 @@ public final class CinemaSubtitleHubDialog {
                     : order == UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP);
             boolean stackedAbove = dual && (secondary ? order == UnifiedSubtitleConfig.STACK_SECONDARY_ABOVE
                     : order == UnifiedSubtitleConfig.STACK_PRIMARY_ABOVE);
-            int inset = 6 + (style.vpos() - 16) / 5;
+            int inset = SubtitleTextView.bottomInsetPx(activity, dp(activity, 112), style.vpos());
             lp.gravity = (top ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
-            lp.topMargin = top ? dp(activity, Math.max(4, 42 - inset)) : 0;
-            lp.bottomMargin = top ? 0 : dp(activity, inset + (stackedAbove ? 24 : 0));
+            lp.topMargin = top ? inset : 0;
+            lp.bottomMargin = top ? 0 : inset + (stackedAbove ? dp(activity, 24) : 0);
             preview.setLayoutParams(lp);
             int verticalOffset = style.vpos() - UnifiedSubtitleConfig.appearancePreset(-1, secondary).vpos();
             metrics.setText(String.format(java.util.Locale.getDefault(),
@@ -1924,11 +2064,11 @@ public final class CinemaSubtitleHubDialog {
         return card;
     }
 
-    private record InPlaceToggleRef(LinearLayout root, TextView subtitleTv, Runnable refresh) {}
+    private record InPlaceToggleRef(LinearLayout root, Runnable refresh) {}
 
     /** Builds a D-pad card whose ✓ ON / ✕ OFF badge updates in-place without dismissing or losing focus. */
     private static InPlaceToggleRef inPlaceToggleCard(Activity a, LinearLayout container, int iconRes,
-            String title, String initialSubtitle, BooleanSupplier stateSupplier, boolean secondary) {
+            String title, String subtitle, BooleanSupplier stateSupplier, boolean secondary) {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1951,7 +2091,7 @@ public final class CinemaSubtitleHubDialog {
         textCol.addView(titleTv);
 
         TextView subTv = text(a, CinemaTokens.CAPTION, false);
-        subTv.setText(initialSubtitle);
+        subTv.setText(subtitle);
         subTv.setMaxLines(2);
         subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         subTv.setPadding(0, dp(a, 3), 0, 0);
@@ -1969,7 +2109,7 @@ public final class CinemaSubtitleHubDialog {
             boolean focused = row.hasFocus();
             int accent = trackAccent(secondary);
             int tint = 0x24000000 | (accent & 0x00FFFFFF);
-            badgeTv.setText(on ? label(a, "✓ مفعّل", "✓ ON") : label(a, "متوقف", "OFF"));
+            badgeTv.setText(on ? label(a, "✓ مفعّل", "✓ Enabled") : label(a, "معطّلة", "Disabled"));
             GradientDrawable frame = rounded(focused ? tint : 0xff222222, dp(a, 10), 0);
             frame.setStroke(dp(a, focused ? 2 : 1), focused ? accent
                     : secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B);
@@ -1987,7 +2127,7 @@ public final class CinemaSubtitleHubDialog {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(a, 7);
         container.addView(row, lp);
-        return new InPlaceToggleRef(row, subTv, applyVisuals);
+        return new InPlaceToggleRef(row, applyVisuals);
     }
 
     /** Direct multi-source & Stremio subtitle add-on picker inside Unified Subtitle Hub. */
@@ -2181,8 +2321,132 @@ public final class CinemaSubtitleHubDialog {
         return row;
     }
 
+    private record SourceOptionRef(LinearLayout root, Runnable refresh) {}
+
+    private static boolean looksLikePathOrUri(String text) {
+        if (text == null || text.isBlank()) return false;
+        String t = text.trim();
+        return t.startsWith("/") || t.contains("://") || t.startsWith("content:");
+    }
+
+    private static SourceOptionRef sourceOptionRow(
+            Activity a,
+            LinearLayout container,
+            int iconResource,
+            String title,
+            SourceRow source,
+            Supplier<ActiveSubtitleInfo> activeInfo,
+            Supplier<String> inactiveSubtitle,
+            boolean secondary,
+            Runnable action) {
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(action != null);
+        row.setClickable(action != null);
+        row.setPadding(dp(a, 16), dp(a, 11), dp(a, 16), dp(a, 11));
+        row.setMinimumHeight(dp(a, 58));
+
+        int accent = secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
+        int border = secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B;
+
+        ImageView icon = new ImageView(a);
+        icon.setImageResource(iconResource);
+        icon.setColorFilter(accent);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(a, 22), dp(a, 22));
+        iconParams.setMarginEnd(dp(a, 12));
+        row.addView(icon, iconParams);
+
+        LinearLayout textCol = new LinearLayout(a);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = text(a, CinemaTokens.BODY, true);
+        titleTv.setText(title);
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setMaxLines(2);
+        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        textCol.addView(titleTv);
+
+        TextView subTv = text(a, CinemaTokens.CAPTION, false);
+        subTv.setSingleLine(true);
+        subTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        subTv.setPadding(0, dp(a, 3), 0, 0);
+        textCol.addView(subTv, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView pathTv = text(a, 12, false);
+        pathTv.setSingleLine(true);
+        pathTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        pathTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        pathTv.setPadding(0, dp(a, 2), 0, 0);
+        pathTv.setTextColor(0xFFD9F2E4);
+        textCol.addView(pathTv, new LinearLayout.LayoutParams(-1, -2));
+
+        row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView activeBadge = text(a, CinemaTokens.CAPTION, true);
+        activeBadge.setText(label(a, "شغّال", "Active"));
+        activeBadge.setSingleLine(true);
+        activeBadge.setTextColor(Color.WHITE);
+        activeBadge.setBackground(rounded(0xFF166534, dp(a, 999), 0xFF4ADE80));
+        activeBadge.setPadding(dp(a, 11), dp(a, 4), dp(a, 11), dp(a, 4));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+        badgeLp.setMarginStart(dp(a, 10));
+        row.addView(activeBadge, badgeLp);
+
+        Runnable applyVisuals = () -> {
+            ActiveSubtitleInfo info = activeInfo.get();
+            boolean isActive = source == info.sourceRow();
+            boolean focused = row.hasFocus();
+            String sub = isActive
+                    ? (info.titleAndLang().isBlank() ? info.switcherName() : info.titleAndLang())
+                    : inactiveSubtitle.get();
+            String loc = isActive ? info.locationPath() : "";
+
+            if (sub == null || sub.isBlank()) {
+                subTv.setVisibility(View.GONE);
+            } else {
+                subTv.setText(sub);
+                subTv.setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
+                subTv.setTextColor(isActive ? 0xFF86EFAC : 0xCCFFFFFF);
+                subTv.setVisibility(View.VISIBLE);
+            }
+
+            if (!loc.isBlank()) {
+                pathTv.setTextDirection(looksLikePathOrUri(loc)
+                        ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_LOCALE);
+                pathTv.setText(loc);
+                pathTv.setVisibility(View.VISIBLE);
+            } else {
+                pathTv.setText(null);
+                pathTv.setVisibility(View.GONE);
+            }
+
+            activeBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
+
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(isActive ? 0xFF1A2820 : 0xFF222222);
+            background.setCornerRadius(dp(a, 12));
+            background.setStroke(dp(a, focused ? 2 : 1),
+                    focused ? accent : (isActive ? 0xB34ADE80 : border));
+            row.setBackground(background);
+        };
+        applyVisuals.run();
+
+        row.setOnFocusChangeListener((view, focused) -> {
+            applyVisuals.run();
+            float scale = focused ? 1.015f : 1f;
+            view.animate().scaleX(scale).scaleY(scale).setDuration(100L).start();
+        });
+        if (action != null) row.setOnClickListener(v -> action.run());
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(a, 8);
+        container.addView(row, lp);
+        return new SourceOptionRef(row, applyVisuals);
+    }
+
     private static LinearLayout trackChoiceCard(Activity a, LinearLayout parent, String title, boolean selected,
-                                                boolean secondary, Runnable action) {
+                                                boolean isOffRow, boolean secondary, Runnable action) {
         LinearLayout row = new LinearLayout(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setFocusable(action != null);
@@ -2195,8 +2459,8 @@ public final class CinemaSubtitleHubDialog {
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
         if (selected) {
             TextView badge = text(a, CinemaTokens.CAPTION, true);
-            badge.setText(secondary ? label(a, "ثانوية", "Secondary") : label(a, "رئيسية", "Primary"));
-            badge.setTextColor(secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT);
+            badge.setText(isOffRow ? label(a, "متوقفة", "Off") : "✓");
+            badge.setTextColor(trackAccent(secondary));
             badge.setBackground(rounded(secondary ? UnifiedSubtitleConfig.SECONDARY_BADGE_BACKGROUND : 0xFF392B15,
                     dp(a, 7), 0));
             badge.setPadding(dp(a, 8), dp(a, 4), dp(a, 8), dp(a, 4));

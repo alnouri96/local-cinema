@@ -133,27 +133,75 @@ public final class CinemaPreferredAudio {
         return orderedCodes.toArray(new String[0]);
     }
 
-    /**
-     * Picks the best supported native audio track index by walking the ordered priority list (1, 2, 3...).
-     * Returns -1 if no prioritized language matches any supported track.
-     */
+    /** Rank native tracks before asking the decoder to open one. */
     public static int bestTrackIndex(Context context, VideoMetadata metadata) {
         if (context == null || metadata == null) return -1;
         int nb = metadata.getAudioTrackNb();
         if (nb <= 0) return -1;
         List<String> priority = priorityList(context);
-        for (String tag : priority) {
-            LangSpec spec = CATALOG.get(tag);
-            if (spec == null) continue;
-            for (int i = 0; i < nb; i++) {
-                VideoMetadata.AudioTrack track = metadata.getAudioTrack(i);
-                if (track == null || !track.supported) continue;
-                if (matchesTrack(spec, track.language, track.name)) {
-                    return i;
-                }
+        String legacy = normalizeTag(PreferenceManager.getDefaultSharedPreferences(context)
+                .getString("favAudioLang", Locale.getDefault().getLanguage()));
+        if (!legacy.isEmpty() && !priority.contains(legacy)) priority.add(legacy);
+        int best = -1;
+        int bestLanguage = Integer.MAX_VALUE;
+        int bestChannels = -1;
+        for (int i = 0; i < nb; i++) {
+            VideoMetadata.AudioTrack track = metadata.getAudioTrack(i);
+            if (track == null) continue;
+            int language = languageRank(priority, track.language, track.name);
+            int channels = channelCount(track.channels);
+            if (language < bestLanguage || language == bestLanguage && channels > bestChannels) {
+                best = i;
+                bestLanguage = language;
+                bestChannels = channels;
             }
         }
-        return -1;
+        return best;
+    }
+
+    static int channelCount(String description) {
+        if (description == null) return 0;
+        var value = CHANNELS.matcher(description);
+        if (value.find()) return Integer.parseInt(value.group(1)) + ("1".equals(value.group(2)) ? 1 : 0);
+        if ("stereo".equalsIgnoreCase(description)) return 2;
+        return "mono".equalsIgnoreCase(description) ? 1 : 0;
+    }
+
+    private static final java.util.regex.Pattern CHANNELS = java.util.regex.Pattern.compile("(\\d{1,2})(?:\\.(\\d))?");
+
+    public static int nativeOrdinal(VideoMetadata metadata, int ordinal, int exposed, String mime, String tag, int channels) {
+        if (ordinal < 0 || ordinal >= exposed || exposed >= metadata.getAudioTrackNb()) return ordinal;
+        String codec = codecFamily(mime);
+        String language = normalizeTag(tag);
+        int best = ordinal;
+        int bestScore = -1;
+        // If a container entry was omitted, native audio indices after it shift by at most this gap.
+        for (int i = ordinal; i <= ordinal + metadata.getAudioTrackNb() - exposed; i++) {
+            VideoMetadata.AudioTrack track = metadata.getAudioTrack(i);
+            if (track == null) continue;
+            int score = !codec.isEmpty() && codec.equals(codecFamily(track.format)) ? 4 : 0;
+            if (!language.isEmpty() && language.equals(normalizeTag(track.language))) score += 2;
+            if (channels > 0 && channelCount(track.channels) == channels) score++;
+            if (score > bestScore) {
+                best = i;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private static String codecFamily(String raw) {
+        if (raw == null) return "";
+        String name = raw.toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
+        if (name.contains("truehd")) return "truehd";
+        if (name.contains("eac3") || name.contains("digitalplus") || name.contains("digital+")) return "eac3";
+        if (name.contains("ac3") || name.contains("dolbydigital")) return "ac3";
+        if (name.contains("dts.hd") || name.contains("dtshd")) return "dtshd";
+        if (name.contains("dts")) return "dts";
+        if (name.contains("mp4alatm") || name.contains("aac")) return "aac";
+        if (name.contains("raw") || name.contains("pcm")) return "pcm";
+        for (String family : new String[]{"mlp", "flac", "opus", "alac"}) if (name.contains(family)) return family;
+        return "";
     }
 
     private static boolean matchesTrack(LangSpec spec, String rawLang, String rawName) {
@@ -172,6 +220,14 @@ public final class CinemaPreferredAudio {
             }
         }
         return false;
+    }
+
+    static int languageRank(List<String> priority, String language, String name) {
+        for (int i = 0; i < priority.size(); i++) {
+            LangSpec spec = CATALOG.get(priority.get(i));
+            if (spec != null && matchesTrack(spec, language, name)) return i;
+        }
+        return priority.size();
     }
 
     public record Track(String label, boolean active, Runnable select) {}

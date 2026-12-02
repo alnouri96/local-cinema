@@ -64,6 +64,13 @@ public class SubtitleTextView extends AppCompatTextView {
         applyPaddingAndShadow();
     }
 
+    /** Maps the shared vertical setting to the viewport, with room for glyph descenders. */
+    public static int bottomInsetPx(Context context, int viewportHeight, int vpos) {
+        int position = Math.max(16, Math.min(200, vpos));
+        int edge = Math.round(4f * context.getResources().getDisplayMetrics().density);
+        return edge + Math.round(Math.max(0, viewportHeight) * (position - 16) / 765f);
+    }
+
     public void setMedia3Cues(java.util.List<androidx.media3.common.text.Cue> cues) {
         StringBuilder text = new StringBuilder();
         android.graphics.drawable.Drawable image = null;

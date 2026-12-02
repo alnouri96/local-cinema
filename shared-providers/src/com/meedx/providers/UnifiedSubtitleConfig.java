@@ -3,10 +3,16 @@ package com.meedx.providers;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.util.AtomicFile;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -24,6 +30,8 @@ import java.util.Set;
  */
 public final class UnifiedSubtitleConfig {
     private static final String PREFS = "meedx_unified_subtitles";
+    private static final String BACKUP_REVISION = "backup_revision";
+    private static boolean backupLoaded;
 
     public static final String SRC_OPENSUBTITLES_V3 = "opensubtitles_v3";
     public static final String SRC_OPENSUBTITLES_FREE = "opensubtitles_free";
@@ -249,7 +257,7 @@ public final class UnifiedSubtitleConfig {
                         .put("resources_mask", mask)
                         .put("addon_enabled", true));
             }
-            sp(context).edit().putString("synced_stremio_sub_addons", synced.toString()).apply();
+            persist(context, sp(context).edit().putString("synced_stremio_sub_addons", synced.toString()));
         } catch (Exception ignored) {}
     }
 
@@ -305,8 +313,65 @@ public final class UnifiedSubtitleConfig {
         return names;
     }
 
-    private static SharedPreferences sp(Context context) {
-        return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    private static synchronized SharedPreferences sp(Context context) {
+        SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (backupLoaded) return prefs;
+        backupLoaded = true;
+        AtomicFile backup = backupFile(context);
+        try {
+            JSONObject snapshot = new JSONObject(new String(backup.readFully(), StandardCharsets.UTF_8));
+            long revision = snapshot.getLong(BACKUP_REVISION);
+            if (revision <= prefs.getLong(BACKUP_REVISION, 0L)) return prefs;
+            SharedPreferences.Editor editor = prefs.edit().clear();
+            var keys = snapshot.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object value = snapshot.get(key);
+                if (value instanceof Boolean flag) {
+                    editor.putBoolean(key, flag);
+                } else if (value instanceof String string) {
+                    editor.putString(key, string);
+                } else if (value instanceof Number number) {
+                    if (BACKUP_REVISION.equals(key) || "updated_at".equals(key) || "default_delay_ms".equals(key)) {
+                        editor.putLong(key, number.longValue());
+                    } else {
+                        editor.putInt(key, number.intValue());
+                    }
+                }
+            }
+            if (!editor.commit()) Log.w(PREFS, "Could not restore subtitle preferences to disk");
+        } catch (java.io.FileNotFoundException absent) {
+            // A new install has no backup yet.
+        } catch (IOException | org.json.JSONException error) {
+            Log.w(PREFS, "Could not read subtitle settings backup", error);
+        }
+        return prefs;
+    }
+
+    private static AtomicFile backupFile(Context context) {
+        return new AtomicFile(new File(context.getFilesDir(), PREFS + ".json"));
+    }
+
+    private static synchronized void persist(Context context, SharedPreferences.Editor editor) {
+        SharedPreferences prefs = sp(context);
+        long revision = prefs.getLong(BACKUP_REVISION, 0L) + 1;
+        if (!editor.putLong(BACKUP_REVISION, revision).commit()) {
+            Log.w(PREFS, "Could not commit subtitle preferences");
+        }
+        AtomicFile backup = backupFile(context);
+        FileOutputStream stream = null;
+        try {
+            stream = backup.startWrite();
+            stream.write(new JSONObject(prefs.getAll()).toString().getBytes(StandardCharsets.UTF_8));
+            backup.finishWrite(stream);
+        } catch (IOException error) {
+            if (stream != null) backup.failWrite(stream);
+            Log.w(PREFS, "Could not write subtitle settings backup", error);
+        }
+    }
+
+    public static void restoreSettings(Context context) {
+        sp(context);
     }
 
     public static boolean hasKey(Context context, ProviderInfo info) {
@@ -382,7 +447,7 @@ public final class UnifiedSubtitleConfig {
         return enabledSources(context).contains(sourceId);
     }
 
-    public static void setSourceEnabled(Context context, String sourceId, boolean enabled) {
+    public static synchronized void setSourceEnabled(Context context, String sourceId, boolean enabled) {
         if (providerById(context, sourceId) == null) return;
         SharedPreferences prefs = sp(context);
         Set<String> disabled = readDisabledSources(prefs);
@@ -401,7 +466,7 @@ public final class UnifiedSubtitleConfig {
         saveEnabledAndDisabledSources(context, current, disabled);
     }
 
-    public static void saveEnabledSources(Context context, Set<String> sources) {
+    public static synchronized void saveEnabledSources(Context context, Set<String> sources) {
         Set<String> safe = sources == null ? Collections.emptySet() : sources;
         Set<String> disabled = readDisabledSources(sp(context));
         for (ProviderInfo p : allProviders(context)) {
@@ -425,11 +490,10 @@ public final class UnifiedSubtitleConfig {
                 if (d != null && !d.isBlank()) disArr.put(d);
             }
         }
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("enabled_sources", arr.toString())
                 .putString("disabled_sources", disArr.toString())
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String searchSelectionMode(Context context) {
@@ -463,10 +527,9 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static void setSearchSelectionAll(Context context) {
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("search_mode", MODE_ALL)
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static void setSearchSelectionCustom(Context context, Set<String> sources) {
@@ -482,11 +545,10 @@ public final class UnifiedSubtitleConfig {
             setSearchSelectionAll(context);
             return;
         }
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("search_mode", MODE_CUSTOM)
                 .putString("selected_search_sources", arr.toString())
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String searchSelectionSummary(Context context, boolean arabic) {
@@ -568,10 +630,9 @@ public final class UnifiedSubtitleConfig {
             arr.put("arabic");
             arr.put("english");
         }
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("language_priorities", arr.toString())
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String primaryLanguage(Context context) {
@@ -588,7 +649,7 @@ public final class UnifiedSubtitleConfig {
         return list.size() >= 2 ? list.get(1) : "";
     }
 
-    public static void setPrimaryLanguage(Context context, String lang) {
+    public static synchronized void setPrimaryLanguage(Context context, String lang) {
         String canon = canonicalLangName(lang);
         if (canon.isEmpty()) canon = "arabic";
         List<String> list = new ArrayList<>(languagePriorities(context));
@@ -599,10 +660,9 @@ public final class UnifiedSubtitleConfig {
 
     public static void setSecondaryLanguage(Context context, String lang) {
         String canon = canonicalLangName(lang);
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("secondary_subtitle_language", canon)
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static final int SUB_MODE_AUTO = 0;
@@ -623,19 +683,50 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static void setPreferredSubtitleMode(Context context, int mode) {
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putInt("preferred_subtitle_mode", Math.max(0, Math.min(3, mode)))
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String preferredSubtitleModeLabel(int mode, boolean arabic) {
         return switch (mode) {
-            case SUB_MODE_MOVIE_SOURCE -> arabic ? "ملفات مصدر الفيلم" : "Movie Source Files";
+            case SUB_MODE_MOVIE_SOURCE -> arabic ? "مجلد الفيلم والمدمجة" : "Movie Folder and Embedded";
             case SUB_MODE_EMBEDDED -> arabic ? "الترجمة المدمجة (داخل الفيديو)" : "Embedded Subtitles (Inside Video)";
             case SUB_MODE_OFF -> arabic ? "إيقاف الترجمة" : "Turn Off Subtitles";
             default -> arabic ? "اختيار تلقائي" : "Auto-Select";
         };
+    }
+
+    public record PrimarySelection(int mode, String language, List<String> sources) {}
+
+    public static synchronized PrimarySelection primarySelection(Context context, int mode) {
+        return new PrimarySelection(mode, primaryLanguage(context),
+                primarySourceOrder(mode, autoPriorityOrder(context), autoSubtitlesEnabled(context)));
+    }
+
+    static List<String> primarySourceOrder(int mode, List<String> order, boolean onlineEnabled) {
+        return switch (mode) {
+            case SUB_MODE_OFF -> List.of();
+            case SUB_MODE_EMBEDDED -> List.of(PRIO_EMBEDDED);
+            case SUB_MODE_MOVIE_SOURCE -> withoutOnlineSource(order);
+            default -> onlineEnabled ? Collections.unmodifiableList(new ArrayList<>(order))
+                    : withoutOnlineSource(order);
+        };
+    }
+
+    public static List<String> automaticSecondarySources(int primaryMode, List<String> order, boolean onlineEnabled) {
+        return switch (primaryMode) {
+            case SUB_MODE_OFF -> List.of();
+            case SUB_MODE_EMBEDDED -> order.contains(PRIO_EMBEDDED) ? List.of(PRIO_EMBEDDED) : List.of();
+            case SUB_MODE_MOVIE_SOURCE -> withoutOnlineSource(order);
+            default -> onlineEnabled ? Collections.unmodifiableList(new ArrayList<>(order)) : withoutOnlineSource(order);
+        };
+    }
+
+    private static List<String> withoutOnlineSource(List<String> order) {
+        List<String> offline = new ArrayList<>(order);
+        offline.remove(PRIO_ONLINE);
+        return Collections.unmodifiableList(offline);
     }
 
     private static List<String> normalizePriorityOrder(List<String> rawOrder, int fallbackLegacyPrio) {
@@ -679,11 +770,10 @@ public final class UnifiedSubtitleConfig {
         String first = norm.get(0);
         int mappedLegacy = PRIO_EMBEDDED.equals(first) ? AUTO_PRIORITY_EMBEDDED_FIRST
                 : (PRIO_ONLINE.equals(first) ? AUTO_PRIORITY_ONLINE_DIRECT : AUTO_PRIORITY_SOURCE_FIRST);
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putString("auto_priority_order", String.join(",", norm))
                 .putInt("auto_select_priority", mappedLegacy)
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public enum SecondarySource {
@@ -718,9 +808,9 @@ public final class UnifiedSubtitleConfig {
         return parseSecondaryDefaultSource(sp(context).getString("secondary_source", SecondarySource.AUTO.name()));
     }
 
-    public static void migrateSecondarySource(Context context, String legacySource) {
+    public static synchronized void migrateSecondarySource(Context context, String legacySource) {
         if (legacySource != null && !sp(context).contains("secondary_source")) {
-            sp(context).edit().putString("secondary_source", parseSecondarySource(legacySource).name()).apply();
+            persist(context, sp(context).edit().putString("secondary_source", parseSecondarySource(legacySource).name()));
         }
     }
 
@@ -729,8 +819,8 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static void setSecondaryDefaultSource(Context context, SecondaryDefaultSource source) {
-        sp(context).edit().putString("secondary_source", source.name())
-                .putLong("updated_at", System.currentTimeMillis()).apply();
+        persist(context, sp(context).edit().putString("secondary_source", source.name())
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static List<String> secondaryAutoPriorityOrder(Context context) {
@@ -743,8 +833,8 @@ public final class UnifiedSubtitleConfig {
 
     public static void setSecondaryAutoPriorityOrder(Context context, List<String> order) {
         List<String> normalized = normalizePriorityOrder(order, AUTO_PRIORITY_EMBEDDED_FIRST);
-        sp(context).edit().putString("secondary_auto_priority_order", String.join(",", normalized))
-                .putLong("updated_at", System.currentTimeMillis()).apply();
+        persist(context, sp(context).edit().putString("secondary_auto_priority_order", String.join(",", normalized))
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String secondaryPriorityOrderLabel(Context context, boolean arabic) {
@@ -809,10 +899,9 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static void setAutoSubtitlesEnabled(Context context, boolean enabled) {
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putBoolean("auto_subtitles_enabled", enabled)
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static boolean dualSubtitlesEnabled(Context context) {
@@ -820,10 +909,9 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static void setDualSubtitlesEnabled(Context context, boolean enabled) {
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putBoolean("dual_subtitles_enabled", enabled)
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static final int STACK_SECONDARY_ABOVE = 0;
@@ -855,11 +943,10 @@ public final class UnifiedSubtitleConfig {
 
     public static void setDualSubtitleOrder(Context context, int order) {
         int value = normalizeSubtitleOrder(order);
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putInt("dual_sub_order", value)
                 .putInt("dual_sub_position", legacySubtitleOrder(value))
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     /** Subtitle text size in scaled pixels (sp), also used by the phone sync payload. */
@@ -1036,18 +1123,18 @@ public final class UnifiedSubtitleConfig {
         return sp(context).getLong("default_delay_ms", 0L);
     }
 
-    public static void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg, long delayMs) {
+    public static synchronized void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg, long delayMs) {
         saveAppearance(context, size, vpos, color, opaqueBg, bgOpacity(context), outlineLevel(context), outlineColor(context), delayMs);
     }
 
-    public static void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg,
+    public static synchronized void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg,
                                       int bgOpacityPercent, int outlineLevel, long delayMs) {
         saveAppearance(context, size, vpos, color, opaqueBg, bgOpacityPercent, outlineLevel, outlineColor(context), delayMs);
     }
 
-    public static void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg,
+    public static synchronized void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg,
                                       int bgOpacityPercent, int outlineLevel, int outlineColor, long delayMs) {
-        sp(context).edit()
+        persist(context, sp(context).edit()
                 .putInt("text_size", Math.max(18, Math.min(80, size)))
                 .putInt("vpos", Math.max(16, Math.min(200, vpos)))
                 .putInt("text_color", color)
@@ -1056,8 +1143,7 @@ public final class UnifiedSubtitleConfig {
                 .putInt("outline_level", Math.max(0, Math.min(3, outlineLevel)))
                 .putInt("outline_color", normalizeOutlineColor(outlineColor))
                 .putLong("default_delay_ms", Math.max(-30000L, Math.min(30000L, delayMs)))
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public record Appearance(int size, int vpos, int color, boolean opaqueBg,
@@ -1085,20 +1171,20 @@ public final class UnifiedSubtitleConfig {
                 prefs.getInt("secondary_outline_color", Color.BLACK));
     }
 
-    public static void saveAppearance(Context context, boolean secondary, Appearance style) {
+    public static synchronized void saveAppearance(Context context, boolean secondary, Appearance style) {
         if (!secondary) {
             saveAppearance(context, style.size(), style.vpos(), style.color(), style.opaqueBg(),
                     style.bgOpacity(), style.outline(), style.outlineColor(), defaultDelayMs(context));
             return;
         }
-        writeSecondaryAppearance(sp(context).edit(), style)
-                .putLong("updated_at", System.currentTimeMillis()).apply();
+        persist(context, writeSecondaryAppearance(sp(context).edit(), style)
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
-    public static void migrateSecondarySize(Context context, int legacySize) {
+    public static synchronized void migrateSecondarySize(Context context, int legacySize) {
         SharedPreferences prefs = sp(context);
         if (legacySize > 0 && !prefs.contains("secondary_size")) {
-            prefs.edit().putInt("secondary_size", Math.max(18, Math.min(80, legacySize))).apply();
+            persist(context, prefs.edit().putInt("secondary_size", Math.max(18, Math.min(80, legacySize))));
         }
     }
 
@@ -1155,8 +1241,8 @@ public final class UnifiedSubtitleConfig {
     public static void setSubtitleFont(Context context, boolean secondary, SubtitleFont font) {
         String key = subtitleFontKey(secondary);
         SubtitleFont value = normalizeSubtitleFont(font.id(), font.name());
-        sp(context).edit().putString(key, value.id()).putString(key + "_name", value.name())
-                .putLong("updated_at", System.currentTimeMillis()).apply();
+        persist(context, sp(context).edit().putString(key, value.id()).putString(key + "_name", value.name())
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static void resetPrimaryAppearanceDefaults(Context context) {
@@ -1182,13 +1268,12 @@ public final class UnifiedSubtitleConfig {
                     .putInt("outline_color", defaults.outlineColor());
         }
         String fontKey = subtitleFontKey(secondary);
-        edit.putString(fontKey, SYSTEM_SUBTITLE_FONT)
+        persist(context, edit.putString(fontKey, SYSTEM_SUBTITLE_FONT)
                 .remove(fontKey + "_name")
-                .putLong("updated_at", System.currentTimeMillis())
-                .apply();
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
-    public static void changeAppearance(Context context, boolean secondary, String action, int value) {
+    public static synchronized void changeAppearance(Context context, boolean secondary, String action, int value) {
         Appearance old = appearance(context, secondary);
         int size = old.size(), position = old.vpos(), color = old.color(), opacity = old.bgOpacity();
         int outline = old.outline(), outlineColor = old.outlineColor();
@@ -1234,7 +1319,7 @@ public final class UnifiedSubtitleConfig {
         try {
             choices.put(mediaKey + (secondary ? ":secondary" : ":primary"),
                     new JSONObject().put("choice", choice).put("at", now));
-            sp(context).edit().putString("subtitle_track_choices", choices.toString()).putLong("updated_at", now).apply();
+            persist(context, sp(context).edit().putString("subtitle_track_choices", choices.toString()).putLong("updated_at", now));
         } catch (org.json.JSONException ignored) {}
     }
 
@@ -1334,7 +1419,7 @@ public final class UnifiedSubtitleConfig {
             String descriptors = filtered.toString();
             SharedPreferences prefs = sp(context);
             updatedAddons = !descriptors.equals(prefs.getString("synced_stremio_sub_addons", "[]"));
-            if (updatedAddons) prefs.edit().putString("synced_stremio_sub_addons", descriptors).commit();
+            if (updatedAddons) persist(context, prefs.edit().putString("synced_stremio_sub_addons", descriptors));
         }
         long remoteTs = obj.optLong("updated_at", 0L);
         long localTs = updatedAt(context);
@@ -1454,7 +1539,7 @@ public final class UnifiedSubtitleConfig {
         }
         if (obj.has("default_delay_ms")) ed.putLong("default_delay_ms", Math.max(-30000L, Math.min(30000L, obj.optLong("default_delay_ms", 0L))));
         ed.putLong("updated_at", remoteTs > 0L ? remoteTs : System.currentTimeMillis());
-        ed.commit();
+        persist(context, ed);
         return true;
     }
 

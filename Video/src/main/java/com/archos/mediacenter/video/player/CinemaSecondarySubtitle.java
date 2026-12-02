@@ -57,6 +57,8 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     private String trackLabel = "";
     private String trackPath = "";
     private String trackLangCanon = "";
+    private Runnable onStateChanged;
+    private int embeddedOrdinal = -1;
     private com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleRenderersFactory.SecondaryTrack embedded;
     private com.archos.filecorelibrary.StreamOverHttp embeddedProxy;
     private java.util.List<androidx.media3.common.text.Cue> embeddedCues = List.of();
@@ -94,6 +96,14 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         return embedded != null || !cues.isEmpty();
     }
 
+    boolean hasVisibleTrack() {
+        return visible && hasCues();
+    }
+
+    int getEmbeddedOrdinal() {
+        return embeddedOrdinal;
+    }
+
     SubtitleTextView view() {
         return overlay;
     }
@@ -104,7 +114,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         int request = ++generation;
         String scheme = source.getScheme();
         if (scheme == null || List.of("file", "content", "http", "https").contains(scheme)) {
-            startEmbedded(source, ordinal, playing, speed);
+            startEmbedded(source, ordinal, playing, speed, request);
             return;
         }
         io.execute(() -> {
@@ -120,7 +130,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                         return;
                     }
                     embeddedProxy = ready;
-                    startEmbedded(url, ordinal, playing, speed);
+                    startEmbedded(url, ordinal, playing, speed, request);
                 });
             } catch (Exception failure) {
                 if (proxy != null) proxy.close();
@@ -130,7 +140,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     }
 
     private void startEmbedded(Uri source, int ordinal, java.util.function.BooleanSupplier playing,
-                               java.util.function.DoubleSupplier speed) {
+                               java.util.function.DoubleSupplier speed, int request) {
         try {
             var mediaSource = new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
                     .createMediaSource(androidx.media3.common.MediaItem.fromUri(source));
@@ -139,9 +149,14 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
             embedded = new com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleRenderersFactory.SecondaryTrack(
                     context, mediaSource, ordinal, () -> position.getAsInt(), () -> active && playing.getAsBoolean(),
                     speed, () -> delayMs, cues -> {
+                        if (request != generation) return;
                         embeddedCues = cues;
                         overlay.setMedia3Cues(active && visible ? cues : List.of());
-                    }, this::embeddedFailed);
+                    }, () -> {
+                        if (request == generation) embeddedFailed();
+                    });
+            embeddedOrdinal = ordinal;
+            notifyStateChanged();
         } catch (RuntimeException failed) {
             embeddedFailed();
         }
@@ -149,6 +164,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
 
     private void embeddedFailed() {
         closeEmbedded();
+        notifyStateChanged();
         Toast.makeText(context, CinemaUi.label(context, "تعذّر تشغيل الترجمة الثانوية المدمجة",
                 "Could not play the embedded secondary subtitle"), Toast.LENGTH_SHORT).show();
     }
@@ -162,6 +178,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
             embeddedProxy.close();
             embeddedProxy = null;
         }
+        embeddedOrdinal = -1;
         embeddedCues = List.of();
     }
 
@@ -183,13 +200,11 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                             var decoded = CinemaSubtitleCodec.decodeAndCache(context, file.utf8Bytes, file.name);
                             List<Cue> parsed = parseCues(decoded.ext(), decoded.utf8Bytes());
                             if (parsed.isEmpty()) continue;
+                            String cachedPath = decoded.cachedFile() != null ? decoded.cachedFile().getAbsolutePath() : "";
+                            String displayName = file.name != null && !file.name.isBlank() ? file.name : candidate.releaseName;
                             handler.post(() -> {
                                 if (request != generation) return;
-                                cues = parsed;
-                                visible = true;
-                                shown = "";
-                                refreshLayout();
-                                schedule();
+                                selectFile(parsed, displayName, cachedPath, language);
                             });
                             return;
                         }
@@ -222,6 +237,19 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         this.trackLangCanon = langCanon == null ? "" : langCanon;
     }
 
+    void setOnStateChanged(Runnable listener) {
+        this.onStateChanged = listener;
+    }
+
+    private void notifyStateChanged() {
+        if (onStateChanged == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            onStateChanged.run();
+        } else {
+            handler.post(onStateChanged);
+        }
+    }
+
     long getDelayMs() {
         return delayMs;
     }
@@ -247,10 +275,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                 List<Cue> parsed = parseCues(decoded.ext(), decoded.utf8Bytes());
                 handler.post(() -> {
                     if (request != generation) return;
-                    cues = parsed;
-                    visible = true;
-                    applyAppearance();
-                    schedule();
+                    selectFile(parsed, uri.getLastPathSegment(), uri.toString(), trackLangCanon);
                 });
             } catch (Exception failure) {
                 handler.post(() -> {
@@ -264,21 +289,37 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         });
     }
 
-    void loadDecoded(String ext, byte[] utf8Bytes) {
+    void loadDecoded(CinemaSubtitleCodec.DecodedSubtitle decoded, Uri source, String label,
+                     String language, Runnable onFailure) {
         int request = ++generation;
         io.execute(() -> {
             try {
-                List<Cue> parsed = parseCues(ext, utf8Bytes);
+                List<Cue> parsed = parseCues(decoded.ext(), decoded.utf8Bytes());
+                String path = source != null ? source.toString()
+                        : decoded.cachedFile() == null ? "" : decoded.cachedFile().getAbsolutePath();
                 handler.post(() -> {
                     if (request != generation) return;
-                    cues = parsed;
-                    visible = true;
-                    shown = "";
-                    applyAppearance();
-                    schedule();
+                    selectFile(parsed, label, path, language);
                 });
-            } catch (Exception ignored) {}
+            } catch (IOException | RuntimeException invalid) {
+                if (onFailure != null) handler.post(() -> {
+                    if (request == generation) onFailure.run();
+                });
+            }
         });
+    }
+
+    private void selectFile(List<Cue> parsed, String label, String path, String language) {
+        closeEmbedded();
+        setTrackMeta(label, path, language);
+        cues = parsed;
+        visible = true;
+        shown = "";
+        overlay.setText(null);
+        overlay.setVisibility(View.GONE);
+        refreshLayout();
+        schedule();
+        notifyStateChanged();
     }
 
     private byte[] readUriBytes(Uri uri) throws Exception {
@@ -416,6 +457,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     }
 
     void clear() {
+        boolean hadActive = hasCues();
         generation++;
         closeEmbedded();
         cues = List.of();
@@ -427,10 +469,12 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         overlay.setText(null);
         overlay.setVisibility(View.GONE);
         handler.removeCallbacks(update);
+        if (hadActive) notifyStateChanged();
     }
 
     boolean applyStyle(String action, int value) {
         if (action == null) return false;
+        boolean wasVisible = visible;
         switch (action) {
             case "visible" -> visible = !visible;
             case "delay" -> delayMs += value;
@@ -444,6 +488,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         applyAppearance();
         shown = "";
         schedule();
+        if (wasVisible != visible && hasCues()) notifyStateChanged();
         return true;
     }
 
@@ -469,6 +514,7 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     }
 
     @Override public void close() {
+        onStateChanged = null;
         clear();
         io.shutdownNow();
     }

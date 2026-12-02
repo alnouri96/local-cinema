@@ -28,18 +28,67 @@ public final class PhoneModuleBridges {
         SETTINGS
     }
 
+    public record MediaHeaders(String referer, String origin, String userAgent, String cookie, String authorization, String visitorId) {
+        public MediaHeaders(String referer, String origin, String userAgent, String cookie, String authorization) {
+            this(referer, origin, userAgent, cookie, authorization, "");
+        }
+
+        public MediaHeaders {
+            referer = cleanHeader(referer);
+            origin = cleanHeader(origin);
+            userAgent = cleanHeader(userAgent);
+            cookie = cleanHeader(cookie);
+            authorization = cleanHeader(authorization);
+            visitorId = cleanHeader(visitorId);
+        }
+
+        private static String cleanHeader(String value) {
+            return value == null || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 ? "" : value.trim();
+        }
+
+        public MediaHeaders withoutCredentials() {
+            return new MediaHeaders(referer, origin, userAgent, "", "", visitorId);
+        }
+    }
+
+    public record BrowserStream(String url, String audioUrl, String kind, int height, boolean live,
+                                MediaHeaders videoHeaders, MediaHeaders audioHeaders) {}
+
+    interface MediaHttpSession {
+        java.net.HttpURLConnection open(String url, String method, String range, String ifRange,
+                                        int readTimeoutMs, java.util.function.Predicate<String> allowed) throws IOException;
+
+        default boolean hasMediaBytes(String url, java.util.function.Predicate<String> allowed) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = open(url, "GET", "bytes=0-1023", null, 4500, allowed);
+                int status = conn.getResponseCode();
+                if (status != 200 && status != 206) return false;
+                String type = java.util.Objects.toString(conn.getContentType(), "").toLowerCase(java.util.Locale.ROOT);
+                if (!type.startsWith("audio/") && !type.startsWith("video/") && !type.startsWith("application/octet-stream")) return false;
+                if (status == 206 && !java.util.Objects.toString(conn.getHeaderField("Content-Range"), "").startsWith("bytes 0-")) return false;
+                try (var in = conn.getInputStream()) { return in.read() >= 0; }
+            } catch (IOException error) {
+                return false;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+    }
+
+    static MediaHttpSession mediaHttpSession(String root, MediaHeaders headers) {
+        return new CinemaMediaHttpSession(root, headers);
+    }
+
+    static boolean sameMediaOrigin(String first, String second) {
+        return CinemaMediaHttpSession.sameOrigin(first, second);
+    }
+
     public record BrowserCastPayload(
-            String url,
-            String audioUrl,
-            String format,
+            BrowserStream stream,
+            BrowserStream fallback,
             String title,
-            int height,
-            boolean live,
-            String referer,
-            String origin,
-            String userAgent,
-            String cookie,
-            String authorization,
             String subtitleUrl,
             String subtitleMime,
             String subtitleLanguage,

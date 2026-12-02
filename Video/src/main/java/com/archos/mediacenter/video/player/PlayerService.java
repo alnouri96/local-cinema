@@ -31,6 +31,7 @@ import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.os.Looper;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.media.session.PlaybackState;
@@ -47,6 +48,8 @@ import androidx.core.app.NotificationCompat;
 
 import android.support.v4.media.session.PlaybackStateCompat;
 
+import android.widget.Toast;
+
 import com.archos.environment.ArchosFeatures;
 import com.archos.filecorelibrary.FileUtils;
 import com.archos.mediacenter.filecoreextension.UriUtils;
@@ -61,6 +64,11 @@ import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.browser.BootupRecommandationService;
 import com.archos.mediacenter.video.browser.TorrentObserverService;
 import com.archos.mediacenter.video.browser.adapters.object.Video;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay;
+import com.archos.mediacenter.video.leanback.cinema.SubtitleStorage;
+import com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels;
+import com.meedx.providers.UnifiedSubtitleConfig;
 import com.archos.mediacenter.video.browser.subtitlesmanager.SubtitleManager;
 import com.archos.mediacenter.video.leanback.channels.ChannelManager;
 import com.archos.mediacenter.video.utils.VideoMetadata;
@@ -74,15 +82,10 @@ import com.archos.environment.ArchosUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 
 import static com.archos.filecorelibrary.FileUtils.removeFileSlashSlash;
-import static com.archos.mediacenter.utils.ISO639codes.isLanguageInString;
-import static com.archos.mediacenter.video.browser.subtitlesmanager.ISO639codes.generateTrackName;
-import static com.archos.mediacenter.video.browser.subtitlesmanager.SubtitleManager.getSubLanguageFromSubPathAndVideoPath;
 import static com.archos.mediacenter.video.utils.VideoPreferencesCommon.KEY_PLAYBACK_SPEED;
 import static com.archos.mediascraper.StringUtils.stringContainsForced;
 
@@ -189,10 +192,7 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
 
     public static final String KEY_ORIGINAL_TORRENT_URL = "original_torrent_uri";
 
-    private static final String KEY_HIDE_SUBTITLES = "subtitles_hide_default";
     private static final String KEY_NETWORK_BOOKMARKS = "network_bookmarks";
-    private static final String KEY_SUBTITLES_FAVORITE_LANGUAGE = "favSubLang";
-    private static final String KEY_AUDIO_TRACK_FAVORITE_LANGUAGE = "favAudioLang";
     private static final String VIDEO_PLAYER_DEMO_MODE_EXTRA = "demo_mode";
     private boolean mForceSingleRepeatMode;
 
@@ -200,13 +200,15 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
 
     private boolean mNetworkBookmarksEnabled;
     private int mLastPosition = -1;
+    private String mSubtitleTimingKey;
+    private Intent mSubtitleIdentityIntent;
+    private int mStreamingOpenRequest;
+    static final String EXTRA_STANDBY_POSITION = "cinema_standby_position_ms";
     private int mExplicitPosition = -1; // Position passed from intent (e.g., from floating player)
     private boolean mIsChangingSurface;
     private int mResume;
-    private boolean firstTimeSubCalled = true;
     private boolean firstTimeAudioCalled = true;
 
-    private boolean mHideSubtitles = false;
     private int mNewSubtitleTrack;
     private boolean mAudioSubtitleNeedUpdate;
     private Intent mIntent;
@@ -218,15 +220,10 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     public boolean mNightModeOn;
     private static final String KEY_AUDIO_FILT = "pref_audio_filt_int_key"; // used to be "pref_audio_filt_key", containing a string
     private static final String KEY_AUDIO_FILT_NIGHT = "pref_audio_filt_night_int_key";
-    private static final String[] GENERIC_TEXT_SUBTITLE_FORMATS = {"srt", "vtt"};
     private boolean mCallOnDataUriOKWhenVideoInfoIsSet;
     private boolean mIsPreparingSubs;
-    private String mSubsFavoriteLanguage;
-    private String mAudioTrackFavoriteLanguage;
     private boolean mDestroyed;
     private Runnable mAutoSaveTask;
-    private CountDownLatch mSubtitlesReadyLatch = null;
-    private static final long SUBTITLE_ENUMERATION_TIMEOUT_MS = 5000; // 5 second timeout for subtitle enumeration before starting video
 
     public enum PlayerState {
         INIT,
@@ -468,11 +465,18 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     }
 
     public void onStart(Intent intent) {
+        onStart(intent, true);
+    }
+
+    private void onStart(Intent intent, boolean useLaunchSubtitleIdentity) {
         if (intent == null || intent.getData() == null) {
             return;
         }
+        mStreamingOpenRequest++;
+        mLastNativeSubtitleTrack = null;
+        mCinemaSelectedSubtitleName = null;
+        mCinemaManualSubtitle = false;
         firstTimeAudioCalled = true;
-        firstTimeSubCalled = true;
         mAutoCompletedVideoId = -1L;
         if (mHandler != null) mHandler.removeCallbacks(mThresholdCheckTask);
         if (log.isDebugEnabled()) log.debug("onStart() ");
@@ -480,12 +484,9 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         mIntent = intent;
         boolean isDemoMode = (intent.getIntExtra(VIDEO_PLAYER_DEMO_MODE_EXTRA, 0) == 1);
         mNetworkBookmarksEnabled = mPreferences.getBoolean(KEY_NETWORK_BOOKMARKS, true);
-        mSubsFavoriteLanguage = mPreferences.getString(KEY_SUBTITLES_FAVORITE_LANGUAGE, "ara");
-        mAudioTrackFavoriteLanguage = mPreferences.getString(KEY_AUDIO_TRACK_FAVORITE_LANGUAGE, Locale.getDefault().getISO3Language());
         mAudioFilt = mPreferences.getInt(KEY_AUDIO_FILT, 0);
         mNightModeOn = mPreferences.getBoolean(KEY_AUDIO_FILT_NIGHT, false);
         mForceSingleRepeatMode = isDemoMode;
-        mHideSubtitles = mPreferences.getBoolean(KEY_HIDE_SUBTITLES, false);
         int oneShot = sOneShotPlayMode;
         if (oneShot >= 0) {
             sOneShotPlayMode = -1;
@@ -500,7 +501,9 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         if (log.isDebugEnabled()) log.debug("PlayerService.onStart: read mResume={} from intent", mResume);
 
         // Check if user had paused the video before - this persists in preferences
-        boolean userPausedVideo = mPreferences.getBoolean("user_paused_video", false);
+        boolean userPausedVideo = useLaunchSubtitleIdentity && intent.hasExtra(CinemaNativeAudioActivity.PLAY)
+                ? !intent.getBooleanExtra(CinemaNativeAudioActivity.PLAY, true)
+                : mPreferences.getBoolean("user_paused_video", false);
         if (log.isDebugEnabled()) log.debug("PlayerService.onStart: userPausedVideo={} from preferences", userPausedVideo);
 
         if (userPausedVideo) {
@@ -513,14 +516,19 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
             mPlayOnResume = true;
         }
 
-        // Reset explicit position at the start
-        mExplicitPosition = -1;
+        // Standby checkpoints include a valid zero position.
+        mExplicitPosition = intent.getIntExtra(EXTRA_STANDBY_POSITION, -1);
+        if (mExplicitPosition < 0 && useLaunchSubtitleIdentity && intent.hasExtra(CinemaNativeAudioActivity.TRACK)) {
+            mExplicitPosition = intent.getIntExtra("position", 0);
+        }
+        mSubtitleTimingKey = null;
+        mSubtitleIdentityIntent = useLaunchSubtitleIdentity ? new Intent(intent) : null;
 
         // Check if floating player is passing position when switching between players
-        if (intent.hasExtra("floating_player_position")) {
+        if (mExplicitPosition < 0 && intent.hasExtra("floating_player_position")) {
             mExplicitPosition = intent.getIntExtra("floating_player_position", -1);
             if (log.isDebugEnabled()) log.debug("PlayerService.onStart: Found floating_player_position={}", mExplicitPosition);
-        } else if (intent.hasExtra("position")) {
+        } else if (mExplicitPosition < 0 && intent.hasExtra("position")) {
             int position = intent.getIntExtra("position", -1);
             if (position > 0) {
                 mExplicitPosition = position;
@@ -576,7 +584,7 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                 mTorrent.start();
             }
         }
-        else if(!"content".equals(mUri.getScheme()))
+        else if(!"content".equals(mUri.getScheme()) || intent.hasExtra(CinemaNativeAudioActivity.TRACK) && mStreamingUri != null)
             onDataUriOK();
         else if(mVideoId==-1){
             Uri correctedUri = null;
@@ -696,7 +704,7 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         int lastPosition = 0;
 
         // If an explicit position was passed from intent (e.g., from floating player), use it
-        if (mExplicitPosition > 0) {
+        if (mExplicitPosition >= 0) {
             if (log.isDebugEnabled()) log.debug("getLastPosition: Using explicit position={}", mExplicitPosition);
             return mExplicitPosition;
         }
@@ -746,16 +754,19 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
 
     private String mCinemaSelectedSubtitleName;
     private volatile boolean mCinemaManualSubtitle;
+    private VideoMetadata.SubtitleTrack mLastNativeSubtitleTrack;
     private volatile String mCinemaSubtitleDiagnostic="not initialized";
     private volatile String mCinemaAudioDiagnostic="not initialized";
     public void rememberManualSubtitleChoice() {
-        com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.clearEmbedded(this,mUri);
+        CinemaTrackChoices.clearEmbedded(this, mUri);
         mCinemaManualSubtitle = true;
         mCinemaSelectedSubtitleName = null;
         if (mUri != null) mPreferences.edit().putBoolean(com.archos.mediacenter.video.leanback.cinema.SubtitleStorage.preferenceKey(mUri)+"_manual",true)
                 .remove(com.archos.mediacenter.video.leanback.cinema.SubtitleStorage.preferenceKey(mUri)+"_name").apply();
     }
-    public void reloadDownloadedSubtitle() { reloadDownloadedSubtitle(null); }
+    public void reloadDownloadedSubtitle() {
+        reloadDownloadedSubtitle(CinemaTrackChoices.subtitleFile(CinemaTrackChoices.primaryChoice(this, mUri)));
+    }
     public void reloadDownloadedSubtitle(Uri selected) {
         mCinemaManualSubtitle = false;
         mCinemaSelectedSubtitleName = selected == null ? null : selected.getLastPathSegment();
@@ -763,8 +774,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
             mVideoInfo.subtitleTrack = -1;
             mVideoInfo.subtitleLanguage = null;
         }
-        mHideSubtitles = false;
-        mSubsFavoriteLanguage = "ara";
         if (mUri != null) SubtitleManager.invalidateCache(mUri);
         prepareSubs();
     }
@@ -773,10 +782,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         if (log.isDebugEnabled()) log.debug("prepareSubs: checking cache for mUri={}", mUri);
         if(!mIsPreparingSubs) {
             mIsPreparingSubs = true;
-            // Initialize latch to synchronize subtitle enumeration with video playback
-            // This ensures video doesn't start until subtitles are enumerated
-            mSubtitlesReadyLatch = new CountDownLatch(1);
-
             // Only use cache for local files. Remote files (SMB, FTP, etc.) need to be copied locally
             // by privatePrefetchSub() before AVOS can access them. Skipping this causes subtitles to disappear.
             // See: https://github.com/nova-video-player/aos-AVP/issues/1605
@@ -800,18 +805,12 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                     // Both file list and AVOS result cached - skip all processing
                     onSubtitleMetadataUpdated(cachedMetadata, cachedMetadata.getSubtitleTrack(0) != null ? 0 : -1);
                     mIsPreparingSubs = false;
-                    if (mSubtitlesReadyLatch != null) {
-                        mSubtitlesReadyLatch.countDown();
-                    }
                     return;
                 } else {
                     if (log.isDebugEnabled()) log.debug("prepareSubs: cache HIT for files, but not metadata - will call checkSubtitles");
                     // Files cached but not AVOS result - call checkSubtitles to process them
                     mIsPreparingSubs = false;
                     mPlayer.checkSubtitles();
-                    if (mSubtitlesReadyLatch != null) {
-                        mSubtitlesReadyLatch.countDown();
-                    }
                     return;
                 }
             }
@@ -822,19 +821,11 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                         @Override
                         public void onAbort() {
                             mIsPreparingSubs = false;
-                            if (log.isDebugEnabled()) log.debug("prepareSubs: onAbort - signaling subtitles ready latch");
-                            if (mSubtitlesReadyLatch != null) {
-                                mSubtitlesReadyLatch.countDown();
-                            }
                         }
 
                         @Override
                         public void onError(Uri uri, Exception e) {
                             mIsPreparingSubs = false;
-                            if (log.isDebugEnabled()) log.debug("prepareSubs: onError - signaling subtitles ready latch");
-                            if (mSubtitlesReadyLatch != null) {
-                                mSubtitlesReadyLatch.countDown();
-                            }
                         }
 
                         @Override
@@ -854,11 +845,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                                     mPlayer.checkSubtitles(); // will trigger subs reload
                                 }
                             }
-                            // Signal that subtitles are ready after checkSubtitles completes
-                            if (log.isDebugEnabled()) log.debug("prepareSubs: onSuccess - signaling subtitles ready latch");
-                            if (mSubtitlesReadyLatch != null) {
-                                mSubtitlesReadyLatch.countDown();
-                            }
                         }
 
                         @Override
@@ -866,10 +852,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
                             mIsPreparingSubs = false;
                             if(uri.equals(mUri)&&mVideoInfo!=null&&mPlayer.getVideoMetadata()!=null)
                                 onSubtitleMetadataUpdated(mPlayer.getVideoMetadata(),mNewSubtitleTrack);
-                            if (log.isDebugEnabled()) log.debug("prepareSubs: onNoSubtitlesFound - signaling subtitles ready latch");
-                            if (mSubtitlesReadyLatch != null) {
-                                mSubtitlesReadyLatch.countDown();
-                            }
                         }
                     });
             subtitleManager.preFetchHTTPSubtitlesAndPrepareUpnpSubs(mUri, mStreamingUri);
@@ -879,30 +861,58 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     }
 
     private void onStreamingUriOK() {
+        if (Looper.myLooper() != mHandler.getLooper()) {
+            mHandler.post(this::onStreamingUriOK);
+            return;
+        }
+        if (mDestroyed || mPlayer == null || mUri == null || mStreamingUri == null) return;
         if (log.isDebugEnabled()) log.debug("onStreamingUriOK");
-        if(mTorrentFilePosition==-1)
-            prepareSubs();
         if(mPlayerFrontend!=null)
             mPlayerFrontend.setUri(mUri, mStreamingUri);
+        final int request = ++mStreamingOpenRequest;
+        final Uri source = mStreamingUri;
+        final Player target = mPlayer;
+        final var headers = buildStreamingHeaders();
+        long libraryId = mVideoInfo != null && mUri.equals(mVideoInfo.uri) && mVideoInfo.id > 0
+                ? mVideoInfo.id : mVideoId;
+        if (libraryId <= 0 && mSubtitleIdentityIntent != null) {
+            libraryId = mSubtitleIdentityIntent.getLongExtra("cinema_filter_video_id", -1L);
+        }
+        mSubtitleTimingKey = SubtitleStorage.timingKey(mUri, libraryId, mSubtitleIdentityIntent);
+        final String timingKey = mSubtitleTimingKey;
         new Thread(() -> {
-            // Wait for subtitle enumeration to complete before starting video playback
-            // This prevents glitches caused by subtitle track selection during playback
-            if (mSubtitlesReadyLatch != null) {
-                try {
-                    if (log.isDebugEnabled()) log.debug("onStreamingUriOK: waiting for subtitles enumeration (timeout={}ms)", SUBTITLE_ENUMERATION_TIMEOUT_MS);
-                    boolean finished = mSubtitlesReadyLatch.await(SUBTITLE_ENUMERATION_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    if (finished) {
-                        if (log.isDebugEnabled()) log.debug("onStreamingUriOK: subtitles enumeration completed successfully");
-                    } else {
-                        log.warn("onStreamingUriOK: subtitles enumeration timeout after {}ms, proceeding with video start", SUBTITLE_ENUMERATION_TIMEOUT_MS);
-                    }
-                } catch (InterruptedException e) {
-                    log.error("onStreamingUriOK: interrupted while waiting for subtitles", e);
-                    Thread.currentThread().interrupt();
-                }
+            long offsetMs = -UnifiedSubtitleConfig.defaultDelayMs(this);
+            try (SubtitleStorage storage = new SubtitleStorage(this)) {
+                offsetMs = storage.readOffsetMs(timingKey, offsetMs);
+            } catch (android.database.sqlite.SQLiteException error) {
+                log.warn("Could not read subtitle timing", error);
             }
-            mPlayer.setVideoURI(mStreamingUri, buildStreamingHeaders());
-        }).start();
+            int delay = (int) -CinemaSubtitleTimingOverlay.clamp(offsetMs);
+            mHandler.post(() -> {
+                if (!mDestroyed && request == mStreamingOpenRequest && target == mPlayer) {
+                    target.setVideoURI(source, headers, delay);
+                }
+            });
+        }, "CinemaSubtitleStartup").start();
+    }
+
+    void saveSubtitleOffset(long offsetMs) {
+        try (SubtitleStorage storage = new SubtitleStorage(this)) {
+            storage.saveOffsetMs(mSubtitleTimingKey, offsetMs);
+        } catch (android.database.sqlite.SQLiteException error) {
+            log.warn("Could not save subtitle timing", error);
+            Toast.makeText(this, com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this,
+                    "تعذّر حفظ توقيت الترجمة", "Could not save subtitle timing"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    int suspendForStandby() {
+        if (mPlayer == null) return -1;
+        boolean capturePosition = mPlayer.isInPlaybackState() && !mSeekInFlight;
+        mPlayer.setScreenOff(true);
+        int exactPosition = capturePosition ? mPlayer.getCurrentPosition() : mLastPosition;
+        if (exactPosition >= 0) mLastPosition = exactPosition;
+        return exactPosition;
     }
 
     private java.util.Map<String, String> buildStreamingHeaders() {
@@ -1164,6 +1174,7 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     }
 
     public void stopAndSaveVideoState(){
+        mStreamingOpenRequest++;
         if (log.isDebugEnabled()) log.debug("stopAndSaveVideoState");
         if(mIndexHelper!=null) {
             mIndexHelper.abort(); //too late : do not retrieve db info
@@ -1432,12 +1443,13 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
      * @param videoInfo
      */
     public void setVideoInfo(VideoDbInfo videoInfo){
-        mCinemaSelectedSubtitleName = null;
-        mCinemaManualSubtitle = false;
-        if (videoInfo != null && videoInfo.uri != null) {
-            String cinemaKey = com.archos.mediacenter.video.leanback.cinema.SubtitleStorage.preferenceKey(videoInfo.uri);
-            mCinemaSelectedSubtitleName = mPreferences.getString(cinemaKey+"_name",null);
-            mCinemaManualSubtitle = mPreferences.getBoolean(cinemaKey+"_manual",false);
+        if (mVideoInfo == null || videoInfo == null || !java.util.Objects.equals(mVideoInfo.uri, videoInfo.uri)) {
+            mCinemaSelectedSubtitleName = null;
+            mLastNativeSubtitleTrack = null;
+            mCinemaManualSubtitle = false;
+            if (videoInfo != null && videoInfo.uri != null) {
+                mCinemaManualSubtitle = mPreferences.getBoolean(SubtitleStorage.preferenceKey(videoInfo.uri) + "_manual", false);
+            }
         }
         if (log.isDebugEnabled()) log.debug("setVideoInfo: videoInfo.id={}, videoInfo.uri={}", (videoInfo != null ? videoInfo.id : "null"), (videoInfo != null ? videoInfo.uri : "null"));
         mVideoInfo = videoInfo;
@@ -1539,18 +1551,16 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
             // no audio_speed if in passthrough
             if (log.isDebugEnabled()) log.debug("postPreparedAndVideoDb: setAudioSpeed force {}", mAudioSpeed);
             setAudioSpeed(mAudioSpeed, true);
+            if (mAudioSubtitleNeedUpdate) {
+                onSubtitleMetadataUpdated(mPlayer.getVideoMetadata(), mNewSubtitleTrack);
+                onAudioMetadataUpdated(mPlayer.getVideoMetadata(), mNewAudioTrack);
+                mAudioSubtitleNeedUpdate = false;
+            }
             if(mPlayOnResume) {
                 mPlayerFrontend.onFirstPlay();
                 if (log.isDebugEnabled()) log.debug("postPreparedAndVideoDb: player start PlayerController.STATE_NORMAL");
                 Player.sPlayer.start(PlayerController.STATE_NORMAL);
                 PlayerService.sPlayerService.mPlayerState = PlayerService.PlayerState.PLAYING;
-            }
-            if(mAudioSubtitleNeedUpdate){ // when we have info about subs or audio track BEFORE mVideoInfo is set
-                if (log.isDebugEnabled()) log.debug("postPreparedAndVideoDb: subtitletrack onSubtitleMetadataUpdated {}", mNewSubtitleTrack);
-                onSubtitleMetadataUpdated(mPlayer.getVideoMetadata(), mNewSubtitleTrack);
-                if (log.isDebugEnabled()) log.debug("postPreparedAndVideoDb: audiotrack onAudioMetadataUpdated {}", mNewAudioTrack);
-                onAudioMetadataUpdated(mPlayer.getVideoMetadata(), mNewAudioTrack);
-                mAudioSubtitleNeedUpdate = false;
             }
             if (log.isDebugEnabled()) log.debug("postPreparedAndVideoDb: mPlayerFrontend.onPrepared, setPlaMode {}", mPlayMode);
             setPlayMode(mPlayMode, false); //look for next uri
@@ -1619,11 +1629,12 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
             mIntent.putExtra(KEY_STREAMING_URI, mStreamingUri);
             mIntent.putExtra(RESUME, RESUME_NO);
             mIntent.putExtra("position", -1);       //Must reset the position after a playback, we dont resume next episode at same point as this one was!
+            mIntent.removeExtra(EXTRA_STANDBY_POSITION);
             mVideoId = mNextVideoId;
             mNextUri = null;
             mNextVideoId = -1;
             mLastPosition = 0;
-            onStart(mIntent);
+            onStart(mIntent, false);
         } else {
             if (log.isDebugEnabled()) log.debug("onCompletion: we have no new video after {} mVideoInfo.id {}", mVideoId, mVideoInfo.id);
             if(mPlayerFrontend!=null) {
@@ -1653,12 +1664,13 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         mIntent.putExtra("id", (int) videoId);
         mIntent.putExtra(RESUME, RESUME_NO);
         mIntent.putExtra("position", -1);
+        mIntent.removeExtra(EXTRA_STANDBY_POSITION);
         mIntent.putExtra(com.archos.mediacenter.video.utils.PlayUtils.EXTRA_EPISODE_INDEX, episodeIndex);
         mVideoId = videoId;
         mNextUri = null;
         mNextVideoId = -1;
         mLastPosition = 0;
-        onStart(mIntent);
+        onStart(mIntent, false);
     }
 
     @Override
@@ -1777,10 +1789,6 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
 
     @Override
     public void onAudioMetadataUpdated(VideoMetadata vMetadata, int newAudioTrack) {
-        /*
-         * if current audio track is invalid or not supported, choose the first supported one
-         */
-
         if (mVideoInfo == null) {
             mNewAudioTrack = newAudioTrack;
             mAudioSubtitleNeedUpdate = true;
@@ -1789,355 +1797,141 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
         } else {
             if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: mVideoInfo != null, mVideoInfo.audioTrack={} newAudioTrack={} mAudioSubtitleNeedUpdate={}", mVideoInfo.audioTrack, newAudioTrack, mAudioSubtitleNeedUpdate);
         }
-        int nbTrack = vMetadata.getAudioTrackNb();
-        boolean supported = true;
-
-        Locale locale = new Locale(mAudioTrackFavoriteLanguage);
-        String trackName = "";
-        Integer firstSupportedTrack = null;
-        supported = false;
-
-        // Apply user's ordered Audio Language Priority (1, 2, 3...) first on initial playback for both Movies and Series.
-        if ((mVideoInfo.audioTrack < 0 || mVideoInfo.audioTrack >= nbTrack || !vMetadata.getAudioTrack(mVideoInfo.audioTrack).supported) && firstTimeAudioCalled) {
-            int priorityIdx = com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.bestTrackIndex(getApplicationContext(), vMetadata);
-            if (priorityIdx >= 0 && priorityIdx < nbTrack && vMetadata.getAudioTrack(priorityIdx).supported) {
-                mVideoInfo.audioTrack = priorityIdx;
-                supported = true;
+        int count = vMetadata.getAudioTrackNb();
+        int actual = newAudioTrack >= 0 && newAudioTrack < count ? newAudioTrack : -1;
+        if (firstTimeAudioCalled && count > 0) {
+            firstTimeAudioCalled = false;
+            Intent launch = mSubtitleIdentityIntent;
+            android.net.Uri identity = launch != null ? launch.getData() : mVideoInfo.uri;
+            int explicit = CinemaTrackChoices.audio(this, identity);
+            if (explicit < 0) explicit = CinemaTrackChoices.audio(this, mVideoInfo.uri);
+            int requested = launch == null ? -1 : launch.getIntExtra(CinemaNativeAudioActivity.TRACK, -1);
+            if (launch != null && requested >= 0) {
+                requested = com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.nativeOrdinal(vMetadata,
+                        requested, launch.getIntExtra("cinema_exposed_audio_count", 0),
+                        launch.getStringExtra("cinema_audio_mime"), launch.getStringExtra("cinema_audio_language"),
+                        launch.getIntExtra("cinema_audio_channels", -1));
             }
-        }
-        // VideoDbInfo sets audioTrack to -1 when file has not been played or restores playerParams
-        for (int i = 0; i < nbTrack; ++i) {
-            if (vMetadata.getAudioTrack(i).supported) {
-                trackName = generateTrackName(getApplicationContext(), vMetadata.getAudioTrack(i).name, vMetadata.getAudioTrack(i).language, vMetadata.getAudioTrack(i).format, true);
-                if (firstSupportedTrack == null) {
-                    if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: identify firstSupportedTrack={}({})", i, trackName);
-                    firstSupportedTrack = i;
-                    supported = true;
+            if (requested < 0 || requested >= count) requested = explicit;
+            if (requested < 0 || requested >= count) requested = mVideoInfo.audioTrack;
+            if (requested < 0 || requested >= count) {
+                requested = com.archos.mediacenter.video.leanback.cinema.CinemaPreferredAudio.bestTrackIndex(this, vMetadata);
+            }
+            if (requested < 0 || requested >= count) requested = actual >= 0 ? actual : 0;
+
+            boolean accepted = actual == requested || mPlayer.setAudioTrack(requested);
+            if (accepted) {
+                actual = requested;
+                if (launch != null && launch.getBooleanExtra(CinemaNativeAudioActivity.REMEMBER, false)) {
+                    CinemaTrackChoices.audio(this, identity, actual);
                 }
-                if ((mVideoInfo.audioTrack < 0 || mVideoInfo.audioTrack >= nbTrack || !vMetadata.getAudioTrack(mVideoInfo.audioTrack).supported) && firstTimeAudioCalled) { // track has not been selected yet and it is the first time video is played
-                    if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: trying to find {} in {}", locale.getDisplayLanguage(), trackName);
-                    if (isLanguageInString(locale.getDisplayLanguage(), trackName)) {
-                        if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: selected default track: #{} -> {} matching favorite audioTrack language {}", i, trackName, locale.getDisplayLanguage());
-                        mVideoInfo.audioTrack = i;
-                        break;
-                    } else {
-                        if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: skip track: #{} -> {} not matching favorite audioTrack language {}", i, trackName, locale.getDisplayLanguage());
-                    }
-                } else {
-                    if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: not trying to find {} in {} because mVideoInfo.audioTrack={} out of range or not supported or firstTimeAudioCalled={}", locale.getDisplayLanguage(), trackName, mVideoInfo.audioTrack, firstTimeAudioCalled);
-                }
+            } else if (mPlayerFrontend != null) {
+                VideoMetadata.AudioTrack track = vMetadata.getAudioTrack(requested);
+                mPlayerFrontend.onAudioError(true, track == null ? "" : track.format);
             }
+            mCinemaAudioDiagnostic = "track=" + actual + "; count=" + count + "; requested=" + requested + "; accepted=" + accepted;
+            mVideoInfo.audioTrack = actual;
+        } else if (actual >= 0 || !firstTimeAudioCalled && count == 0) {
+            mVideoInfo.audioTrack = actual;
         }
-        // if no valid audioTrack selected revert to firstSupportedTrack if it exists
-        if ((mVideoInfo.audioTrack < 0 || mVideoInfo.audioTrack >= nbTrack) && firstTimeAudioCalled && firstSupportedTrack != null)
-            mVideoInfo.audioTrack = firstSupportedTrack;
-
-        if(firstTimeAudioCalled){int explicit=com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.audio(this,mVideoInfo.uri);if(explicit>=0&&explicit<nbTrack&&vMetadata.getAudioTrack(explicit).supported){mVideoInfo.audioTrack=explicit;supported=true;}}
-        firstTimeAudioCalled = false;
-
-        if (mVideoInfo.audioTrack == -1)
-            mVideoInfo.audioTrack = newAudioTrack;
-
-        mNewAudioTrack = mVideoInfo.audioTrack; // this trigs the change in player
-
-        boolean cinemaAccepted=mVideoInfo.audioTrack == newAudioTrack || mPlayer.setAudioTrack(mVideoInfo.audioTrack);
-        if(!cinemaAccepted)supported=false;
-        mCinemaAudioDiagnostic="track="+mVideoInfo.audioTrack+"; count="+nbTrack+"; requested="+com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.audio(this,mVideoInfo.uri)+"; accepted="+cinemaAccepted;
-        if (nbTrack>0 && !supported) {
-            log.error("audio not supported!");
-            mVideoInfo.audioTrack = 0;
-            VideoMetadata.AudioTrack at = mPlayer.getVideoMetadata().getAudioTrack(0);
-            if(mPlayerFrontend!=null) {
-                mPlayerFrontend.onAudioError(true, at != null ? at.format : "unknown");
-            }
-        }
+        mNewAudioTrack = mVideoInfo.audioTrack;
 
         if(mPlayerFrontend!=null) {
             if (log.isDebugEnabled()) log.debug("onAudioMetadataUpdated: mPlayerFrontend.onAudioMetadataUpdated");
-            mPlayerFrontend.onAudioMetadataUpdated(vMetadata, newAudioTrack);
+            mPlayerFrontend.onAudioMetadataUpdated(vMetadata, mNewAudioTrack);
         }
     }
 
     @Override
-    public void onSubtitleMetadataUpdated(VideoMetadata vMetadata, int newSubtitleTrack) {
-        // note: if mIsPreparingSubs = true, onSubtitleMetadataUpdated can be called even if in not final state
-        // subs could be still being copied in cache directory
-        // however in a replay context cache is not  updated since all the subs have already been copied
-        // in this case prepareSubs() will call mediaPlayer.checkSubtitles() but avos will not notify handleMetadata()
-        // and onSubtitleMetadataUpdated will not been called a second time resulting in only internal subs being displayed
-
+    public void onSubtitleMetadataUpdated(VideoMetadata metadata, int reportedTrack) {
         if (mVideoInfo == null) {
-            mNewSubtitleTrack = newSubtitleTrack;
+            mNewSubtitleTrack = reportedTrack;
             mAudioSubtitleNeedUpdate = true;
             return;
         }
-
-        // /!\ IMPORTANT: this is only for the player part, setting the UI subtitle track is done in PlayerActivity thus the two must be in sync
-
-        int nbTrack = vMetadata.getSubtitleTrackNb(); // this contains the number of subtitlesTracks not including the none track
-        Integer fallbackTextTrack = null; // track for external text subs with no language provided
-        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: nbTrack={} newSubtitleTrack={} mVideoInfo.subtitleTrack={} mHideSubtitles={} mSubsFavoriteLanguage={} firstTimeSubCalled={} mIsPreparingSubs={}", nbTrack, newSubtitleTrack, mVideoInfo.subtitleTrack, mHideSubtitles, mSubsFavoriteLanguage, firstTimeSubCalled, mIsPreparingSubs);
-        // selection logic
-        if (nbTrack != 0) {
-            int explicit=com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices.embedded(this,mVideoInfo.uri);
-            int centralMode = com.meedx.providers.UnifiedSubtitleConfig.preferredSubtitleMode(this);
-            boolean preferSourceOnly = (explicit == -3)
-                    || (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE);
-            boolean preferEmbeddedOnly = (explicit == -4)
-                    || (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_EMBEDDED);
-            boolean centralOff = (explicit == -2 && centralMode == com.meedx.providers.UnifiedSubtitleConfig.SUB_MODE_OFF);
-            if (centralOff) {
-                mVideoInfo.subtitleTrack = nbTrack;
-                mVideoInfo.subtitleLanguage = null;
-                mHideSubtitles = true;
-                mCinemaManualSubtitle = true;
-            } else if (explicit != -2 && !preferSourceOnly && !preferEmbeddedOnly) {
-                int target=nbTrack,ordinal=0;boolean valid=explicit==-1;for(int i=0;i<nbTrack;i++){if(!vMetadata.getSubtitleTrack(i).isExternal){if(ordinal++==explicit){target=i;valid=true;break;}}}if(valid){mVideoInfo.subtitleTrack=target;mVideoInfo.subtitleLanguage=null;mCinemaManualSubtitle=true;if(explicit>=0)mHideSubtitles=false;}
-            }
-            int noneTrack = nbTrack; // here it tracks mVideoInfo.subtitleTrack that are the tracks of the video (not the none from menu)
-            boolean cinemaArabicSelected=false;
-            // Explicit per-file choices win; otherwise honor UnifiedSubtitleConfig.autoPriorityOrder
-            if (!mCinemaManualSubtitle) {
-                int autoPrio = preferSourceOnly
-                        ? com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_SOURCE_FIRST
-                        : (preferEmbeddedOnly
-                                ? com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST
-                                : com.meedx.providers.UnifiedSubtitleConfig.autoSelectPriority(this));
-                String prefLang = com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this);
-                String prefIso2 = com.archos.mediacenter.video.leanback.cinema.CinemaLanguagePreferences.toIso2(prefLang);
-                mSubsFavoriteLanguage = prefIso2.isEmpty() ? "ara" : prefIso2;
-                mHideSubtitles = false;
-                mVideoInfo.subtitleTrack = -1;
-                mVideoInfo.subtitleLanguage = null;
-                String videoPath = vMetadata.getFile() != null ? vMetadata.getFile().getPath()
-                        : (mUri != null ? mUri.toString() : "");
-                if (autoPrio != com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_ONLINE_DIRECT) {
-                    boolean[] passes = (autoPrio == com.meedx.providers.UnifiedSubtitleConfig.AUTO_PRIORITY_EMBEDDED_FIRST)
-                            ? new boolean[]{false, true}   // Embedded -> Movie Source
-                            : new boolean[]{true, false};  // Movie Source -> Embedded (default)
-                    outerPick:
-                    for (boolean wantExternal : passes) {
-                        for (int i = 0; i < nbTrack; i++) {
-                            VideoMetadata.SubtitleTrack track = vMetadata.getSubtitleTrack(i);
-                            if (track == null || track.isExternal != wantExternal) continue;
-                            String canon = track.isExternal
-                                    ? com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                                            .resolveExternalLanguageCanonical(getApplicationContext(), track, videoPath)
-                                    : com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleLabels
-                                            .resolveEmbeddedLanguageCanonical(track.language, track.name);
-                            if (prefLang.equals(canon)
-                                    || (!track.isExternal && com.archos.mediacenter.video.leanback.cinema.CinemaAutoSubtitles
-                                            .matchesPreferredLanguage(this, track.language, track.name))) {
-                                mVideoInfo.subtitleTrack = i;
-                                mVideoInfo.subtitleLanguage = prefIso2.isEmpty() ? "ar" : prefIso2;
-                                mHideSubtitles = false;
-                                mCinemaSelectedSubtitleName = null;
-                                cinemaArabicSelected = true;
-                                break outerPick;
-                            }
-                        }
-                    }
-                }
-            }
-            if (mCinemaSelectedSubtitleName != null) {
-                for (int i = 0; i < nbTrack; i++) {
-                    VideoMetadata.SubtitleTrack selectedTrack = vMetadata.getSubtitleTrack(i);
-                    if (selectedTrack.isExternal && selectedTrack.path != null &&
-                            Uri.decode(selectedTrack.path).endsWith(mCinemaSelectedSubtitleName)) {
-                        mVideoInfo.subtitleTrack = i;
-                        mVideoInfo.subtitleLanguage = extractLanguageCode(getSubLanguageFromSubPathAndVideoPath(
-                                getApplicationContext(),selectedTrack.path,vMetadata.getFile().getPath()));
-                        mCinemaManualSubtitle = true;
-                        mCinemaSelectedSubtitleName = null;
-                        break;
-                    }
-                }
-            }
-            // Validate saved subtitle language against current track at saved index
-            if (!mCinemaManualSubtitle && !cinemaArabicSelected && mVideoInfo.subtitleTrack >= 0 && mVideoInfo.subtitleTrack < nbTrack && mVideoInfo.subtitleLanguage != null) {
-                VideoMetadata.SubtitleTrack trackAtIndex = vMetadata.getSubtitleTrack(mVideoInfo.subtitleTrack);
-                if (trackAtIndex != null) {
-                    String currentLanguage = null;
-                    if (trackAtIndex.isExternal) {
-                        currentLanguage = getSubLanguageFromSubPathAndVideoPath(getApplicationContext(), trackAtIndex.path, vMetadata.getFile().getPath());
-                    } else {
-                        currentLanguage = ISO639codes.getLanguageNameForLetterCode(trackAtIndex.language);
-                    }
-                    String currentLang2Letter = extractLanguageCode(currentLanguage).toLowerCase();
-                    String savedLang2Letter = mVideoInfo.subtitleLanguage.toLowerCase();
-                    if (!savedLang2Letter.equals(currentLang2Letter)) {
-                        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtitle language mismatch at index {}: saved={}, current={}", mVideoInfo.subtitleTrack, savedLang2Letter, currentLang2Letter);
-                        mVideoInfo.subtitleTrack = -1;
-                        mVideoInfo.subtitleLanguage = null;
-                    }
-                }
-            }
-            // do the scan for preferred lang at second call since onSubtitleMetadataUpdated is called twice and the first time it does not get all subtracks when there are a Subs/ dir with a lot of subs
-            if (mVideoInfo.subtitleTrack == -1 && (firstTimeSubCalled || ! mIsPreparingSubs)) { // means no track has been selected before
-                if (mHideSubtitles) {
-                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: hide subs -> selected none track");
-                    mVideoInfo.subtitleTrack = noneTrack;
-                } else {
-                    Locale locale = new Locale(mSubsFavoriteLanguage);
-                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: favorite locale {}, current locale {}", locale.getDisplayLanguage(), Locale.getDefault().getDisplayLanguage());
-                    String trackName = "";
-                    String lang = null;
-                    for (int pass = 0; pass < 2 && mVideoInfo.subtitleTrack == -1; pass++) {
-                    for (int i = 0; i < nbTrack; ++i) {
-                        if (vMetadata.getSubtitleTrack(i).isExternal != (pass == 1)) continue; // embedded before external
-                        trackName = vMetadata.getSubtitleTrack(i).name;
-                        // select default locale and avoid forced subs
-                        if (vMetadata.getSubtitleTrack(i).isExternal) {
-                            // this returns the subtitle format (e.g. SRT/VTT) if subFileName is video.<ext> and videoFileName is video.mkv
-                            lang = getSubLanguageFromSubPathAndVideoPath(getApplicationContext(), vMetadata.getSubtitleTrack(i).path, vMetadata.getFile().getPath());
-                            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtrack {}, ext sub found lang={} ({})", i, lang, vMetadata.getSubtitleTrack(i).path);
-                        } else {
-                            lang = ISO639codes.getLanguageNameForLetterCode(vMetadata.getSubtitleTrack(i).language);
-                            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtrack {}, int sub found lang={} ({})", i, lang, trackName);
-                        }
-                        if (lang == null || lang.isEmpty()) {
-                            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: no language found in track/file name -> set it to unknown");
-                            lang = getText(R.string.unknown_track_name).toString();
-                        } else {
-                            if (stringContainsForced(trackName)) {
-                                if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: skip track: {} with identified lang: {} because it contains forced sub", trackName, lang);
-                            } else {
-                                if (lang.toLowerCase().contains(locale.getDisplayLanguage().toLowerCase())) {
-                                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: selected default track: {} identified lang: {} matching locale language {}", trackName, lang, locale.getDisplayLanguage());
-                                    mVideoInfo.subtitleTrack = i;
-                                    break;
-                                } else {
-                                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: skip track: {} identified lang: {} != locale language {}", trackName, lang, locale.getDisplayLanguage());
-                                }
-                            }
-                        }
-                        if (vMetadata.getSubtitleTrack(i).isExternal && isGenericTextSubtitleFormat(lang)) {
-                            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: found external text track {} ({}) -> setting fallbackTextTrack={}", i, lang, i);
-                            fallbackTextTrack = i;
-                        }
-                    }
-                    }
-                    if (!mHideSubtitles && mVideoInfo.subtitleTrack == -1) { // selects newSubtitleTrack (could be noneTrack) if language not found
-                        int newTrack = 0;
-                        String revertTrackName = "";
-                        if (USE_NONETRACK_IF_SUB_LANG_NOT_FOUND) {
-                            newTrack = Objects.requireNonNullElse(fallbackTextTrack, noneTrack); // strategy to put no subs if lang not found
-                            revertTrackName = "noneTrack";
-                        } else {
-                            newTrack = Objects.requireNonNullElse(fallbackTextTrack, newSubtitleTrack); // strategy to revert to newSubtitleTrack if lang not found (legacy)
-                            revertTrackName = "newSubtitleTrack";
-                        }
-                        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: no default sub found mVideoInfo.subtitleTrack: {} -> setting {} or external text ({}) track if exists -> videoInfo.subtitleTrack={}", mVideoInfo.subtitleTrack, revertTrackName, fallbackTextTrack, newTrack);
-                        mVideoInfo.subtitleTrack = newTrack;
-                    }
-                    if (mHideSubtitles || mVideoInfo.subtitleTrack == noneTrack) { // if none track selected, player gets -1 track
-                        // nonTrack is nbTracks
-                        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: hideSubs or noneTrack -> player.setSubtitleTrack(-1) and  videoInfo.subtitleTrack={}", noneTrack);
-                        mVideoInfo.subtitleTrack = noneTrack;
-                        mPlayer.setSubtitleTrack(-1);
-                    }
-                    // at this stage mVideoInfo.subtitleTrack is the track number without the none track 0<=mVideoInfo.subtitleTrack<nbTrack but belt and suspenders spirit set it to none track
-                    if (mVideoInfo.subtitleTrack < 0 || mVideoInfo.subtitleTrack > nbTrack) {
-                        log.error("onSubtitleMetadataUpdated: invalid subtitle track number {} -> setting none track", mVideoInfo.subtitleTrack);
-                        mVideoInfo.subtitleTrack = noneTrack;
-                    }
-                }
-                // Extract and save the selected track's language for future validation on re-enumeration
-                if (mVideoInfo.subtitleTrack >= 0 && mVideoInfo.subtitleTrack < nbTrack) {
-                    VideoMetadata.SubtitleTrack track = vMetadata.getSubtitleTrack(mVideoInfo.subtitleTrack);
-                    if (track != null) {
-                        String language = null;
-                        if (track.isExternal) {
-                            language = getSubLanguageFromSubPathAndVideoPath(getApplicationContext(), track.path, vMetadata.getFile().getPath());
-                        } else {
-                            language = ISO639codes.getLanguageNameForLetterCode(track.language);
-                        }
-                        mVideoInfo.subtitleLanguage = extractLanguageCode(language).toLowerCase();
-                        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: auto-selected track {} with language={}", mVideoInfo.subtitleTrack, mVideoInfo.subtitleLanguage);
-                    }
-                } else {
-                    // None track selected or invalid, clear language
-                    mVideoInfo.subtitleLanguage = null;
-                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: none track or invalid selected, clearing language");
-                }
-            }
-            // application logic
-            // mVideoInfo.subtitleTrack is the track number without the none track 0<=mVideoInfo.subtitleTrack<=nbTrack, nbTrack is the noneTrack position
-            if (mVideoInfo.subtitleTrack >= 0 && mVideoInfo.subtitleTrack <= nbTrack) {
-                if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: newSubtitleTrack={}, mVideoInfo.subtitleTrack={}", newSubtitleTrack, mVideoInfo.subtitleTrack);
-
-                if (!mPlayer.setSubtitleTrack(mVideoInfo.subtitleTrack)) {
-                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: setSubtitleTrack failed, setting none track");
-                    mVideoInfo.subtitleTrack = noneTrack;
-                } else {
-                    if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: setSubtitleTrack done to track {}", mVideoInfo.subtitleTrack);
-                }
-                if (mVideoInfo.subtitleRatio >= 0) {
-                    mPlayer.setSubtitleRatio(mVideoInfo.subtitleRatio);
-                }
-            } else {
-                log.error("onSubtitleMetadataUpdated: invalid subtitle track number={}, this cannot be!", mVideoInfo.subtitleTrack);
-            }
-            firstTimeSubCalled = false;
-        } else {
-            firstTimeSubCalled = true;
-            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: no subtitle track found");
-        }
-
-        // the way to set a new track in the player is to redefine mNewSubtitleTrack: this is the one taken into account
+        Uri media = mVideoInfo.uri;
+        String choice = CinemaTrackChoices.primaryChoice(this, media);
+        int ordinal = CinemaTrackChoices.embeddedOrdinal(this, media, choice);
+        var selection = UnifiedSubtitleConfig.primarySelection(this, CinemaTrackChoices.primaryMode(this, media));
+        int track = restoreNativeSubtitleTrack(metadata, ordinal, CinemaTrackChoices.subtitleFile(choice), selection);
+        if (!mPlayer.setSubtitleTrack(track)) track = -1;
+        mVideoInfo.nbSubtitles = metadata.getSubtitleTrackNb();
+        mVideoInfo.subtitleTrack = track >= 0 ? track : mVideoInfo.nbSubtitles;
         mNewSubtitleTrack = mVideoInfo.subtitleTrack;
-
-        VideoMetadata.SubtitleTrack cinemaTrack=mVideoInfo.subtitleTrack>=0&&mVideoInfo.subtitleTrack<nbTrack?
-                vMetadata.getSubtitleTrack(mVideoInfo.subtitleTrack):null;
-        mCinemaSubtitleDiagnostic="track="+mVideoInfo.subtitleTrack+"; count="+nbTrack+
-                "; external="+(cinemaTrack!=null&&cinemaTrack.isExternal)+"; language="+mVideoInfo.subtitleLanguage+
-                "; manual="+mCinemaManualSubtitle;
-
-        if(mPlayerFrontend!=null) {
-            if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: subtitletrack onSubtitleMetadataUpdated {} -> {}", newSubtitleTrack, mVideoInfo.subtitleTrack);
-            mPlayerFrontend.onSubtitleMetadataUpdated(vMetadata, newSubtitleTrack);
-        }
-
-        // Cache the AVOS metadata result for future playback within 10 second TTL
-        SubtitleManager.cacheProcessedMetadata(mUri, vMetadata);
-        if (log.isDebugEnabled()) log.debug("onSubtitleMetadataUpdated: cached AVOS metadata for {}", mUri);
+        mLastNativeSubtitleTrack = track >= 0 ? metadata.getSubtitleTrack(track) : null;
+        mVideoInfo.subtitleLanguage = track >= 0
+                ? UnifiedSubtitleConfig.toIso2(nativeSubtitleLanguage(metadata, mLastNativeSubtitleTrack)) : null;
+        if (track >= 0 && mVideoInfo.subtitleRatio >= 0) mPlayer.setSubtitleRatio(mVideoInfo.subtitleRatio);
+        mCinemaSubtitleDiagnostic = "track=" + mNewSubtitleTrack + "; count=" + metadata.getSubtitleTrackNb()
+                + "; language=" + mVideoInfo.subtitleLanguage + "; manual=" + CinemaTrackChoices.isManualPrimary(choice);
+        if (mPlayerFrontend != null) mPlayerFrontend.onSubtitleMetadataUpdated(metadata, mNewSubtitleTrack);
+        SubtitleManager.cacheProcessedMetadata(mUri, metadata);
     }
 
-    private static boolean isGenericTextSubtitleFormat(String lang) {
-        if (lang == null) return false;
-        for (String format : GENERIC_TEXT_SUBTITLE_FORMATS) {
-            if (format.equalsIgnoreCase(lang)) {
-                return true;
+    private int restoreNativeSubtitleTrack(VideoMetadata metadata, int ordinal, Uri file,
+                                           UnifiedSubtitleConfig.PrimarySelection selection) {
+        if (ordinal == -1) return -1;
+        if (ordinal >= 0) {
+            int embedded = 0;
+            for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                var track = metadata.getSubtitleTrack(i);
+                if (track != null && !track.isExternal && embedded++ == ordinal) return i;
+            }
+            return -1;
+        }
+        String pendingName = mCinemaSelectedSubtitleName;
+        if (file == null && pendingName == null && selection.mode() == UnifiedSubtitleConfig.SUB_MODE_OFF) return -1;
+        for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+            var track = metadata.getSubtitleTrack(i);
+            if (track == null) continue;
+            if (pendingName != null) {
+                if (track.isExternal && track.path != null
+                        && pendingName.equals(Uri.parse(Uri.decode(track.path)).getLastPathSegment())) {
+                    mCinemaSelectedSubtitleName = null;
+                    return i;
+                }
+            } else if (sameNativeSubtitleTrack(track, mLastNativeSubtitleTrack)
+                    && (file == null || track.isExternal && file.equals(CinemaTrackChoices.subtitleFile("file:" + track.path)))) {
+                return i;
             }
         }
-        return false;
+        int previous = mVideoInfo.subtitleTrack;
+        if (pendingName == null && file == null && mCinemaManualSubtitle
+                && previous >= 0 && previous < metadata.getSubtitleTrackNb()) return previous;
+        if (file == null && pendingName == null && !(mPlayerFrontend instanceof PlayerActivity.PlayerListener)
+                && !selection.sources().isEmpty()
+                && UnifiedSubtitleConfig.PRIO_EMBEDDED.equals(selection.sources().get(0))) {
+            for (int i = 0; i < metadata.getSubtitleTrackNb(); i++) {
+                var track = metadata.getSubtitleTrack(i);
+                if (track != null && !track.isExternal
+                        && selection.language().equals(nativeSubtitleLanguage(metadata, track))) return i;
+            }
+        }
+        return -1;
     }
 
-    /**
-     * Extract 2-letter ISO 639-1 language code from a language name or code string.
-     * Uses ISO639codes utility to handle conversions from full names or different code formats.
-     * Returns lowercase 2-letter code or empty string if unable to extract.
-     */
-    private static String extractLanguageCode(String languageStr) {
-        if (languageStr != null && languageStr.contains("العربية")) return "ar";
-        if (languageStr == null || languageStr.isEmpty()) {
-            return "";
-        }
-        // Handle special cases for known subtitle formats (e.g. SRT, VTT)
-        if (isGenericTextSubtitleFormat(languageStr)) {
-            return languageStr.toLowerCase();
-        }
-        // Use ISO639codes utility to convert any format (2-letter, 3-letter, or full name) to 2-letter code
-        String code = com.archos.mediacenter.utils.ISO639codes.getISO6391ForLetterCode(languageStr);
-        if (code != null && !code.isEmpty()) {
-            return code.toLowerCase();
-        }
-        // Fallback: if it's already a 2-letter code, use it
-        if (languageStr.length() == 2 && !languageStr.contains(" ")) {
-            return languageStr.toLowerCase();
-        }
-        // Last resort: return first 2 chars
-        return languageStr.substring(0, Math.min(2, languageStr.length())).toLowerCase();
+    private static boolean sameNativeSubtitleTrack(VideoMetadata.SubtitleTrack first, VideoMetadata.SubtitleTrack second) {
+        return first == second || second != null && first.isExternal == second.isExternal
+                && java.util.Objects.equals(first.path, second.path)
+                && java.util.Objects.equals(first.language, second.language)
+                && java.util.Objects.equals(first.name, second.name);
+    }
+
+    private String nativeSubtitleLanguage(VideoMetadata metadata, VideoMetadata.SubtitleTrack track) {
+        if (track == null) return "";
+        return track.isExternal
+                ? CinemaSubtitleLabels.resolveExternalLanguageCanonical(this, track,
+                    metadata.getFile() == null ? String.valueOf(mUri) : metadata.getFile().getPath())
+                : CinemaSubtitleLabels.resolveEmbeddedLanguageCanonical(track.language, track.name);
+    }
+
+    boolean hasLegacyManualSubtitle() {
+        return mCinemaManualSubtitle && mVideoInfo != null && mLastNativeSubtitleTrack != null;
+    }
+
+    void onNativeSubtitleTrackSelected(VideoMetadata.SubtitleTrack track) {
+        mCinemaSelectedSubtitleName = null;
+        mLastNativeSubtitleTrack = track;
     }
 
     @Override

@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)]
     [ValidatePattern('^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$')]
     [string]$Version,
-    [switch]$ForRelease
+    [switch]$ForRelease,
+    [string]$InputDirectory,
+    [string]$PublishedRef
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +13,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $versionName = $Version.TrimStart('v')
 $tag = "v$versionName"
 $releaseRoot = Join-Path $root 'releases'
-$published = Get-Content -LiteralPath (Join-Path $root 'version.json') -Raw | ConvertFrom-Json
+if ($PublishedRef) {
+    $metadata = & git -C $root show "${PublishedRef}:version.json"
+    if ($LASTEXITCODE -ne 0) { throw "Could not read published metadata from Git ref: $PublishedRef" }
+    $published = ($metadata -join "`n") | ConvertFrom-Json
+} else {
+    $published = Get-Content -LiteralPath (Join-Path $root 'version.json') -Raw | ConvertFrom-Json
+}
 $sdk = $env:ANDROID_HOME
 if (!$sdk) { $sdk = $env:ANDROID_SDK_ROOT }
 if (!$sdk) { $sdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
@@ -22,17 +30,26 @@ $tools = Get-ChildItem -LiteralPath (Join-Path $sdk 'build-tools') -Directory |
     Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 if (!$tools) { throw "Android SDK Build Tools are missing under $sdk." }
 
-$tv = @(Get-ChildItem -LiteralPath (Join-Path $root 'Video/build/outputs/apk/noamazon/release') -File -Filter "*-$versionName-armeabi-v7a-release.apk")
-if ($tv.Count -ne 1) { throw "Expected one TV ARMv7 Release APK for $tag. Found $($tv.Count)." }
+if ($InputDirectory) {
+    $inputRoot = Get-Item -LiteralPath $InputDirectory
+    if (!$inputRoot.PSIsContainer) { throw "APK input directory required: $InputDirectory" }
+    $tvPath = Join-Path $inputRoot.FullName "LocalCinema-TV-$tag.apk"
+    $phonePath = Join-Path $inputRoot.FullName "LocalCinema-Manager-Phone-$tag.apk"
+} else {
+    $tv = @(Get-ChildItem -LiteralPath (Join-Path $root 'Video/build/outputs/apk/noamazon/release') -File -Filter "*-$versionName-armeabi-v7a-release.apk")
+    if ($tv.Count -ne 1) { throw "Expected one TV ARMv7 Release APK for $tag. Found $($tv.Count)." }
+    $tvPath = $tv[0].FullName
+    $phonePath = Join-Path $root 'Phone/app/build/outputs/apk/base/release/app-base-arm64-v8a-release.apk'
+}
 $records = @(
     @{
         Device = 'tv'; Id = 'com.meedx.localcinema.tv'; Abi = 'armeabi-v7a'
-        Name = "LocalCinema-TV-$tag.apk"; Path = $tv[0].FullName
+        Name = "LocalCinema-TV-$tag.apk"; Path = $tvPath
     },
     @{
         Device = 'phone'; Id = 'com.meedx.localcinema.manager'; Abi = 'arm64-v8a'
         Name = "LocalCinema-Manager-Phone-$tag.apk"
-        Path = Join-Path $root 'Phone/app/build/outputs/apk/base/release/app-base-arm64-v8a-release.apk'
+        Path = $phonePath
     }
 )
 $stagingRoot = Join-Path $releaseRoot '_local'

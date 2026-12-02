@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * Keeps TV legacy SharedPreferences (isolated via {@link CinemaNovaLegacyPrefs})
- * in lockstep with {@link UnifiedSubtitleConfig} and pushes changes to connected Phone peers.
+ * as a mirror of {@link UnifiedSubtitleConfig} and pushes changes to connected Phone peers.
  */
 public final class CinemaSubtitleSyncBridge {
     private static final String SECONDARY_SOURCE = "cinema_secondary_subtitle_source";
@@ -122,7 +122,9 @@ public final class CinemaSubtitleSyncBridge {
     }
 
     /** Resolves the online secondary slot for the native player before trying the next source. */
-    public static CinemaSubtitleCodec.DecodedSubtitle fetchNativeSecondarySubtitle(Context context, Uri media,
+    public record NativeSecondarySubtitle(CinemaSubtitleCodec.DecodedSubtitle decoded, String name) {}
+
+    public static NativeSecondarySubtitle fetchNativeSecondarySubtitle(Context context, Uri media,
             String title, String imdbId, int year, int season, int episode, String language,
             java.util.function.BooleanSupplier canceled) {
         try {
@@ -141,7 +143,7 @@ public final class CinemaSubtitleSyncBridge {
                         String contents = new String(decoded.utf8Bytes(), java.nio.charset.StandardCharsets.UTF_8);
                         if ((contents.contains("-->") || contents.contains("Dialogue:"))
                                 && !com.archos.mediacenter.video.player.CinemaSubtitleText.isEntirelyStoryboardVtt(contents)) {
-                            return decoded;
+                            return new NativeSecondarySubtitle(decoded, file.name);
                         }
                     }
                 } catch (Exception ignored) {}
@@ -152,37 +154,10 @@ public final class CinemaSubtitleSyncBridge {
 
     private CinemaSubtitleSyncBridge() {}
 
-    /** One-time bootstrap from TV legacy prefs if UnifiedSubtitleConfig has never been saved yet. */
     public static void ensureBootstrapped(Context context) {
         if (context == null) return;
-        Context app = context.getApplicationContext();
-        SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(app);
-        UnifiedSubtitleConfig.migrateSecondarySource(app, sp.getString(SECONDARY_SOURCE, null));
-        UnifiedSubtitleConfig.migrateSecondarySize(app, CinemaNovaLegacyPrefs.readLegacySecondarySubtitleSize(sp));
-        if (UnifiedSubtitleConfig.updatedAt(app) > 0L) return;
-        List<String> langs = new ArrayList<>();
-        String p = sp.getString(CinemaLanguagePreferences.KEY_PRIMARY_SUB, "arabic");
-        String s = sp.getString(CinemaLanguagePreferences.KEY_SECONDARY_SUB, "english");
-        if (p != null && !p.isBlank()) langs.add(p);
-        if (s != null && !s.isBlank() && !s.equalsIgnoreCase(p)) langs.add(s);
-        if (!langs.isEmpty()) UnifiedSubtitleConfig.setLanguagePriorities(app, langs);
-        UnifiedSubtitleConfig.setSecondaryLanguage(app, s != null ? s : "");
-        UnifiedSubtitleConfig.setAutoSubtitlesEnabled(app, sp.getBoolean("subsource_enabled", true));
-        UnifiedSubtitleConfig.setDualSubtitlesEnabled(app, sp.getBoolean(CinemaUi.DUAL_SUBS_ENABLED, false));
-        var legacy = CinemaNovaLegacyPrefs.readLegacySubtitleSnapshot(sp);
-        if (sp.contains("pref_dual_sub_position")) {
-            UnifiedSubtitleConfig.setDualSubPosition(app, legacy.dualSubPosition());
-        }
-        UnifiedSubtitleConfig.saveAppearance(
-                app,
-                legacy.textSize(),
-                legacy.vpos(),
-                legacy.textColor(),
-                legacy.opaqueBg(),
-                legacy.bgOpacity(),
-                legacy.outlineLevel(),
-                legacy.outlineColor(),
-                0L);
+        UnifiedSubtitleConfig.restoreSettings(context);
+        applyUnifiedToTvPrefs(context);
     }
 
     /** Mirrors UnifiedSubtitleConfig into TV legacy preference keys read by players & loaders. */

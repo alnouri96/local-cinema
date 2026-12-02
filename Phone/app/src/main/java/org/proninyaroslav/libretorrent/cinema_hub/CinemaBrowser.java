@@ -68,7 +68,12 @@ public final class CinemaBrowser {
     private final BrowserDownloadManager downloadManager;
     private final Runnable downloadListener = this::refreshDownloadsState;
     com.google.android.material.bottomsheet.BottomSheetDialog downloadsDialog;
+    private androidx.core.widget.NestedScrollView downloadsScroll;
     private LinearLayout downloadsContainer;
+    private String renderedDownloadsSignature = "";
+    private final java.util.Map<String, ActiveDownloadRowHolder> activeDownloadHolders = new java.util.HashMap<>();
+
+    private record ActiveDownloadRowHolder(android.widget.ProgressBar bar, android.widget.TextView meta) {}
     private String renderedSitesSignature = "";
     private String renderedRecentSignature = "";
     MaterialButton tabsButton;
@@ -1146,7 +1151,9 @@ public final class CinemaBrowser {
                 if (!isWebPage(url) && locations.containsKey(session)) return;
                 String previous = locations.put(session, url);
                 if (!url.equals(previous)) {
-                    mediaBridge.clearSessionDiscoveryState(session);
+                    // A page script already reset this SPA route; clearing again would drop the new video's results.
+                    if (!mediaBridge.consumeSpaReset(session, url)) mediaBridge.clearSessionDiscoveryState(session);
+                    if (session == active) mediaBridge.rescanActiveSession();
                 }
                 if (session == active) mediaBridge.updateDiscovery();
                 if (session == active) {
@@ -1273,7 +1280,7 @@ public final class CinemaBrowser {
         tab.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onTitleChange(GeckoSession session, String title) {
                 int index = tabs.indexOf(session);
-                if (index >= 0 && session != homeTab && title != null && !title.isBlank()) {
+                if (index >= 0 && session != homeTab && !mediaBridge.usesYoutubeTitle(session) && title != null && !title.isBlank()) {
                     titles.set(index, title);
                     if (!privateTabs.contains(session)) {
                         String url = locations.get(session);
@@ -2640,32 +2647,10 @@ public final class CinemaBrowser {
     void enqueueVideoOptionDownload(CinemaBrowserMediaBridge.VideoOption option, String cleanTitle) {
         if (option == null || option.url() == null || !option.url().startsWith("http")) return;
         String filename = BrowserDownloadManager.buildStreamFilename(
-                cleanTitle, option.height(), option.adaptive(), option.kind(), option.url());
-        String referer = (option.referer() != null && !option.referer().isBlank()) ? option.referer()
-                : (active != null ? java.util.Objects.toString(locations.get(active), "") : "");
-        String origin = (option.origin() != null && !option.origin().isBlank()) ? option.origin()
-                : CinemaBrowserMediaBridge.deriveOriginFromReferer(referer);
-        String ua = (option.userAgent() != null && !option.userAgent().isBlank()) ? option.userAgent() : "";
-        if (ua.isBlank()) {
-            try {
-                String defUa = android.webkit.WebSettings.getDefaultUserAgent(context);
-                if (defUa != null) ua = defUa;
-            } catch (Throwable ignored) {}
-        }
-        String cookie = option.cookie() == null ? "" : option.cookie();
-        String auth = option.authorization() == null ? "" : option.authorization();
-        var item = downloadManager.enqueueStream(
-                option.url(),
-                option.audioUrl(),
-                option.kind(),
-                option.height(),
-                filename,
-                option.sizeBytes() > 0 ? option.sizeBytes() : -1L,
-                referer,
-                origin,
-                ua,
-                cookie,
-                auth);
+                cleanTitle, option.height(), option.adaptive(), option.kind(), option.url(), option.mime());
+        var item = downloadManager.enqueueStream(option.stream(), filename,
+                option.sizeBytes() > 0 ? option.sizeBytes() : -1L);
+        if (item == null) return;
         CinemaSnackBanner.show(context,
                 l("بدأ التحميل إلى Local Cinema/Download: ", "Downloading to Local Cinema/Download: ") + item.filename,
                 l("التحميلات", "Downloads"),
@@ -2798,18 +2783,31 @@ public final class CinemaBrowser {
         var panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setLayoutDirection(isArabic() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        panel.setPadding(dp(16), dp(10), dp(16), dp(16));
+        panel.setPadding(dp(16), dp(6), dp(16), dp(16));
         var shape = new android.graphics.drawable.GradientDrawable();
         shape.setColor(0xff141517);
         float radius = dp(24);
         shape.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         panel.setBackground(shape);
 
+        var gripArea = new FrameLayout(context);
         var grip = new View(context);
         grip.setBackground(surface(0xff48484e, 3));
-        var gripLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        gripArea.addView(grip, new FrameLayout.LayoutParams(dp(38), dp(4), android.view.Gravity.CENTER));
+        var gripLp = new LinearLayout.LayoutParams(dp(64), dp(18));
         gripLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        panel.addView(grip, gripLp);
+        gripArea.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) {
+                dialog.getBehavior().setDraggable(true);
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.postDelayed(() -> {
+                    if (downloadsDialog == dialog) dialog.getBehavior().setDraggable(false);
+                }, 180L);
+            }
+            return true;
+        });
+        panel.addView(gripArea, gripLp);
 
         var header = new LinearLayout(context);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -2820,19 +2818,43 @@ public final class CinemaBrowser {
                 11, 0xffa1a1aa, false));
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(historyAction("×", 0xfffafafa, dialog::dismiss), new LinearLayout.LayoutParams(dp(44), dp(44)));
+        header.setOnTouchListener((v, ev) -> {
+            dialog.getBehavior().setDraggable(false);
+            return false;
+        });
         panel.addView(header);
 
-        var scroll = new android.widget.ScrollView(context);
+        var scroll = new androidx.core.widget.NestedScrollView(context);
+        downloadsScroll = scroll;
+        scroll.setNestedScrollingEnabled(false);
+        scroll.setSmoothScrollingEnabled(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setFillViewport(false);
         downloadsContainer = new LinearLayout(context);
         downloadsContainer.setOrientation(LinearLayout.VERTICAL);
+        renderedDownloadsSignature = "";
+        activeDownloadHolders.clear();
         scroll.addView(downloadsContainer);
+        scroll.setOnTouchListener((v, ev) -> {
+            dialog.getBehavior().setDraggable(false);
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        panel.setOnTouchListener((v, ev) -> {
+            dialog.getBehavior().setDraggable(false);
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
         int maxH = Math.round(context.getResources().getDisplayMetrics().heightPixels * 0.65f);
         panel.addView(scroll, new LinearLayout.LayoutParams(-1, maxH));
 
         dialog.setOnDismissListener(d -> {
             if (downloadsDialog == dialog) {
                 downloadsDialog = null;
+                downloadsScroll = null;
                 downloadsContainer = null;
+                renderedDownloadsSignature = "";
+                activeDownloadHolders.clear();
             }
             resumeBrowserRendering();
         });
@@ -2840,12 +2862,13 @@ public final class CinemaBrowser {
         dialog.setContentView(panel);
         dialog.show();
         if (panel.getParent() instanceof View parent) parent.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        dialog.getBehavior().setSkipCollapsed(true);
+        dialog.getBehavior().setDraggable(false);
         dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
     }
 
     void renderDownloadsContainer() {
         if (downloadsContainer == null) return;
-        downloadsContainer.removeAllViews();
         var downloadable = new ArrayList<CinemaBrowserMediaBridge.VideoOption>();
         if (active != null && active != homeTab) {
             for (var opt : mediaBridge.videoOptions(active)) {
@@ -2854,6 +2877,38 @@ public final class CinemaBrowser {
                 }
             }
         }
+        var all = downloadManager.listAll();
+        var activeDlList = new ArrayList<BrowserDownloadManager.DownloadItem>();
+        var completed = new ArrayList<BrowserDownloadManager.DownloadItem>();
+        for (var it : all) {
+            if (BrowserDownloadManager.STATUS_COMPLETED.equals(it.status)) completed.add(it);
+            else activeDlList.add(it);
+        }
+
+        var sigBuilder = new StringBuilder();
+        for (var opt : downloadable) {
+            sigBuilder.append("opt|").append(opt.url()).append('|').append(opt.sizeBytes()).append('\n');
+        }
+        for (var it : activeDlList) {
+            sigBuilder.append("act|").append(it.id).append('|').append(it.status).append('|').append(it.filename).append('\n');
+        }
+        for (var it : completed) {
+            sigBuilder.append("cmp|").append(it.id).append('|').append(it.filename).append('|').append(it.totalBytes).append('\n');
+        }
+        String nextSig = sigBuilder.toString();
+        if (!renderedDownloadsSignature.isEmpty() && nextSig.equals(renderedDownloadsSignature)
+                && activeDownloadHolders.size() == activeDlList.size()) {
+            for (var item : activeDlList) {
+                var holder = activeDownloadHolders.get(item.id);
+                if (holder != null) bindActiveDownloadProgress(holder, item);
+            }
+            return;
+        }
+
+        int savedScrollY = downloadsScroll != null ? downloadsScroll.getScrollY() : 0;
+        renderedDownloadsSignature = nextSig;
+        activeDownloadHolders.clear();
+        downloadsContainer.removeAllViews();
         if (!downloadable.isEmpty()) {
             var capSec = historyText(l("فيديوهات الصفحة الحالية القابلة للتحميل", "Current Page Downloadable Videos")
                     + " (" + downloadable.size() + ")", 13, 0xffe5b84b, true);
@@ -2894,13 +2949,6 @@ public final class CinemaBrowser {
                 downloadsContainer.addView(row, lp);
             }
         }
-        var all = downloadManager.listAll();
-        var activeDlList = new ArrayList<BrowserDownloadManager.DownloadItem>();
-        var completed = new ArrayList<BrowserDownloadManager.DownloadItem>();
-        for (var it : all) {
-            if (BrowserDownloadManager.STATUS_COMPLETED.equals(it.status)) completed.add(it);
-            else activeDlList.add(it);
-        }
         if (all.isEmpty() && downloadable.isEmpty()) {
             var empty = historyText(l("لا توجد تحميلات حتى الآن.\nاضغط على زر التحميل الذهبي (↓) أمام أي جودة أو بث داخل قائمة الفيديو للحفظ المباشر في Local Cinema/Download.",
                     "No downloads yet.\nTap the golden download button (↓) beside any stream quality in the video sheet to save directly into Local Cinema/Download."),
@@ -2921,6 +2969,36 @@ public final class CinemaBrowser {
             downloadsContainer.addView(sec);
             for (var item : completed) downloadsContainer.addView(buildDownloadRow(item, true));
         }
+        if (downloadsScroll != null && savedScrollY > 0) {
+            final int targetY = savedScrollY;
+            downloadsScroll.post(() -> {
+                if (downloadsScroll != null) downloadsScroll.scrollTo(0, targetY);
+            });
+        }
+    }
+
+    private void bindActiveDownloadProgress(ActiveDownloadRowHolder holder, BrowserDownloadManager.DownloadItem item) {
+        boolean indeterminate = item.totalBytes <= 0 && BrowserDownloadManager.STATUS_RUNNING.equals(item.status);
+        if (holder.bar().isIndeterminate() != indeterminate) {
+            holder.bar().setIndeterminate(indeterminate);
+        }
+        if (!indeterminate) {
+            holder.bar().setProgress(item.progressPercent());
+        }
+        String stateLabel = BrowserDownloadManager.STATUS_FAILED.equals(item.status)
+                ? l("فشل: ", "Failed: ") + item.error
+                : BrowserDownloadManager.STATUS_PAUSED.equals(item.status)
+                ? l("متوقف مؤقتاً", "Paused")
+                : (BrowserDownloadManager.formatBytes(item.speedBytesPerSec) + "/s");
+        String sizes = item.totalBytes > 0
+                ? item.progressPercent() + "% · " + BrowserDownloadManager.formatBytes(item.downloadedBytes)
+                + " / " + BrowserDownloadManager.formatBytes(item.totalBytes)
+                : BrowserDownloadManager.formatBytes(item.downloadedBytes);
+        String nextText = sizes + " · " + stateLabel;
+        if (!nextText.contentEquals(holder.meta().getText())) {
+            holder.meta().setText(nextText);
+        }
+        holder.meta().setTextColor(BrowserDownloadManager.STATUS_FAILED.equals(item.status) ? 0xffff8a8a : 0xffd0d4da);
     }
 
     private LinearLayout buildDownloadRow(BrowserDownloadManager.DownloadItem item, boolean completed) {
@@ -2976,26 +3054,17 @@ public final class CinemaBrowser {
         if (!completed) {
             var bar = new android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
             bar.setMax(100);
-            bar.setIndeterminate(item.totalBytes <= 0 && BrowserDownloadManager.STATUS_RUNNING.equals(item.status));
-            bar.setProgress(item.progressPercent());
             bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff5c518));
             var barLp = new LinearLayout.LayoutParams(-1, dp(5));
             barLp.topMargin = dp(6);
             barLp.bottomMargin = dp(4);
             card.addView(bar, barLp);
 
-            String stateLabel = BrowserDownloadManager.STATUS_FAILED.equals(item.status)
-                    ? l("فشل: ", "Failed: ") + item.error
-                    : BrowserDownloadManager.STATUS_PAUSED.equals(item.status)
-                    ? l("متوقف مؤقتاً", "Paused")
-                    : (BrowserDownloadManager.formatBytes(item.speedBytesPerSec) + "/s");
-            String sizes = item.totalBytes > 0
-                    ? item.progressPercent() + "% · " + BrowserDownloadManager.formatBytes(item.downloadedBytes)
-                    + " / " + BrowserDownloadManager.formatBytes(item.totalBytes)
-                    : BrowserDownloadManager.formatBytes(item.downloadedBytes);
-            var meta = historyText(sizes + " · " + stateLabel, 12,
-                    BrowserDownloadManager.STATUS_FAILED.equals(item.status) ? 0xffff8a8a : 0xffd0d4da, false);
+            var meta = historyText("", 12, 0xffd0d4da, false);
             card.addView(meta);
+            var holder = new ActiveDownloadRowHolder(bar, meta);
+            bindActiveDownloadProgress(holder, item);
+            activeDownloadHolders.put(item.id, holder);
         } else {
             var meta = historyText(l("مكتمل ✓ · ", "Completed ✓ · ")
                     + BrowserDownloadManager.formatBytes(Math.max(item.totalBytes, item.downloadedBytes)),

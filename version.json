@@ -1,127 +1,83 @@
 {
   "tv": {
-    "latestVersionCode": 22,
-    "latestVersionName": "1.0.2",
-    "versionCode": 22,
-    "versionName": "1.0.2",
-    "releaseDate": "2026-12-01",
-    "fileName": "LocalCinema-TV-v1.0.2.apk",
-    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-TV-v1.0.2.apk",
-    "sizeBytes": 50608335,
-    "sha256": "94a48d7babb7b6c500d3e1eb5d300f5599f3631e46b9dba2c2f4271ae3ab0b7d",
-    "changelog": "Local Cinema TV\n\nPassword entry from the phone. Enter passwords and text directly at the caret in Local Cinema TV dialogs. Other apps can receive keyboard input through the selected Remote Keys keyboard or, where available, Local ADB.\n\nHide the TV keyboard while typing. Gboard or the active TV keyboard hides when phone typing starts. The same field keeps focus and its caret, and the accessibility keyboard mode is restored at the end of the session.\n\nPixel-aligned mouse clicks and dragging. Clicks and drags follow the pointer position scaled to the display, including 4K TVs. The remote can tap keyboard keys and dialog controls through Local ADB or accessibility, with a local tap available in a focused Local Cinema window.\n\nLeft-to-right network fields. Server name or IP address, port, share path, username and password use left-to-right entry. Typing appends after the default `/`, the focused field stays selected through keyboard transitions, and mixed Arabic and Latin hints read in the intended order.\n\nShared Across TV & Phone\n\nFocus and pointer events over WebSocket. Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display.",
-    "changelogAr": "تطبيق التلفاز\n\nإدخال كلمة المرور من الهاتف. اكتب كلمات المرور والنصوص عند المؤشر داخل حوارات Local Cinema TV. تستقبل التطبيقات الخارجية الإدخال عبر لوحة Remote Keys عند اختيارها أو عبر Local ADB عند توفره.\n\nإخفاء كيبورد التلفاز أثناء الكتابة. تختفي Gboard أو لوحة المفاتيح النشطة عند بدء الكتابة من الهاتف. يحتفظ الحقل نفسه بالتركيز ومؤشر الكتابة، ويُستعاد وضع لوحة المفاتيح في خدمة الوصول عند انتهاء الجلسة.\n\nنقر وسحب عند موضع المؤشر. تستخدم النقرات والسحب إحداثيات المؤشر بعد معايرتها لأبعاد الشاشة، بما فيها شاشات 4K. يمكن النقر على مفاتيح الكيبورد وأزرار الحوارات عبر Local ADB أو خدمة الوصول، مع مسار نقر محلي داخل نافذة Local Cinema المركّزة.\n\nإدخال الحقول التقنية من اليسار إلى اليمين. تستخدم حقول الخادم أو IP والمنفذ والمسار واسم المستخدم وكلمة المرور اتجاه LTR. تبدأ الكتابة بعد `/` الافتراضية، ويحتفظ الحقل بتركيزه خلال فتح الكيبورد وإغلاقه، وتظهر التلميحات العربية المختلطة بالإنجليزية بالترتيب المقصود.\n\nالتحديثات المشتركة بين التلفاز والهاتف\n\nمزامنة التركيز والمؤشر عبر WebSocket. يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته.",
-    "releaseNotes": "### English\n\n#### Local Cinema TV\n\n- **Password entry from the phone**. Enter passwords and text directly at the caret in Local Cinema TV dialogs. Other apps can receive keyboard input through the selected Remote Keys keyboard or, where available, Local ADB.\n\n- **Hide the TV keyboard while typing**. Gboard or the active TV keyboard hides when phone typing starts. The same field keeps focus and its caret, and the accessibility keyboard mode is restored at the end of the session.\n\n- **Pixel-aligned mouse clicks and dragging**. Clicks and drags follow the pointer position scaled to the display, including 4K TVs. The remote can tap keyboard keys and dialog controls through Local ADB or accessibility, with a local tap available in a focused Local Cinema window.\n\n- **Left-to-right network fields**. Server name or IP address, port, share path, username and password use left-to-right entry. Typing appends after the default `/`, the focused field stays selected through keyboard transitions, and mixed Arabic and Latin hints read in the intended order.\n\n#### Shared Across TV & Phone\n\n- **Focus and pointer events over WebSocket**. Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>\n\n- **إدخال كلمة المرور من الهاتف**. اكتب كلمات المرور والنصوص عند المؤشر داخل حوارات Local Cinema TV. تستقبل التطبيقات الخارجية الإدخال عبر لوحة Remote Keys عند اختيارها أو عبر Local ADB عند توفره.\n\n- **إخفاء كيبورد التلفاز أثناء الكتابة**. تختفي Gboard أو لوحة المفاتيح النشطة عند بدء الكتابة من الهاتف. يحتفظ الحقل نفسه بالتركيز ومؤشر الكتابة، ويُستعاد وضع لوحة المفاتيح في خدمة الوصول عند انتهاء الجلسة.\n\n- **نقر وسحب عند موضع المؤشر**. تستخدم النقرات والسحب إحداثيات المؤشر بعد معايرتها لأبعاد الشاشة، بما فيها شاشات 4K. يمكن النقر على مفاتيح الكيبورد وأزرار الحوارات عبر Local ADB أو خدمة الوصول، مع مسار نقر محلي داخل نافذة Local Cinema المركّزة.\n\n- **إدخال الحقول التقنية من اليسار إلى اليمين**. تستخدم حقول الخادم أو IP والمنفذ والمسار واسم المستخدم وكلمة المرور اتجاه LTR. تبدأ الكتابة بعد `/` الافتراضية، ويحتفظ الحقل بتركيزه خلال فتح الكيبورد وإغلاقه، وتظهر التلميحات العربية المختلطة بالإنجليزية بالترتيب المقصود.\n\n#### التحديثات المشتركة بين التلفاز والهاتف\n\n- **مزامنة التركيز والمؤشر عبر WebSocket**. يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته.\n\n</div>",
+    "latestVersionCode": 23,
+    "latestVersionName": "1.0.3",
+    "versionCode": 23,
+    "versionName": "1.0.3",
+    "releaseDate": "2026-12-03",
+    "fileName": "LocalCinema-TV-v1.0.3.apk",
+    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.3/LocalCinema-TV-v1.0.3.apk",
+    "sizeBytes": 51573096,
+    "sha256": "523e05e639a28649cc696ae7dfbd26782779d1e80dd0d663e36666315744c99a",
+    "changelog": "Embedded multichannel audio. Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓.\n\nUnified Subtitles Hub. The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles.\n\nPlayback after standby. AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode.\n\nLive TV navigation and favorites. Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels.",
+    "changelogAr": "الصوت المدمج متعدد القنوات. يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي.\n\nمركز الترجمة الموحّد. تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين.\n\nاستعادة التشغيل بعد السكون. يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI.\n\nالتنقّل والمفضلة في البث المباشر. يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار.",
+    "releaseNotes": "### English\n\n#### Local Cinema TV\n\n- **Embedded multichannel audio**. Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓.\n\n- **Unified Subtitles Hub**. The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles.\n\n- **Playback after standby**. AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode.\n\n- **Live TV navigation and favorites**. Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>\n\n- **الصوت المدمج متعدد القنوات**. يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي.\n\n- **مركز الترجمة الموحّد**. تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين.\n\n- **استعادة التشغيل بعد السكون**. يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI.\n\n- **التنقّل والمفضلة في البث المباشر**. يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار.\n\n</div>",
     "noteSections": {
       "tv": {
         "en": [
           {
-            "title": "Password entry from the phone",
-            "description": "Enter passwords and text directly at the caret in Local Cinema TV dialogs. Other apps can receive keyboard input through the selected Remote Keys keyboard or, where available, Local ADB."
+            "title": "Embedded multichannel audio",
+            "description": "Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓."
           },
           {
-            "title": "Hide the TV keyboard while typing",
-            "description": "Gboard or the active TV keyboard hides when phone typing starts. The same field keeps focus and its caret, and the accessibility keyboard mode is restored at the end of the session."
+            "title": "Unified Subtitles Hub",
+            "description": "The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles."
           },
           {
-            "title": "Pixel-aligned mouse clicks and dragging",
-            "description": "Clicks and drags follow the pointer position scaled to the display, including 4K TVs. The remote can tap keyboard keys and dialog controls through Local ADB or accessibility, with a local tap available in a focused Local Cinema window."
+            "title": "Playback after standby",
+            "description": "AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode."
           },
           {
-            "title": "Left-to-right network fields",
-            "description": "Server name or IP address, port, share path, username and password use left-to-right entry. Typing appends after the default `/`, the focused field stays selected through keyboard transitions, and mixed Arabic and Latin hints read in the intended order."
+            "title": "Live TV navigation and favorites",
+            "description": "Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels."
           }
         ],
         "ar": [
           {
-            "title": "إدخال كلمة المرور من الهاتف",
-            "description": "اكتب كلمات المرور والنصوص عند المؤشر داخل حوارات Local Cinema TV. تستقبل التطبيقات الخارجية الإدخال عبر لوحة Remote Keys عند اختيارها أو عبر Local ADB عند توفره."
+            "title": "الصوت المدمج متعدد القنوات",
+            "description": "يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي."
           },
           {
-            "title": "إخفاء كيبورد التلفاز أثناء الكتابة",
-            "description": "تختفي Gboard أو لوحة المفاتيح النشطة عند بدء الكتابة من الهاتف. يحتفظ الحقل نفسه بالتركيز ومؤشر الكتابة، ويُستعاد وضع لوحة المفاتيح في خدمة الوصول عند انتهاء الجلسة."
+            "title": "مركز الترجمة الموحّد",
+            "description": "تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين."
           },
           {
-            "title": "نقر وسحب عند موضع المؤشر",
-            "description": "تستخدم النقرات والسحب إحداثيات المؤشر بعد معايرتها لأبعاد الشاشة، بما فيها شاشات 4K. يمكن النقر على مفاتيح الكيبورد وأزرار الحوارات عبر Local ADB أو خدمة الوصول، مع مسار نقر محلي داخل نافذة Local Cinema المركّزة."
+            "title": "استعادة التشغيل بعد السكون",
+            "description": "يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI."
           },
           {
-            "title": "إدخال الحقول التقنية من اليسار إلى اليمين",
-            "description": "تستخدم حقول الخادم أو IP والمنفذ والمسار واسم المستخدم وكلمة المرور اتجاه LTR. تبدأ الكتابة بعد `/` الافتراضية، ويحتفظ الحقل بتركيزه خلال فتح الكيبورد وإغلاقه، وتظهر التلميحات العربية المختلطة بالإنجليزية بالترتيب المقصود."
-          }
-        ]
-      },
-      "shared": {
-        "en": [
-          {
-            "title": "Focus and pointer events over WebSocket",
-            "description": "Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display."
-          }
-        ],
-        "ar": [
-          {
-            "title": "مزامنة التركيز والمؤشر عبر WebSocket",
-            "description": "يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته."
+            "title": "التنقّل والمفضلة في البث المباشر",
+            "description": "يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار."
           }
         ]
       }
     }
   },
   "phone": {
-    "latestVersionCode": 22,
-    "latestVersionName": "1.0.2",
-    "versionCode": 22,
-    "versionName": "1.0.2",
-    "releaseDate": "2026-12-01",
-    "fileName": "LocalCinema-Manager-Phone-v1.0.2.apk",
-    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-Manager-Phone-v1.0.2.apk",
-    "sizeBytes": 111599346,
-    "sha256": "39632b74b2a8242611aadf169a9b704eb025c6215e0e089f220d9dcd730aa78d",
-    "changelog": "Local Cinema Manager\n\nQuick entry that keeps existing TV text. Quick entry sends insertions and deletions at the caret. Suggestions and autocorrect are disabled, so existing TV text such as the leading `/` stays in place.\n\nClear and refocus quick entry. The quick-entry field uses left-to-right alignment. It clears when a different TV field gains focus, and the `×` button clears the phone field locally.\n\nCleaner keyboard and direct mouse controls. The floating remote covers background content while the phone keyboard is open. Both the floating and TV Hub touchpads send pointer clicks and drag events directly in mouse mode.\n\nShared Across TV & Phone\n\nFocus and pointer events over WebSocket. Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display.",
-    "changelogAr": "تطبيق الهاتف\n\nكتابة سريعة تحافظ على نص التلفاز. يرسل حقل الكتابة السريعة الإضافات والحذف عند المؤشر ويعطّل الاقتراحات والتصحيح التلقائي. يظل النص الموجود على التلفاز في مكانه، مثل `/` في بداية المسار.\n\nمسح الحقل ومزامنة التركيز. يستخدم حقل الكتابة السريعة اتجاه LTR ويُفرّغ تلقائياً عند انتقال التركيز إلى حقل آخر على التلفاز. يمسح زر `×` حقل الهاتف محلياً.\n\nواجهة كيبورد أوضح وتحكم مباشر بالماوس. تحجب واجهة الريموت العائم المحتوى الخلفي أثناء فتح كيبورد الهاتف. يرسل لوحا اللمس في الريموت العائم وTV Hub أحداث النقر والسحب مباشرة في وضع الماوس.\n\nالتحديثات المشتركة بين التلفاز والهاتف\n\nمزامنة التركيز والمؤشر عبر WebSocket. يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته.",
-    "releaseNotes": "### English\n\n#### Local Cinema Manager\n\n- **Quick entry that keeps existing TV text**. Quick entry sends insertions and deletions at the caret. Suggestions and autocorrect are disabled, so existing TV text such as the leading `/` stays in place.\n\n- **Clear and refocus quick entry**. The quick-entry field uses left-to-right alignment. It clears when a different TV field gains focus, and the `×` button clears the phone field locally.\n\n- **Cleaner keyboard and direct mouse controls**. The floating remote covers background content while the phone keyboard is open. Both the floating and TV Hub touchpads send pointer clicks and drag events directly in mouse mode.\n\n#### Shared Across TV & Phone\n\n- **Focus and pointer events over WebSocket**. Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق الهاتف <bdi>Local Cinema Manager</bdi>\n\n- **كتابة سريعة تحافظ على نص التلفاز**. يرسل حقل الكتابة السريعة الإضافات والحذف عند المؤشر ويعطّل الاقتراحات والتصحيح التلقائي. يظل النص الموجود على التلفاز في مكانه، مثل `/` في بداية المسار.\n\n- **مسح الحقل ومزامنة التركيز**. يستخدم حقل الكتابة السريعة اتجاه LTR ويُفرّغ تلقائياً عند انتقال التركيز إلى حقل آخر على التلفاز. يمسح زر `×` حقل الهاتف محلياً.\n\n- **واجهة كيبورد أوضح وتحكم مباشر بالماوس**. تحجب واجهة الريموت العائم المحتوى الخلفي أثناء فتح كيبورد الهاتف. يرسل لوحا اللمس في الريموت العائم وTV Hub أحداث النقر والسحب مباشرة في وضع الماوس.\n\n#### التحديثات المشتركة بين التلفاز والهاتف\n\n- **مزامنة التركيز والمؤشر عبر WebSocket**. يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته.\n\n</div>",
+    "latestVersionCode": 23,
+    "latestVersionName": "1.0.3",
+    "versionCode": 23,
+    "versionName": "1.0.3",
+    "releaseDate": "2026-12-03",
+    "fileName": "LocalCinema-Manager-Phone-v1.0.3.apk",
+    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.3/LocalCinema-Manager-Phone-v1.0.3.apk",
+    "sizeBytes": 111620610,
+    "sha256": "8e0ba367f974fe3d440ed5de7945d95d396deb684f451a32695cd268d3447a43",
+    "changelog": "Browser scrolling and direct links. The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need.",
+    "changelogAr": "تمرير المتصفح والروابط المباشرة. أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها.",
+    "releaseNotes": "### English\n\n#### Local Cinema Manager\n\n- **Browser scrolling and direct links**. The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق الهاتف <bdi>Local Cinema Manager</bdi>\n\n- **تمرير المتصفح والروابط المباشرة**. أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها.\n\n</div>",
     "noteSections": {
       "phone": {
         "en": [
           {
-            "title": "Quick entry that keeps existing TV text",
-            "description": "Quick entry sends insertions and deletions at the caret. Suggestions and autocorrect are disabled, so existing TV text such as the leading `/` stays in place."
-          },
-          {
-            "title": "Clear and refocus quick entry",
-            "description": "The quick-entry field uses left-to-right alignment. It clears when a different TV field gains focus, and the `×` button clears the phone field locally."
-          },
-          {
-            "title": "Cleaner keyboard and direct mouse controls",
-            "description": "The floating remote covers background content while the phone keyboard is open. Both the floating and TV Hub touchpads send pointer clicks and drag events directly in mouse mode."
+            "title": "Browser scrolling and direct links",
+            "description": "The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need."
           }
         ],
         "ar": [
           {
-            "title": "كتابة سريعة تحافظ على نص التلفاز",
-            "description": "يرسل حقل الكتابة السريعة الإضافات والحذف عند المؤشر ويعطّل الاقتراحات والتصحيح التلقائي. يظل النص الموجود على التلفاز في مكانه، مثل `/` في بداية المسار."
-          },
-          {
-            "title": "مسح الحقل ومزامنة التركيز",
-            "description": "يستخدم حقل الكتابة السريعة اتجاه LTR ويُفرّغ تلقائياً عند انتقال التركيز إلى حقل آخر على التلفاز. يمسح زر `×` حقل الهاتف محلياً."
-          },
-          {
-            "title": "واجهة كيبورد أوضح وتحكم مباشر بالماوس",
-            "description": "تحجب واجهة الريموت العائم المحتوى الخلفي أثناء فتح كيبورد الهاتف. يرسل لوحا اللمس في الريموت العائم وTV Hub أحداث النقر والسحب مباشرة في وضع الماوس."
-          }
-        ]
-      },
-      "shared": {
-        "en": [
-          {
-            "title": "Focus and pointer events over WebSocket",
-            "description": "Both apps sync the focused field type over WebSocket port `8765`. `FOCUS_FIELD_CHANGED` carries only the field type. The protocol also carries pointer clicks and drags for the TV to scale to its display."
-          }
-        ],
-        "ar": [
-          {
-            "title": "مزامنة التركيز والمؤشر عبر WebSocket",
-            "description": "يزامن التطبيقان نوع الحقل المركّز عبر منفذ WebSocket ‏`8765`. يحمل `FOCUS_FIELD_CHANGED` نوع الحقل فقط. ينقل البروتوكول أيضاً أحداث النقر والسحب ليعايرها التلفاز وفق أبعاد شاشته."
+            "title": "تمرير المتصفح والروابط المباشرة",
+            "description": "أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها."
           }
         ]
       }

@@ -46,6 +46,9 @@ final class CinemaBrowserMediaBridge {
     private com.google.android.material.bottomsheet.BottomSheetDialog videoSheetDialog;
     private LinearLayout videoSheetCards;
     private TextView videoSheetStatus;
+    private TextView videoSheetTitle;
+    private final java.util.Map<GeckoSession, java.util.Map<String, Long>> frameRevisions = new java.util.WeakHashMap<>();
+    private final java.util.Map<GeckoSession, Long> pageGenerations = new java.util.WeakHashMap<>();
     private TextView videoSheetSubSummary;
     private androidx.core.widget.NestedScrollView videoSheetScroll;
     private final java.util.List<SheetCardHolder> videoSheetHolders = new java.util.ArrayList<>();
@@ -137,7 +140,13 @@ final class CinemaBrowserMediaBridge {
                        String subtitleReferer, String subtitleOrigin, String subtitleUserAgent,
                        String subtitleCookie, String subtitleAuthorization,
                        long sizeBytes, String referer, String origin, String userAgent,
-                       String cookie, String authorization) {
+                       String cookie, String authorization, String visitorId, PhoneModuleBridges.MediaHeaders audioHeaders,
+                       String mime, String audioMime, String videoId) {
+        PhoneModuleBridges.BrowserStream stream() {
+            return new PhoneModuleBridges.BrowserStream(url, audioUrl, kind, height, live,
+                    new PhoneModuleBridges.MediaHeaders(referer, origin, userAgent, cookie, authorization, visitorId), audioHeaders);
+        }
+
         String quality() {
             if ("audio".equals(kind)) return "Audio Only";
             if (live) return height > 0 ? height + "p LIVE" : "LIVE";
@@ -300,11 +309,28 @@ final class CinemaBrowserMediaBridge {
         String u = option.url();
         if (u == null || !u.startsWith("http")) return false;
         String k = option.kind() == null ? "" : option.kind().toLowerCase(java.util.Locale.ROOT);
-        return !"dash".equals(k) && !"drm".equals(k) && !"embedded".equals(k);
+        if ("dash".equals(k) || "drm".equals(k) || "embedded".equals(k)) return false;
+        if (!"split".equals(k)) return true;
+        if (option.mime().startsWith("video/webm")) {
+            return option.audioMime().startsWith("audio/webm") && android.os.Build.VERSION.SDK_INT >= 29;
+        }
+        return !option.audioMime().startsWith("audio/webm");
+    }
+
+    private String effectiveSessionUrl(GeckoSession session) {
+        if (session == null) return "";
+        String spa = spaPageUrls.get(session);
+        if (spa != null && !spa.isBlank()) return spa;
+        return java.util.Objects.toString(host.locations.get(session), "");
+    }
+
+    boolean usesYoutubeTitle(GeckoSession session) {
+        return isYoutubeWatchUrl(effectiveSessionUrl(session));
     }
 
     void onTitleChanged(GeckoSession session, String title) {
-        String pageUrl = session != null ? java.util.Objects.toString(host.locations.get(session), "") : "";
+        if (usesYoutubeTitle(session)) return;
+        String pageUrl = effectiveSessionUrl(session);
         if (isCloakedWrapperUrl(pageUrl)) return;
         String cleaned = cleanVideoTitle(title);
         if (!cleaned.isBlank() && !topFrameTitledSessions.contains(session)) {
@@ -382,6 +408,19 @@ final class CinemaBrowserMediaBridge {
 
     void clearSessionDiscoveryState(GeckoSession target) {
         if (target == null) return;
+        pageGenerations.put(target, pageGenerations.getOrDefault(target, 0L) + 1L);
+        lastVerifiedSessionTitles.remove(target);
+        if (target == lastCastSession) {
+            lastCastSession = null;
+            lastCastCanonicalUrl = "";
+        }
+        validatedTracks.remove(target);
+        innerTube.remove(target);
+        streamNotices.remove(target);
+        int index = host.tabs.indexOf(target);
+        if (index >= 0 && usesYoutubeTitle(target)) host.titles.set(index, "");
+        spaPageUrls.remove(target);
+        frameRevisions.remove(target);
         frameSnapshots.remove(target);
         probedHlsCache.remove(target);
         videos.remove(target);
@@ -397,6 +436,7 @@ final class CinemaBrowserMediaBridge {
         audibleFrames.remove(target);
         sessionCleanTitles.remove(target);
         topFrameTitledSessions.remove(target);
+        if (target == host.active && isSheetShowing()) showScanStatus(target);
         String prefix = System.identityHashCode(target) + "|";
         synchronized (hlsProbeInFlight) {
             hlsProbeInFlight.removeIf(k -> k.startsWith(prefix));
@@ -411,6 +451,9 @@ final class CinemaBrowserMediaBridge {
 
     void removeSession(GeckoSession tab) {
         if (tab == null) return;
+        innerTube.remove(tab);
+        streamNotices.remove(tab);
+        spaPageUrls.remove(tab);
         videos.remove(tab);
         frameSnapshots.remove(tab);
         probedHlsCache.remove(tab);
@@ -444,10 +487,14 @@ final class CinemaBrowserMediaBridge {
         videoSheetDialog = null;
         videoSheetCards = null;
         videoSheetStatus = null;
+        videoSheetTitle = null;
         videoSheetSubSummary = null;
         videoSheetScroll = null;
         videoSheetHolders.clear();
         renderedSheetSignature = "";
+        innerTube.clear();
+        streamNotices.clear();
+        spaPageUrls.clear();
         videos.clear();
         frameSnapshots.clear();
         probedHlsCache.clear();
@@ -483,7 +530,14 @@ final class CinemaBrowserMediaBridge {
     void rescanActiveSession() {
         var target = host.active;
         if (target == null || target == host.homeTab) return;
-        clearSessionDiscoveryState(target);
+        var checked = validatedTracks.get(target);
+        if (checked != null) checked.values().removeIf(Boolean.FALSE::equals);
+        var tube = innerTube.get(target);
+        if (tube != null && tube.items == null && !tube.running) {
+            tube.attempts = 0;
+            tube.failedAt = 0L;
+            ensureInnerTube(target, tube.videoId, tube.visitorData);
+        }
         updateDiscovery();
         if (videoSheetDialog != null && videoSheetDialog.isShowing()) {
             renderVideoSheetCards(target);
@@ -528,6 +582,37 @@ final class CinemaBrowserMediaBridge {
                         if (trimmed.startsWith("{")) {
                             var obj = new org.json.JSONObject(trimmed);
                             String act = obj.optString("action", "");
+                            boolean top = obj.optBoolean("isTopFrame", false);
+                            String pageUrl = top ? obj.optString("pageUrl") : obj.optString("topPageUrl");
+                            String token = obj.optString("frameToken");
+                            long revision = obj.optLong("revision");
+                            var revisions = frameRevisions.computeIfAbsent(sender.session, ignored -> new java.util.HashMap<>());
+                            if (revision > 0 && revision < revisions.getOrDefault(token, 0L)) return;
+                            if ("pageChanged".equals(act) && top) {
+                                clearSessionDiscoveryState(sender.session);
+                                if (pageUrl.isEmpty() || pageUrl.equals(host.locations.get(sender.session))) {
+                                    spaPageUrls.remove(sender.session);
+                                } else {
+                                    spaPageUrls.put(sender.session, pageUrl);
+                                }
+                                var nextRevisions = new java.util.HashMap<String, Long>();
+                                if (revision > 0 && !token.isEmpty()) nextRevisions.put(token, revision);
+                                frameRevisions.put(sender.session, nextRevisions);
+                                int changedIndex = host.tabs.indexOf(sender.session);
+                                if (changedIndex >= 0 && isYoutubeWatchUrl(pageUrl)) host.titles.set(changedIndex, "");
+                                String changedVideoId = obj.optString("videoId", "");
+                                if (isYoutubeWatchUrl(pageUrl) && !changedVideoId.isBlank()) {
+                                    ensureInnerTube(sender.session, changedVideoId, obj.optString("visitorData", ""));
+                                }
+                                if (sender.session == host.active) {
+                                    updateDiscovery();
+                                    refreshVideoSheetIfShowing(sender.session);
+                                }
+                                return;
+                            }
+                            String current = effectiveSessionUrl(sender.session);
+                            if (!pageUrl.isEmpty() && !current.isEmpty() && !pageUrl.equals(current)) return;
+                            if (revision > 0) revisions.put(token, revision);
                             if ("openVideoSheet".equals(act)) {
                                 if (sender.session == host.active) showVideos();
                                 return;
@@ -545,6 +630,10 @@ final class CinemaBrowserMediaBridge {
                             if (frameAudible) audSet.add(frameKey);
                             else audSet.remove(frameKey);
 
+                            String itemVideoId = obj.optString("videoId", "");
+                            if (top && !itemVideoId.isBlank() && isYoutubeWatchUrl(pageUrl)) {
+                                ensureInnerTube(sender.session, itemVideoId, obj.optString("visitorData", ""));
+                            }
                             incoming = obj.optJSONArray("items");
                             if (incoming == null) incoming = new org.json.JSONArray();
                             incomingSubs = obj.optJSONArray("subtitles");
@@ -556,6 +645,10 @@ final class CinemaBrowserMediaBridge {
                             boolean hostCloaked = isCloakedWrapperUrl(topPageUrl)
                                     || (isTopFrame && isCloakedWrapperUrl(sender.url));
                             String metaTitle = cleanVideoTitle(obj.optString("metaTitle", ""));
+                            if (isTopFrame && usesYoutubeTitle(sender.session)) {
+                                host.titles.set(host.tabs.indexOf(sender.session), metaTitle);
+                                if (metaTitle.isBlank()) sessionCleanTitles.remove(sender.session);
+                            }
                             if (isTopFrame) {
                                 if (!metaTitle.isBlank() && !topCloaked && !hostCloaked) {
                                     sessionCleanTitles.put(sender.session, metaTitle);
@@ -575,7 +668,7 @@ final class CinemaBrowserMediaBridge {
                                         }
                                     }
                                 }
-                            } else if (!obj.optBoolean("adPlaying", false)
+                            } else if (!usesYoutubeTitle(sender.session) && !obj.optBoolean("adPlaying", false)
                                     && !metaTitle.isBlank()
                                     && (incoming.length() > 0 || frameAudible)) {
                                 String curClean = sessionCleanTitles.getOrDefault(sender.session, "");
@@ -602,7 +695,7 @@ final class CinemaBrowserMediaBridge {
                             tabFrames.remove(frameKey);
                         } else {
                             var bounded = new org.json.JSONArray();
-                            for (int i = 0; i < incoming.length() && i < 40; i++) {
+                            for (int i = 0; i < incoming.length() && i < 80; i++) {
                                 var item = incoming.optJSONObject(i);
                                 if (item == null) continue;
                                 bounded.put(item);
@@ -856,10 +949,403 @@ final class CinemaBrowserMediaBridge {
         return lang == null ? "" : lang.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
+    // ---- YouTube InnerTube extraction (no API key: ANDROID_VR -> IOS -> TVHTML5_SIMPLY_EMBEDDED_PLAYER) ----
+
+    private static final String INNERTUBE_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+    private static final String INNERTUBE_SW_DATA_URL = "https://www.youtube.com/sw.js_data";
+    private static final String INNERTUBE_ORIGIN = "https://www.youtube.com";
+    private static final String INNERTUBE_PAGE_USER_AGENT =
+            "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0";
+    private static final java.util.function.Predicate<String> GOOGLE_VIDEO_ONLY = candidate -> {
+        var uri = Uri.parse(candidate);
+        String hostName = uri.getHost();
+        return "https".equalsIgnoreCase(uri.getScheme()) && hostName != null
+                && (hostName.equals("googlevideo.com") || hostName.endsWith(".googlevideo.com"));
+    };
+
+    private record InnerTubeClient(String name, String version, String userAgent, String clientId) {}
+
+    private static final InnerTubeClient[] INNERTUBE_CLIENTS = {
+            new InnerTubeClient("ANDROID_VR", "1.71.26",
+                    "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    "28"),
+            new InnerTubeClient("IOS", "20.10.4",
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                    "5"),
+            new InnerTubeClient("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0",
+                    "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/7.0 TV Safari/537.36",
+                    "85")
+    };
+
+    private static final class InnerTubeState {
+        final String videoId;
+        final long generation;
+        String visitorData;
+        org.json.JSONArray items;
+        boolean running;
+        int attempts;
+        long failedAt;
+
+        InnerTubeState(String videoId, long generation, String visitorData) {
+            this.videoId = videoId;
+            this.generation = generation;
+            this.visitorData = visitorData;
+        }
+    }
+
+    private final java.util.Map<GeckoSession, InnerTubeState> innerTube = new java.util.WeakHashMap<>();
+    private final java.util.Map<GeckoSession, String> spaPageUrls = new java.util.WeakHashMap<>();
+    private final java.util.Map<GeckoSession, String> streamNotices = new java.util.WeakHashMap<>();
+    private final java.util.concurrent.ExecutorService innerTubeExecutor =
+            java.util.concurrent.Executors.newFixedThreadPool(2, task -> {
+                Thread thread = new Thread(task, "cinema-innertube");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    static boolean isYoutubeWatchUrl(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        Uri uri = Uri.parse(raw);
+        String hostName = uri.getHost();
+        if (hostName == null) return false;
+        if ("youtu.be".equals(hostName)) return true;
+        if (!hostName.equals("youtube.com") && !hostName.endsWith(".youtube.com")) return false;
+        var segments = uri.getPathSegments();
+        return !segments.isEmpty() && java.util.Set.of("watch", "embed", "shorts", "live").contains(segments.get(0));
+    }
+
+    /** True when the page script already reset this exact SPA route, so Gecko's later location event must not wipe it. */
+    boolean consumeSpaReset(GeckoSession session, String url) {
+        String known = spaPageUrls.remove(session);
+        return known != null && known.equals(url);
+    }
+
+    private boolean innerTubeRunning(GeckoSession session) {
+        var state = innerTube.get(session);
+        return state != null && state.running;
+    }
+
+    private void notifyStreamState(GeckoSession session, int count) {
+        if (session == null) return;
+        var state = innerTube.get(session);
+        if (state == null || state.videoId.isEmpty()) return;
+        String signature = state.videoId + "|" + (count > 0);
+        if (signature.equals(streamNotices.get(session))) return;
+        streamNotices.put(session, signature);
+        var ports = mediaPorts.get(session);
+        if (ports == null || ports.isEmpty()) return;
+        try {
+            var message = new org.json.JSONObject().put("action", "streamsState")
+                    .put("videoId", state.videoId).put("count", count);
+            for (var port : java.util.List.copyOf(ports)) port.postMessage(message);
+        } catch (org.json.JSONException ignored) {}
+    }
+
+    private void ensureInnerTube(GeckoSession session, String videoId, String visitorData) {
+        if (session == null || videoId == null || videoId.isBlank()) return;
+        long generation = pageGenerations.getOrDefault(session, 0L);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InnerTubeState existing = innerTube.get(session);
+        InnerTubeState state = existing != null && existing.videoId.equals(videoId) && existing.generation == generation
+                ? existing : null;
+        if (state != null) {
+            if (state.visitorData.isBlank() && visitorData != null) state.visitorData = visitorData;
+            if (state.running || state.items != null) return;
+            if (state.attempts >= 4 || now - state.failedAt < 20_000L) return;
+        } else {
+            state = new InnerTubeState(videoId, generation, visitorData == null ? "" : visitorData);
+            innerTube.put(session, state);
+        }
+        state.attempts++;
+        state.running = true;
+        final InnerTubeState active = state;
+        final String visitor = state.visitorData;
+        innerTubeExecutor.execute(() -> {
+            org.json.JSONArray result;
+            try {
+                result = extractInnerTubeFormats(videoId, visitor);
+            } catch (RuntimeException error) {
+                result = new org.json.JSONArray();
+            }
+            final org.json.JSONArray finished = result;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (innerTube.get(session) != active || !host.tabs.contains(session)) return;
+                active.running = false;
+                if (finished.length() == 0) {
+                    active.failedAt = android.os.SystemClock.elapsedRealtime();
+                    return;
+                }
+                active.items = finished;
+                rebuildSessionVideos(session);
+                if (session == host.active) {
+                    updateDiscovery();
+                    refreshVideoSheetIfShowing(session);
+                    if (host.downloadsDialog != null && host.downloadsDialog.isShowing()) host.renderDownloadsContainer();
+                }
+            });
+        });
+    }
+
+    private static String fetchVisitorData() {
+        try {
+            var headers = new java.util.LinkedHashMap<String, String>();
+            headers.put("User-Agent", INNERTUBE_PAGE_USER_AGENT);
+            headers.put("Accept-Language", "en-US,en;q=0.9");
+            String body = CinemaMediaHttpSession.requestText(INNERTUBE_SW_DATA_URL, "GET", headers, null, 10_000);
+            var match = java.util.regex.Pattern.compile("\"(Cg[A-Za-z0-9_%\\-]{10,})\"").matcher(body);
+            if (match.find()) return match.group(1);
+        } catch (java.io.IOException | RuntimeException ignored) {}
+        return "";
+    }
+
+    private static org.json.JSONArray extractInnerTubeFormats(String videoId, String pageVisitorData) {
+        String visitor = pageVisitorData == null ? "" : pageVisitorData;
+        if (visitor.isBlank()) visitor = fetchVisitorData();
+        var merged = new org.json.JSONArray();
+        for (var client : INNERTUBE_CLIENTS) {
+            try {
+                var items = requestInnerTubeClient(client, videoId, visitor);
+                if (items.length() == 0 || !hasPlayableInnerTubeTracks(items)) continue;
+                int videos = 0;
+                for (int i = 0; i < items.length(); i++) {
+                    merged.put(items.get(i));
+                    var item = items.optJSONObject(i);
+                    if (item != null && !"audio".equals(item.optString("format"))) videos++;
+                }
+                if (videos >= 2) break;
+            } catch (java.io.IOException | org.json.JSONException | RuntimeException ignored) {
+                // The next client (or the Gecko observations) can still supply streams.
+            }
+        }
+        return merged;
+    }
+
+    private static boolean hasPlayableInnerTubeTracks(org.json.JSONArray items) {
+        org.json.JSONObject firstVideo = null;
+        org.json.JSONObject standaloneAudio = null;
+        boolean hasHls = false;
+        for (int i = 0; i < items.length(); i++) {
+            var item = items.optJSONObject(i);
+            if (item == null) continue;
+            String fmt = item.optString("format");
+            if ("hls".equals(fmt)) {
+                hasHls = true;
+            } else if ("audio".equals(fmt)) {
+                if (standaloneAudio == null) standaloneAudio = item;
+            } else if (firstVideo == null) {
+                firstVideo = item;
+            }
+        }
+        if (firstVideo == null) {
+            if (standaloneAudio != null) {
+                String aUrl = standaloneAudio.optString("url");
+                var aHeaders = headersFromInnerTubeItem(standaloneAudio);
+                return new CinemaMediaHttpSession(aUrl, aHeaders).hasMediaBytes(aUrl, GOOGLE_VIDEO_ONLY);
+            }
+            return hasHls;
+        }
+        String videoUrl = firstVideo.optString("url");
+        var videoHeaders = headersFromInnerTubeItem(firstVideo);
+        if (!new CinemaMediaHttpSession(videoUrl, videoHeaders).hasMediaBytes(videoUrl, GOOGLE_VIDEO_ONLY)) {
+            return false;
+        }
+        String audioUrl = firstVideo.optString("audioUrl");
+        org.json.JSONObject audioHdrObj = firstVideo.optJSONObject("audioHeaders");
+        if (audioUrl.isBlank() && standaloneAudio != null) {
+            audioUrl = standaloneAudio.optString("url");
+            audioHdrObj = standaloneAudio;
+        }
+        if (!audioUrl.isBlank()) {
+            var audioHeaders = audioHdrObj != null ? headersFromInnerTubeItem(audioHdrObj) : videoHeaders;
+            if (!new CinemaMediaHttpSession(audioUrl, audioHeaders).hasMediaBytes(audioUrl, GOOGLE_VIDEO_ONLY)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static PhoneModuleBridges.MediaHeaders headersFromInnerTubeItem(org.json.JSONObject obj) {
+        return new PhoneModuleBridges.MediaHeaders(
+                obj.optString("referer"),
+                obj.optString("origin"),
+                obj.optString("userAgent"),
+                obj.optString("cookie"),
+                obj.optString("authorization"),
+                obj.optString("visitorId"));
+    }
+
+    private static org.json.JSONArray requestInnerTubeClient(InnerTubeClient client, String videoId, String visitor)
+            throws java.io.IOException, org.json.JSONException {
+        var clientContext = new org.json.JSONObject().put("clientName", client.name())
+                .put("clientVersion", client.version()).put("hl", "en").put("gl", "US");
+        var context = new org.json.JSONObject().put("client", clientContext);
+        if ("ANDROID_VR".equals(client.name())) {
+            clientContext.put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("osName", "Android")
+                    .put("osVersion", "12L").put("androidSdkVersion", 32);
+        } else if ("IOS".equals(client.name())) {
+            clientContext.put("deviceMake", "Apple").put("deviceModel", "iPhone16,2").put("osName", "iPhone")
+                    .put("osVersion", "18.3.2.22D82");
+        } else if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(client.name())) {
+            context.put("thirdParty", new org.json.JSONObject().put("embedUrl", "https://www.youtube.com/"));
+        }
+        if (!visitor.isBlank()) clientContext.put("visitorData", visitor);
+        var body = new org.json.JSONObject()
+                .put("context", context)
+                .put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
+                .put("playbackContext", new org.json.JSONObject().put("contentPlaybackContext",
+                        new org.json.JSONObject().put("html5Preference", "HTML5_PREF_WANTS")));
+        var headers = new java.util.LinkedHashMap<String, String>();
+        headers.put("Content-Type", "application/json");
+        headers.put("User-Agent", client.userAgent());
+        headers.put("Origin", INNERTUBE_ORIGIN);
+        if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(client.name())) {
+            headers.put("Referer", INNERTUBE_ORIGIN + "/");
+        }
+        headers.put("X-YouTube-Client-Name", client.clientId());
+        headers.put("X-YouTube-Client-Version", client.version());
+        headers.put("Accept-Language", "en-US,en;q=0.9");
+        if (!visitor.isBlank()) headers.put("X-Goog-Visitor-Id", visitor);
+        String text = CinemaMediaHttpSession.requestText(INNERTUBE_PLAYER_URL, "POST", headers, body.toString(), 15_000);
+        var response = new org.json.JSONObject(text);
+        var status = response.optJSONObject("playabilityStatus");
+        var details = response.optJSONObject("videoDetails");
+        var streaming = response.optJSONObject("streamingData");
+        if (status == null || !"OK".equals(status.optString("status")) || details == null
+                || !videoId.equals(details.optString("videoId")) || streaming == null
+                || streaming.has("drmFamilies") || streaming.has("licenseInfos")) {
+            return new org.json.JSONArray();
+        }
+        var respCtx = response.optJSONObject("responseContext");
+        String respVisitor = respCtx != null ? respCtx.optString("visitorData", "") : "";
+        String effectiveVisitor = !respVisitor.isBlank() ? respVisitor : visitor;
+        return buildInnerTubeItems(client, videoId, effectiveVisitor, details, streaming);
+    }
+
+    private static org.json.JSONObject innerTubeItem(InnerTubeClient client, String videoId, String visitor, String title)
+            throws org.json.JSONException {
+        boolean webOrigin = "TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(client.name());
+        return new org.json.JSONObject().put("source", "innertube").put("client", client.name())
+                .put("videoId", videoId).put("title", title).put("userAgent", client.userAgent())
+                .put("referer", webOrigin ? INNERTUBE_ORIGIN + "/" : "")
+                .put("origin", webOrigin ? INNERTUBE_ORIGIN : "")
+                .put("cookie", "").put("authorization", "")
+                .put("visitorId", visitor);
+    }
+
+    private static org.json.JSONObject innerTubeHeaders(InnerTubeClient client, String visitor)
+            throws org.json.JSONException {
+        boolean webOrigin = "TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(client.name());
+        return new org.json.JSONObject()
+                .put("referer", webOrigin ? INNERTUBE_ORIGIN + "/" : "")
+                .put("origin", webOrigin ? INNERTUBE_ORIGIN : "")
+                .put("userAgent", client.userAgent())
+                .put("cookie", "").put("authorization", "").put("visitorId", visitor);
+    }
+
+    private static org.json.JSONArray buildInnerTubeItems(InnerTubeClient client, String videoId, String visitor,
+                                                          org.json.JSONObject details, org.json.JSONObject streaming)
+            throws org.json.JSONException {
+        var out = new org.json.JSONArray();
+        String title = details.optString("title");
+        String manifest = streaming.optString("hlsManifestUrl");
+        if (details.optBoolean("isLive", false)) {
+            if (manifest.startsWith("https://")) {
+                out.put(innerTubeItem(client, videoId, visitor, title).put("url", manifest).put("id", "hls")
+                        .put("format", "hls").put("manifest", true).put("live", true));
+            }
+            return out;
+        }
+        org.json.JSONObject mp4Audio = null;
+        org.json.JSONObject webmAudio = null;
+        var videos = new java.util.ArrayList<org.json.JSONObject>();
+        var adaptive = streaming.optJSONArray("adaptiveFormats");
+        for (int i = 0; adaptive != null && i < adaptive.length(); i++) {
+            var format = adaptive.optJSONObject(i);
+            if (format == null || !format.optString("url").startsWith("https://")) continue;
+            String mime = format.optString("mimeType");
+            if (mime.startsWith("audio/")) {
+                var track = format.optJSONObject("audioTrack");
+                if (track != null && !track.optBoolean("audioIsDefault", true)) continue;
+                if (mime.startsWith("audio/mp4")) {
+                    if (mp4Audio == null || format.optLong("bitrate") > mp4Audio.optLong("bitrate")) mp4Audio = format;
+                } else if (mime.startsWith("audio/webm")) {
+                    if (webmAudio == null || format.optLong("bitrate") > webmAudio.optLong("bitrate")) webmAudio = format;
+                }
+            } else if (mime.startsWith("video/") && !mime.contains("av01")) {
+                videos.add(format);
+            }
+        }
+        // One video track per quality; H.264 in MP4 wins over VP9 in WebM when both exist.
+        var chosen = new java.util.LinkedHashMap<String, org.json.JSONObject>();
+        for (var format : videos) {
+            int width = format.optInt("width");
+            int height = format.optInt("height");
+            int shortSide = width > 0 && height > 0 ? Math.min(width, height) : height;
+            if (shortSide < 144) continue;
+            String key = shortSide + "|" + (format.optInt("fps") >= 50 ? "hfr" : "sdr");
+            var prior = chosen.get(key);
+            boolean mp4 = format.optString("mimeType").startsWith("video/mp4");
+            boolean priorMp4 = prior != null && prior.optString("mimeType").startsWith("video/mp4");
+            if (prior == null || (mp4 && !priorMp4)
+                    || (mp4 == priorMp4 && format.optLong("bitrate") > prior.optLong("bitrate"))) {
+                chosen.put(key, format);
+            }
+        }
+        var heights = new java.util.HashSet<String>();
+        for (var entry : chosen.entrySet()) {
+            var format = entry.getValue();
+            boolean mp4 = format.optString("mimeType").startsWith("video/mp4");
+            var audio = mp4 ? (mp4Audio != null ? mp4Audio : webmAudio) : (webmAudio != null ? webmAudio : mp4Audio);
+            if (audio == null) continue;
+            heights.add(entry.getKey());
+            long videoSize = format.optLong("contentLength");
+            long audioSize = audio.optLong("contentLength");
+            out.put(innerTubeItem(client, videoId, visitor, title)
+                    .put("url", format.getString("url")).put("id", "yt:" + format.optInt("itag"))
+                    .put("format", "split").put("width", format.optInt("width")).put("height", format.optInt("height"))
+                    .put("fps", format.optInt("fps")).put("bitrate", format.optInt("bitrate"))
+                    .put("mime", format.optString("mimeType"))
+                    .put("size", videoSize > 0 && audioSize > 0 ? videoSize + audioSize : 0)
+                    .put("audioUrl", audio.getString("url")).put("audioMime", audio.optString("mimeType"))
+                    .put("audioHeaders", innerTubeHeaders(client, visitor)));
+        }
+        var muxed = streaming.optJSONArray("formats");
+        for (int i = 0; muxed != null && i < muxed.length(); i++) {
+            var format = muxed.optJSONObject(i);
+            if (format == null || !format.optString("url").startsWith("https://")
+                    || !format.optString("mimeType").startsWith("video/")) continue;
+            int width = format.optInt("width");
+            int height = format.optInt("height");
+            int shortSide = width > 0 && height > 0 ? Math.min(width, height) : height;
+            if (shortSide < 144 || heights.contains(shortSide + "|" + (format.optInt("fps") >= 50 ? "hfr" : "sdr"))) continue;
+            out.put(innerTubeItem(client, videoId, visitor, title)
+                    .put("url", format.getString("url")).put("id", "yt:" + format.optInt("itag"))
+                    .put("format", "progressive").put("width", width).put("height", height)
+                    .put("fps", format.optInt("fps")).put("bitrate", format.optInt("bitrate"))
+                    .put("mime", format.optString("mimeType")).put("size", format.optLong("contentLength")));
+        }
+        var audioOnly = mp4Audio != null ? mp4Audio : webmAudio;
+        if (audioOnly != null) {
+            out.put(innerTubeItem(client, videoId, visitor, title)
+                    .put("url", audioOnly.getString("url")).put("id", "yt:" + audioOnly.optInt("itag"))
+                    .put("format", "audio").put("mime", audioOnly.optString("mimeType"))
+                    .put("bitrate", audioOnly.optInt("bitrate")).put("size", audioOnly.optLong("contentLength")));
+        }
+        return out;
+    }
+
     private void rebuildSessionVideos(GeckoSession session) {
         var tabFrames = frameSnapshots.get(session);
         var combined = new java.util.LinkedHashMap<String, org.json.JSONObject>();
         var probes = probedHlsCache.get(session);
+        var tubeState = innerTube.get(session);
+        if (tubeState != null && tubeState.items != null) {
+            for (int i = 0; i < tubeState.items.length() && combined.size() < 80; i++) {
+                var item = tubeState.items.optJSONObject(i);
+                if (item == null) continue;
+                combined.putIfAbsent("it:" + item.optString("client") + ":" + item.optString("id", item.optString("url")), item);
+            }
+        }
         if (tabFrames != null) {
             for (var frameArr : tabFrames.values()) {
                 for (int i = 0; i < frameArr.length() && combined.size() < 80; i++) {
@@ -887,7 +1373,8 @@ final class CinemaBrowserMediaBridge {
     private void probeHlsManifestIfNeeded(GeckoSession session, org.json.JSONObject baseItem) {
         String url = baseItem.optString("url", "");
         if (url.isBlank()) return;
-        String probeKey = System.identityHashCode(session) + "|" + url;
+        long generation = pageGenerations.getOrDefault(session, 0L);
+        String probeKey = System.identityHashCode(session) + "|" + generation + "|" + url;
         var existingProbes = probedHlsCache.get(session);
         if ((existingProbes != null && existingProbes.containsKey(url)) || !hlsProbeInFlight.add(probeKey)) {
             return;
@@ -901,7 +1388,9 @@ final class CinemaBrowserMediaBridge {
 
         hlsProbeExecutor.execute(() -> {
             try {
-                HlsProbeFetch fetch = fetchSmallManifestWithHeaders(url, referer, origin, userAgent, cookie, auth);
+                var headers = new PhoneModuleBridges.MediaHeaders(referer, origin, userAgent, cookie, auth);
+                var http = PhoneModuleBridges.mediaHttpSession(url, headers);
+                HlsProbeFetch fetch = fetchSmallManifest(http, url);
                 if (fetch == null || fetch.body == null) return;
                 String body = fetch.body.startsWith("\uFEFF") ? fetch.body.substring(1) : fetch.body;
                 if (!body.trim().startsWith("#EXTM3U")) return;
@@ -949,8 +1438,8 @@ final class CinemaBrowserMediaBridge {
                                     .put("referer", referer)
                                     .put("origin", origin)
                                     .put("userAgent", userAgent)
-                                    .put("cookie", cookie)
-                                    .put("authorization", auth);
+                                    .put("cookie", PhoneModuleBridges.sameMediaOrigin(url, absSub) ? cookie : "")
+                                    .put("authorization", PhoneModuleBridges.sameMediaOrigin(url, absSub) ? auth : "");
                             hlsSubArray.put(subObj);
                             int score = 10;
                             if (ln.toUpperCase(java.util.Locale.ROOT).contains("DEFAULT=YES")) score += 20;
@@ -971,7 +1460,7 @@ final class CinemaBrowserMediaBridge {
                         if (variantLine.isEmpty() || variantLine.startsWith("#")) continue;
                         try {
                             String childUrl = new java.net.URL(fetch.finalUrl, variantLine).toString();
-                            HlsProbeFetch childFetch = fetchSmallManifestWithHeaders(childUrl, referer, origin, userAgent, cookie, auth);
+                            HlsProbeFetch childFetch = fetchSmallManifest(http, childUrl);
                             if (childFetch != null && childFetch.body != null && childFetch.body.contains("#EXTM3U")) {
                                 String cb = childFetch.body;
                                 boolean childVod = cb.contains("#EXT-X-ENDLIST")
@@ -1007,8 +1496,9 @@ final class CinemaBrowserMediaBridge {
                     autoItem.put("subtitleReferer", referer);
                     autoItem.put("subtitleOrigin", origin);
                     autoItem.put("subtitleUserAgent", userAgent);
-                    autoItem.put("subtitleCookie", cookie);
-                    autoItem.put("subtitleAuthorization", auth);
+                    boolean sameOrigin = PhoneModuleBridges.sameMediaOrigin(url, bestSubUrl);
+                    autoItem.put("subtitleCookie", sameOrigin ? cookie : "");
+                    autoItem.put("subtitleAuthorization", sameOrigin ? auth : "");
                 }
                 result.put(autoItem);
 
@@ -1034,7 +1524,7 @@ final class CinemaBrowserMediaBridge {
 
                 final var foundSubs = hlsSubArray;
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    if (!host.tabs.contains(session)) return;
+                    if (!host.tabs.contains(session) || generation != pageGenerations.getOrDefault(session, 0L)) return;
                     probedHlsCache.computeIfAbsent(session, ignored -> new java.util.LinkedHashMap<>()).put(url, result);
                     if (foundSubs.length() > 0) {
                         probedHlsSubtitles.computeIfAbsent(session, ignored -> new java.util.LinkedHashMap<>()).put(url, foundSubs);
@@ -1059,52 +1549,26 @@ final class CinemaBrowserMediaBridge {
         });
     }
 
-    private static HlsProbeFetch fetchSmallManifestWithHeaders(String urlStr, String referer, String origin,
-                                                               String userAgent, String cookie, String auth) {
-        String current = urlStr;
-        for (int hop = 0; hop < 5; hop++) {
-            java.net.HttpURLConnection conn = null;
-            try {
-                java.net.URL u = new java.net.URL(current);
-                conn = (java.net.HttpURLConnection) u.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(4500);
-                conn.setReadTimeout(6000);
-                if (!referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-                if (!origin.isEmpty()) conn.setRequestProperty("Origin", origin);
-                if (!userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
-                if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                if (!auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
-                int code = conn.getResponseCode();
-                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                    String loc = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    if (loc == null || loc.isBlank()) return null;
-                    current = new java.net.URL(u, loc.trim()).toString();
-                    continue;
+    private static HlsProbeFetch fetchSmallManifest(PhoneModuleBridges.MediaHttpSession http, String urlStr) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            conn = http.open(urlStr, "GET", null, null, 6000, ignored -> true);
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
+            try (var in = conn.getInputStream()) {
+                var body = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int count;
+                while ((count = in.read(buf)) != -1) {
+                    if (body.size() + count > 262144) return null;
+                    body.write(buf, 0, count);
                 }
-                if (code < 200 || code >= 300) {
-                    conn.disconnect();
-                    return null;
-                }
-                try (var in = conn.getInputStream()) {
-                    var baos = new java.io.ByteArrayOutputStream();
-                    byte[] buf = new byte[4096];
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        if (baos.size() + n > 262144) break;
-                        baos.write(buf, 0, n);
-                    }
-                    java.net.URL resolvedUrl = conn.getURL();
-                    conn.disconnect();
-                    return new HlsProbeFetch(resolvedUrl, new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
-                }
-            } catch (Exception ignored) {
-                if (conn != null) conn.disconnect();
-                return null;
+                return new HlsProbeFetch(conn.getURL(), body.toString(java.nio.charset.StandardCharsets.UTF_8.name()));
             }
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
-        return null;
     }
 
     private static int normalizeResolutionHeight(int w, int h) {
@@ -1128,14 +1592,14 @@ final class CinemaBrowserMediaBridge {
         var m = java.util.regex.Pattern.compile("(?:[?&]|/)itag(?:=|/)(\\d+)").matcher(url);
         if (!m.find()) return 0;
         return switch (m.group(1)) {
-            case "313", "401", "315", "337", "266" -> 2160;
-            case "271", "400", "308", "336" -> 1440;
-            case "137", "248", "399", "299", "303", "335", "356" -> 1080;
-            case "136", "247", "398", "298", "302", "334", "22" -> 720;
-            case "135", "244", "397" -> 480;
-            case "134", "243", "396", "18" -> 360;
-            case "133", "242", "395" -> 240;
-            case "160", "278" -> 144;
+            case "313", "401", "315", "337", "266", "138", "571", "701", "702" -> 2160;
+            case "271", "400", "308", "336", "264", "700" -> 1440;
+            case "137", "248", "399", "299", "303", "335", "356", "699" -> 1080;
+            case "136", "247", "398", "298", "302", "334", "22", "698" -> 720;
+            case "135", "244", "397", "333", "697" -> 480;
+            case "134", "243", "396", "332", "18", "696" -> 360;
+            case "133", "242", "395", "331", "695" -> 240;
+            case "160", "278", "330", "394", "597", "598", "694" -> 144;
             default -> 0;
         };
     }
@@ -1183,55 +1647,24 @@ final class CinemaBrowserMediaBridge {
 
     private static long fetchContentLengthFast(String urlStr, String referer, String origin,
                                                String ua, String cookie, String auth) {
+        var headers = new PhoneModuleBridges.MediaHeaders(referer, origin, ua, cookie, auth);
+        var http = PhoneModuleBridges.mediaHttpSession(urlStr, headers);
         for (String method : new String[]{"HEAD", "GET"}) {
-            String current = urlStr;
-            for (int hop = 0; hop < 4; hop++) {
-                java.net.HttpURLConnection conn = null;
-                try {
-                    java.net.URL u = new java.net.URL(current);
-                    conn = (java.net.HttpURLConnection) u.openConnection();
-                    conn.setRequestMethod(method);
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(3500);
-                    conn.setReadTimeout(4500);
-                    if ("GET".equals(method)) conn.setRequestProperty("Range", "bytes=0-0");
-                    if (!referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-                    if (!origin.isEmpty()) conn.setRequestProperty("Origin", origin);
-                    if (!ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
-                    if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                    if (!auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
-                    int code = conn.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isBlank()) break;
-                        current = new java.net.URL(u, loc.trim()).toString();
-                        continue;
+            java.net.HttpURLConnection conn = null;
+            try {
+                String range = "GET".equals(method) ? "bytes=0-0" : null;
+                conn = http.open(urlStr, method, range, null, 4500, ignored -> true);
+                if (conn.getResponseCode() == 206) {
+                    String contentRange = conn.getHeaderField("Content-Range");
+                    if (contentRange != null && contentRange.lastIndexOf('/') >= 0) {
+                        return Long.parseLong(contentRange.substring(contentRange.lastIndexOf('/') + 1).trim());
                     }
-                    if (code == 206) {
-                        String cr = conn.getHeaderField("Content-Range");
-                        conn.disconnect();
-                        if (cr != null) {
-                            int slash = cr.lastIndexOf('/');
-                            if (slash > 0 && slash < cr.length() - 1) {
-                                String tot = cr.substring(slash + 1).trim();
-                                if (!"*".equals(tot)) return Long.parseLong(tot);
-                            }
-                        }
-                        break;
-                    }
-                    if (code >= 200 && code < 300) {
-                        long len = conn.getContentLengthLong();
-                        conn.disconnect();
-                        if (len > 0L) return len;
-                        break;
-                    }
-                    conn.disconnect();
-                    break;
-                } catch (Exception ignored) {
-                    if (conn != null) conn.disconnect();
-                    break;
+                } else if (conn.getResponseCode() == 200 && conn.getContentLengthLong() > 0L) {
+                    return conn.getContentLengthLong();
                 }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }
         return -1L;
@@ -1286,8 +1719,10 @@ final class CinemaBrowserMediaBridge {
                 if (!referer.isEmpty()) conn.setRequestProperty("Referer", referer);
                 if (!origin.isEmpty()) conn.setRequestProperty("Origin", origin);
                 if (!ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
-                if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                if (!auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
+                if (PhoneModuleBridges.sameMediaOrigin(urlStr, current)) {
+                    if (!cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                    if (!auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
+                }
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -1395,6 +1830,37 @@ final class CinemaBrowserMediaBridge {
         return name;
     }
 
+    private record TrackRequest(String url, PhoneModuleBridges.MediaHeaders headers) {}
+    private final java.util.Map<GeckoSession, java.util.Map<TrackRequest, Boolean>> validatedTracks =
+            new java.util.WeakHashMap<>();
+
+    private boolean verifiedTrack(GeckoSession tab, String url, PhoneModuleBridges.MediaHeaders headers) {
+        return Boolean.TRUE.equals(trackStatus(tab, url, headers));
+    }
+
+    /** TRUE = verified, FALSE = rejected, null = the two-byte check is still running. */
+    private Boolean trackStatus(GeckoSession tab, String url, PhoneModuleBridges.MediaHeaders headers) {
+        var cache = validatedTracks.computeIfAbsent(tab, ignored -> new java.util.HashMap<>());
+        var request = new TrackRequest(url, headers);
+        if (cache.containsKey(request)) return cache.get(request);
+        cache.put(request, null);
+        headProbeExecutor.execute(() -> {
+            // Stale or partial cookies can make a valid stream fail, so retry once without credentials.
+            boolean result = PhoneModuleBridges.mediaHttpSession(url, headers).hasMediaBytes(url, GOOGLE_VIDEO_ONLY)
+                    || PhoneModuleBridges.mediaHttpSession(url, headers.withoutCredentials()).hasMediaBytes(url, GOOGLE_VIDEO_ONLY);
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (validatedTracks.get(tab) != cache || !host.tabs.contains(tab)) return;
+                cache.put(request, result);
+                if (tab == host.active) {
+                    updateDiscovery();
+                    refreshVideoSheetIfShowing(tab);
+                    if (host.downloadsDialog != null && host.downloadsDialog.isShowing()) host.renderDownloadsContainer();
+                }
+            });
+        });
+        return null;
+    }
+
     java.util.List<VideoOption> videoOptions(GeckoSession tab) {
         var entries = videos.get(tab);
         if (entries == null) return java.util.List.of();
@@ -1402,6 +1868,8 @@ final class CinemaBrowserMediaBridge {
         var urls = new java.util.HashSet<String>();
         var dimensions = java.util.regex.Pattern.compile("(?i)(?:[0-9]{3,5}x([0-9]{3,4})|(?:^|[^a-z0-9])(2160|1440|1080|720|480|360|240)p(?![a-z0-9]))");
         var fallback = new java.util.ArrayList<VideoOption>();
+        var unverified = new java.util.ArrayList<VideoOption>();
+        boolean pendingGoogleVideo = false;
         for (int i = 0; i < entries.length(); i++) {
             var entry = entries.optJSONObject(i);
             if (entry == null) continue;
@@ -1417,14 +1885,13 @@ final class CinemaBrowserMediaBridge {
             int rawW = entry.optInt("width", 0);
             int rawH = entry.optInt("height", 0);
             int height = normalizeResolutionHeight(rawW, rawH);
-            int itagH = extractItagHeight(url);
-            if (itagH > 0) height = itagH;
-            String fullPath = java.util.Objects.toString(uri.getPath(), "");
-            var match = dimensions.matcher(filename);
-            if (!match.find()) match = dimensions.matcher(fullPath);
-            if (match.find() && !entry.optBoolean("masterQuality")) {
-                int urlH = Integer.parseInt(match.group(1) != null ? match.group(1) : match.group(2));
-                if (urlH > 0) height = normalizeResolutionHeight(0, urlH);
+            if (height == 0) height = extractItagHeight(url);
+            if (height == 0 && !entry.optBoolean("masterQuality")) {
+                var match = dimensions.matcher(java.util.Objects.toString(uri.getPath(), ""));
+                if (match.find()) {
+                    int urlH = Integer.parseInt(match.group(1) != null ? match.group(1) : match.group(2));
+                    height = normalizeResolutionHeight(0, urlH);
+                }
             }
             String kind = entry.optString("format");
             if ("embedded".equals(kind) || "drm".equals(kind)) continue;
@@ -1444,23 +1911,39 @@ final class CinemaBrowserMediaBridge {
             };
             String audioUrl = entry.optString("audioUrl");
             long sizeBytes = entry.optLong("size", 0L);
-            if (sizeBytes <= 0L) sizeBytes = extractClenSize(url);
             if (sizeBytes <= 0L) {
-                Long cached = headSizeCache.get(url);
-                if (cached != null && cached > 0L) sizeBytes = cached;
+                sizeBytes = Math.max(extractClenSize(url), headSizeCache.getOrDefault(url, 0L));
+                if (!audioUrl.isEmpty() && "split".equals(kind)) {
+                    long audioSize = Math.max(extractClenSize(audioUrl), headSizeCache.getOrDefault(audioUrl, 0L));
+                    sizeBytes = sizeBytes > 0 && audioSize > 0 ? sizeBytes + audioSize : 0L;
+                }
             }
-            if (sizeBytes > 0L && !audioUrl.isEmpty()) {
-                long aClen = extractClenSize(audioUrl);
-                if (aClen > 0L) sizeBytes += aClen;
-            }
-            String pageUrl = java.util.Objects.toString(host.locations.get(tab), "");
+            String pageUrl = effectiveSessionUrl(tab);
             String referer = entry.optString("referer");
-            if (referer.isBlank()) referer = pageUrl;
+            if (referer.isBlank() && !"innertube".equals(entry.optString("source"))) referer = pageUrl;
             String origin = entry.optString("origin");
-            if (origin.isBlank()) origin = deriveOriginFromReferer(referer);
+            if (origin.isBlank() && !entry.has("origin")) origin = deriveOriginFromReferer(referer);
             String ua = entry.optString("userAgent");
             String cookie = entry.optString("cookie");
             String auth = entry.optString("authorization");
+            var videoHeaders = new PhoneModuleBridges.MediaHeaders(referer, origin, ua, cookie, auth, entry.optString("visitorId"));
+            var suppliedAudio = entry.optJSONObject("audioHeaders");
+            var audioHeaders = suppliedAudio != null
+                    ? new PhoneModuleBridges.MediaHeaders(suppliedAudio.optString("referer"),
+                        suppliedAudio.optString("origin"), suppliedAudio.optString("userAgent"),
+                        suppliedAudio.optString("cookie"), suppliedAudio.optString("authorization"), suppliedAudio.optString("visitorId"))
+                    : PhoneModuleBridges.sameMediaOrigin(url, audioUrl) ? videoHeaders : videoHeaders.withoutCredentials();
+            boolean unverifiedTrack = false;
+            if ("/videoplayback".equals(uri.getPath()) && (uri.getHost().equals("googlevideo.com")
+                    || uri.getHost().endsWith(".googlevideo.com"))) {
+                Boolean videoState = trackStatus(tab, url, videoHeaders);
+                Boolean audioState = audioUrl.isBlank() ? Boolean.TRUE : trackStatus(tab, audioUrl, audioHeaders);
+                if (videoState == null || audioState == null) {
+                    pendingGoogleVideo = true;
+                    continue;
+                }
+                unverifiedTrack = !videoState || !audioState;
+            }
             String itemSubUrl = entry.optString("subtitleUrl");
             SubProbeMeta itemSubMeta = !itemSubUrl.isBlank() ? subProbeCache.get(itemSubUrl) : null;
             if (!itemSubUrl.isBlank() && (isStoryboardOrImageSubtitle(itemSubUrl, "", null)
@@ -1485,28 +1968,65 @@ final class CinemaBrowserMediaBridge {
                     entry.optString("subtitleReferer", referer),
                     entry.optString("subtitleOrigin", origin),
                     entry.optString("subtitleUserAgent", ua),
-                    entry.optString("subtitleCookie", cookie),
-                    entry.optString("subtitleAuthorization", auth),
+                    entry.optString("subtitleCookie", PhoneModuleBridges.sameMediaOrigin(url, itemSubUrl) ? cookie : ""),
+                    entry.optString("subtitleAuthorization", PhoneModuleBridges.sameMediaOrigin(url, itemSubUrl) ? auth : ""),
                     sizeBytes,
                     referer,
                     origin,
                     ua,
                     cookie,
-                    auth);
-            if (hls && filename.matches(".*(?:-v[0-9]+|-a[0-9]+).*")) fallback.add(option);
+                    auth,
+                    videoHeaders.visitorId(),
+                    audioHeaders,
+                    entry.optString("mime"),
+                    entry.optString("audioMime"), entry.optString("videoId"));
+            if (unverifiedTrack) unverified.add(option);
+            else if (hls && filename.matches(".*(?:-v[0-9]+|-a[0-9]+).*")) fallback.add(option);
             else options.add(option);
         }
         if (options.stream().noneMatch(option -> option.adaptive() || option.height() > 0)) options.addAll(fallback);
+        // Never pollute valid streams (verified or non-googlevideo) with HTTP 403 unverified tracks.
+        if (options.isEmpty() && !pendingGoogleVideo && !innerTubeRunning(tab) && !unverified.isEmpty()) {
+            options.addAll(unverified);
+        }
         boolean hasHlsMaster = options.stream().anyMatch(option -> "hls".equals(option.kind()) && option.adaptive());
         if (hasHlsMaster) options.removeIf(option -> "hls".equals(option.kind()) && !option.adaptive() && option.height() == 0);
+        int activePlayingHeight = options.stream()
+                .filter(o -> o.activeStream() && o.height() > 0 && !"audio".equals(o.kind()))
+                .mapToInt(VideoOption::height).findFirst().orElse(0);
+        if (activePlayingHeight > 0) {
+            for (int idx = 0; idx < options.size(); idx++) {
+                var o = options.get(idx);
+                if (!o.activeStream() && o.height() == activePlayingHeight && isPreferredInnerTubeStream(o.url())) {
+                    options.set(idx, new VideoOption(
+                            o.url(), o.title(), o.format(), o.height(), o.adaptive(), o.kind(), o.audioUrl(),
+                            o.bitrate(), o.fps(), o.live(), true,
+                            o.subtitleUrl(), o.subtitleMime(), o.subtitleLanguage(),
+                            o.subtitleReferer(), o.subtitleOrigin(), o.subtitleUserAgent(),
+                            o.subtitleCookie(), o.subtitleAuthorization(),
+                            o.sizeBytes(), o.referer(), o.origin(), o.userAgent(),
+                            o.cookie(), o.authorization(), o.visitorId(), o.audioHeaders(),
+                            o.mime(), o.audioMime(), o.videoId()));
+                }
+            }
+        }
         options.sort(java.util.Comparator.comparing(VideoOption::activeStream).reversed()
                 .thenComparing(VideoOption::adaptive)
                 .thenComparing(java.util.Comparator.comparingInt(VideoOption::height).reversed())
+                .thenComparingInt(option -> isPreferredInnerTubeStream(option.url()) ? 0 : 1)
+                .thenComparingInt(option -> option.mime().contains("avc1") ? 0
+                        : option.mime().contains("vp9") || option.mime().contains("vp09") ? 1 : 2)
                 .thenComparing(java.util.Comparator.comparingInt(VideoOption::bitrate).reversed()));
         var qualities = new java.util.HashSet<String>();
-        options.removeIf(option -> (option.height() > 0 || option.adaptive())
-                && !qualities.add(option.kind() + "|" + option.quality()));
+        options.removeIf(option -> (option.height() > 0 || option.adaptive() || "audio".equals(option.kind()))
+                && !qualities.add(option.kind() + "|" + option.quality() + "|" + option.mime().split(";", 2)[0]));
         return options;
+    }
+
+    private static boolean isPreferredInnerTubeStream(String url) {
+        if (url == null || !url.contains("googlevideo.com")) return false;
+        return url.contains("c=ANDROID_VR") || url.contains("c=IOS")
+                || url.contains("c=TVHTML5_SIMPLY_EMBEDDED_PLAYER");
     }
 
     static String cleanVideoTitle(String title) {
@@ -1590,8 +2110,9 @@ final class CinemaBrowserMediaBridge {
     void updateDiscovery() {
         if (host.videoList == null || host.tabsButton == null) return;
         int count = videoOptions(host.active).size() + torrentOptions(host.active).size();
-        host.videoList.setEnabled(count > 0);
+        host.videoList.setEnabled(host.active != null && host.active != host.homeTab);
         host.videoList.setText(count > 0 ? Integer.toString(count) : "");
+        notifyStreamState(host.active, count);
         host.stylePillIconButton(host.videoList, R.drawable.ic_cinema_cast_play, count > 0);
         if (count <= 0) {
             host.videoList.setIconTint(android.content.res.ColorStateList.valueOf(0xff6f727b));
@@ -1663,12 +2184,7 @@ final class CinemaBrowserMediaBridge {
         if (source == null) return;
         var options = videoOptions(source);
         var torrents = torrentOptions(source);
-        if (options.isEmpty() && torrents.isEmpty()) {
-            rescanActiveSession();
-            CinemaSnackBanner.show(host.context, host.l("جاري البحث عن روابط الفيديو والتورنت في الصفحة...",
-                    "Scanning page for video & magnet links..."));
-            return;
-        }
+        if (videoSheetDialog != null && videoSheetDialog.isShowing()) return;
         for (var option : options) {
             if (!"hls".equalsIgnoreCase(option.kind()) && !"dash".equalsIgnoreCase(option.kind())
                     && option.sizeBytes() <= 0L && option.url().startsWith("http")) {
@@ -1685,22 +2201,36 @@ final class CinemaBrowserMediaBridge {
             }
         }
         String title = resolveBestSessionTitle(source, options, torrents);
-        String hostName = Uri.parse(java.util.Objects.toString(host.locations.get(source), "")).getHost();
+        String hostName = Uri.parse(effectiveSessionUrl(source)).getHost();
         var dialog = new com.google.android.material.bottomsheet.BottomSheetDialog(host.context);
         videoSheetDialog = dialog;
         var panel = new LinearLayout(host.context);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(host.dp(16), host.dp(10), host.dp(16), host.dp(16));
+        panel.setPadding(host.dp(16), host.dp(6), host.dp(16), host.dp(16));
         var shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(0xff18181b);
+        shape.setColor(0xff171717);
         float radius = host.dp(24);
         shape.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         panel.setBackground(shape);
+        var gripArea = new android.widget.FrameLayout(host.context);
         var grip = new View(host.context);
         grip.setBackground(host.surface(0xff48484e, 3));
-        var gripLayout = new LinearLayout.LayoutParams(host.dp(38), host.dp(4));
+        gripArea.addView(grip, new android.widget.FrameLayout.LayoutParams(
+                host.dp(38), host.dp(4), android.view.Gravity.CENTER));
+        var gripLayout = new LinearLayout.LayoutParams(host.dp(64), host.dp(18));
         gripLayout.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        panel.addView(grip, gripLayout);
+        gripArea.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) {
+                dialog.getBehavior().setDraggable(true);
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.postDelayed(() -> {
+                    if (videoSheetDialog == dialog) dialog.getBehavior().setDraggable(false);
+                }, 180L);
+            }
+            return true;
+        });
+        panel.addView(gripArea, gripLayout);
 
         var header = new LinearLayout(host.context);
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1708,6 +2238,7 @@ final class CinemaBrowserMediaBridge {
         heading.setOrientation(LinearLayout.VERTICAL);
         var titleView = host.historyText(title, 18, 0xfffafafa, true);
         titleView.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        videoSheetTitle = titleView;
         heading.addView(titleView);
         if (hostName != null) heading.addView(host.historyText(hostName, 12, 0xffc5a566, false));
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1729,22 +2260,8 @@ final class CinemaBrowserMediaBridge {
         refreshBtn.setMinHeight(0);
         refreshBtn.setMinimumHeight(0);
         refreshBtn.setOnClickListener(v -> {
-            if (videoSheetStatus != null) {
-                videoSheetStatus.setVisibility(View.VISIBLE);
-                videoSheetStatus.setText(host.l("جارٍ إعادة فحص جودات البث بالصفحة...",
-                        "Rescanning active page for updated stream qualities..."));
-            }
+            showScanStatus(source);
             rescanActiveSession();
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                if (videoSheetDialog == dialog && dialog.isShowing()) {
-                    renderVideoSheetCards(source);
-                    if (videoSheetStatus != null) {
-                        int foundTotal = videoOptions(source).size() + torrentOptions(source).size();
-                        videoSheetStatus.setText(host.l("تم تحديث الروابط (" + foundTotal + ")",
-                                "Updated (" + foundTotal + " links)"));
-                    }
-                }
-            }, 900);
         });
         var refLp = new LinearLayout.LayoutParams(-2, host.dp(36));
         refLp.setMarginEnd(host.dp(4));
@@ -1772,7 +2289,9 @@ final class CinemaBrowserMediaBridge {
 
         var scroll = new androidx.core.widget.NestedScrollView(host.context);
         videoSheetScroll = scroll;
-        scroll.setNestedScrollingEnabled(true);
+        scroll.setNestedScrollingEnabled(false);
+        scroll.setSmoothScrollingEnabled(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         scroll.setFillViewport(false);
         var cards = new LinearLayout(host.context);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -1781,15 +2300,16 @@ final class CinemaBrowserMediaBridge {
         renderedSheetSignature = "";
         scroll.addView(cards);
         scroll.setOnTouchListener((v, ev) -> {
-            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
             dialog.getBehavior().setDraggable(false);
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
             return false;
         });
         header.setOnTouchListener((v, ev) -> {
-            dialog.getBehavior().setDraggable(videoSheetScroll == null || !videoSheetScroll.canScrollVertically(-1));
+            dialog.getBehavior().setDraggable(false);
             return false;
         });
         panel.setOnTouchListener((v, ev) -> {
+            dialog.getBehavior().setDraggable(false);
             if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
             return false;
         });
@@ -1802,6 +2322,7 @@ final class CinemaBrowserMediaBridge {
                 videoSheetDialog = null;
                 videoSheetCards = null;
                 videoSheetStatus = null;
+                videoSheetTitle = null;
                 videoSheetSubSummary = null;
                 videoSheetScroll = null;
                 videoSheetHolders.clear();
@@ -1812,10 +2333,36 @@ final class CinemaBrowserMediaBridge {
         renderVideoSheetCards(source);
         dialog.setContentView(panel);
         dialog.show();
+        if (options.isEmpty() && torrents.isEmpty()) {
+            showScanStatus(source);
+            rescanActiveSession();
+        }
         if (panel.getParent() instanceof View parent) parent.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         dialog.getBehavior().setSkipCollapsed(true);
         dialog.getBehavior().setDraggable(false);
         dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+    }
+
+    private void showScanStatus(GeckoSession source) {
+        if (videoSheetStatus == null) return;
+        var status = videoSheetStatus;
+        long generation = pageGenerations.getOrDefault(source, 0L);
+        status.setVisibility(View.VISIBLE);
+        status.setText(host.l("جارٍ استخراج الجودات…", "Finding available qualities…"));
+        final int[] waits = {0};
+        status.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (status == videoSheetStatus && generation == pageGenerations.getOrDefault(source, 0L)
+                        && source == host.active && videoOptions(source).isEmpty() && torrentOptions(source).isEmpty()) {
+                    if (innerTubeRunning(source) && ++waits[0] < 4) {
+                        status.postDelayed(this, 4000L);
+                        return;
+                    }
+                    status.setText(host.l("شغّل الفيديو أو اضغط تحديث للبحث مجدداً",
+                            "Play the video or tap Refresh to search again"));
+                }
+            }
+        }, 5000L);
     }
 
     private void updateSubtitleSummaryView(GeckoSession source, java.util.List<VideoOption> options) {
@@ -1858,6 +2405,17 @@ final class CinemaBrowserMediaBridge {
         var detectedSubs = sessionSubtitles.getOrDefault(source, java.util.List.of());
         String title = resolveBestSessionTitle(source, options, torrents);
 
+        if (videoSheetTitle != null) videoSheetTitle.setText(title);
+        if ((!options.isEmpty() || !torrents.isEmpty()) && videoSheetStatus != null) videoSheetStatus.setVisibility(View.GONE);
+        if (videoSheetScroll != null && videoSheetScroll.getLayoutParams() != null) {
+            int desiredH = Math.min(host.dp(Math.max(3, options.size() + torrents.size()) * 92),
+                    (int) (host.context.getResources().getDisplayMetrics().heightPixels * 0.62f));
+            var sLp = videoSheetScroll.getLayoutParams();
+            if (sLp.height != desiredH) {
+                sLp.height = desiredH;
+                videoSheetScroll.setLayoutParams(sLp);
+            }
+        }
         StringBuilder sigBuilder = new StringBuilder();
         for (var o : options) {
             boolean hasDl = isOptionDownloadable(o);
@@ -2153,10 +2711,11 @@ final class CinemaBrowserMediaBridge {
     private String resolveBestSessionTitle(GeckoSession source,
                                            java.util.List<VideoOption> options,
                                            java.util.List<TorrentGrabOption> torrents) {
-        String pageUrl = source != null ? java.util.Objects.toString(host.locations.get(source), "") : "";
+        String pageUrl = effectiveSessionUrl(source);
         boolean cloakedHost = isCloakedWrapperUrl(pageUrl);
         String cleanDomTitle = sessionCleanTitles.getOrDefault(source, "");
         if (!cleanDomTitle.isBlank()) return cleanDomTitle;
+        if (usesYoutubeTitle(source)) return host.l("فيديو YouTube", "YouTube video");
         for (var opt : options) {
             String t = cleanVideoTitle(opt.title());
             if (!t.isBlank()) return t;
@@ -2225,6 +2784,18 @@ final class CinemaBrowserMediaBridge {
         dispatchBrowserCast(session, activeMain, resolvedTitle, detectedSubs);
     }
 
+    private PhoneModuleBridges.BrowserStream fallbackStream(GeckoSession source, VideoOption primary) {
+        if (!usesYoutubeTitle(source)) return null;
+        String mediaId = Uri.parse(primary.url()).getQueryParameter("id");
+        if (primary.videoId().isBlank() && (mediaId == null || mediaId.isBlank())) return null;
+        return videoOptions(source).stream().filter(other -> !other.url().equals(primary.url())
+                && "progressive".equals(other.kind()) && other.audioUrl().isBlank()
+                && other.height() > 0 && other.height() <= 720
+                && ((!primary.videoId().isBlank() && primary.videoId().equals(other.videoId()))
+                    || (mediaId != null && !mediaId.isBlank() && mediaId.equals(Uri.parse(other.url()).getQueryParameter("id")))))
+                .max(java.util.Comparator.comparingInt(VideoOption::height)).map(VideoOption::stream).orElse(null);
+    }
+
     private void dispatchBrowserCast(GeckoSession source, VideoOption option,
                                      String title, java.util.List<SubtitleOption> detectedSubs) {
         lastCastSession = source;
@@ -2256,19 +2827,10 @@ final class CinemaBrowserMediaBridge {
                         .put("authorization", subOpt.authorization()));
             } catch (org.json.JSONException ignored) {}
         }
-        String effectiveOrigin = option.origin().isBlank() ? deriveOriginFromReferer(option.referer()) : option.origin();
         PhoneModuleBridges.tvHub().castBrowserMedia(host.context, new PhoneModuleBridges.BrowserCastPayload(
-                option.url(),
-                option.audioUrl(),
-                option.kind(),
+                option.stream(),
+                fallbackStream(source, option),
                 title,
-                "hls".equals(option.kind()) ? option.height() : 0,
-                option.live(),
-                option.referer(),
-                effectiveOrigin,
-                option.userAgent(),
-                option.cookie(),
-                option.authorization(),
                 pSub != null ? pSub.url() : "",
                 pSub != null ? pSub.mime() : "",
                 pSub != null ? pSub.language() : "",

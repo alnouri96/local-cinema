@@ -162,6 +162,16 @@ public class SurfaceController {
             mSurfaceView.getHolder().addCallback(callback);
     }
     
+    public void clearSurfaceCallbacks(SurfaceHolder.Callback callback) {
+        if (mSurfaceView != null) mSurfaceView.getHolder().removeCallback(callback);
+        if (mEffectView != null) mEffectView.setSurfaceTextureListener(null);
+    }
+
+    public SurfaceHolder validSurfaceHolder() {
+        if (mSurfaceView == null || mView != mSurfaceView || !mSurfaceView.getHolder().getSurface().isValid()) return null;
+        return mSurfaceView.getHolder();
+    }
+
     public boolean supportOpenGLVideoEffect() {
         if (log.isDebugEnabled()) log.debug("supportOpenGLVideoEffect: {}", (mEffectView == mView) && (VideoEffect.openGLRequested(mEffectType)));
         return (mEffectView == mView) && (VideoEffect.openGLRequested(mEffectType));

@@ -286,11 +286,12 @@ public final class CinemaSubtitleAppearancePanel {
         // 1. Live Bilingual WYSIWYG Preview Box
         LinearLayout previewFrame = new LinearLayout(a);
         previewFrame.setOrientation(LinearLayout.VERTICAL);
-        previewFrame.setGravity(Gravity.CENTER);
+        previewFrame.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         previewFrame.setBackground(rounded(0xff0d0e11, dp(a, 10), 0xff3b3629));
         previewFrame.setPadding(dp(a, compact ? 11 : 14), dp(a, compact ? 7 : 10),
-                dp(a, compact ? 11 : 14), dp(a, compact ? 7 : 10));
-        LinearLayout.LayoutParams frameLp = new LinearLayout.LayoutParams(-1, -2);
+                dp(a, compact ? 11 : 14), 0);
+        int previewHeight = dp(a, compact ? 102 : 116);
+        LinearLayout.LayoutParams frameLp = new LinearLayout.LayoutParams(-1, previewHeight);
         frameLp.bottomMargin = dp(a, compact ? 7 : 10);
 
         LinearLayout previewPill = new LinearLayout(a);
@@ -650,8 +651,8 @@ public final class CinemaSubtitleAppearancePanel {
         refreshUi[0] = () -> {
             var primary = editingSecondary[0] ? primaryState[0] : current.get();
             var secondary = editingSecondary[0] ? current.get() : UnifiedSubtitleConfig.appearance(a, true);
-            renderPreview(a, previewAr, primary);
-            renderPreview(a, previewEn, secondary);
+            renderPreview(a, previewAr, primary, previewHeight);
+            renderPreview(a, previewEn, secondary, previewHeight);
             int primaryIndex = UnifiedSubtitleConfig.dualSubPosition(a) == 2 ? 0 : 1;
             if (previewPill.indexOfChild(previewAr) != primaryIndex) {
                 previewPill.removeView(previewAr);
@@ -740,13 +741,13 @@ public final class CinemaSubtitleAppearancePanel {
     }
 
     private static void renderPreview(Activity a, SubtitleTextView view,
-                                      UnifiedSubtitleConfig.Appearance style) {
+                                      UnifiedSubtitleConfig.Appearance style, int previewHeight) {
         view.setTextSize(Math.max(12f, Math.min(24f, 12f + (style.size() - 18) * 0.21f)));
         view.setTextColor(style.color());
         view.setSubtitleBackground(style.opaqueBg(), style.bgOpacity());
         view.setOutline(style.outline(), style.outlineColor());
         var lp = (LinearLayout.LayoutParams) view.getLayoutParams();
-        lp.bottomMargin = dp(a, 3 + (style.vpos() - 16) / 16);
+        lp.bottomMargin = SubtitleTextView.bottomInsetPx(a, previewHeight, style.vpos());
         view.setLayoutParams(lp);
     }
 
