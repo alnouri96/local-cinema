@@ -4,10 +4,10 @@
   <a href="https://github.com/alnouri96/local-cinema/releases/latest">
     <img src="https://img.shields.io/github/v/release/alnouri96/local-cinema?style=for-the-badge&label=Latest_Release&color=E5A93B&labelColor=171717&logo=github&logoColor=FFFFFF" alt="Latest Release" />
   </a>
-  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-TV-v1.0.2.apk">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-TV-v1.0.4.apk">
     <img src="https://img.shields.io/badge/Android_TV-Download_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema TV APK" />
   </a>
-  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-Manager-Phone-v1.0.2.apk">
+  <a href="https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-Manager-Phone-v1.0.4.apk">
     <img src="https://img.shields.io/badge/Android_Phone-Manager_APK-E5A93B?style=for-the-badge&logo=android&logoColor=FFFFFF&labelColor=171717" alt="Download Local Cinema Manager Phone APK" />
   </a>
   <a href="https://meedx.pages.dev/downloads">
@@ -23,16 +23,16 @@ Both apps are **open source and 100% free**.
 
 [Source code / الكود المصدري](https://github.com/alnouri96/local-cinema) · [Third-party licenses / تراخيص الجهات الخارجية](docs/THIRD_PARTY.md)
 
-**Current stable release / الإصدار المستقر** · `v1.0.2` (`versionCode = 22`)
+**Current stable release / الإصدار المستقر** · `v1.0.4` (`versionCode = 24`)
 
 [Downloads Center](https://meedx.pages.dev/downloads) · [Setup and add-ons](https://meedx.pages.dev/apps/local-cinema) · [Bilingual changelog / سجل التغييرات](CHANGELOG.md)
 
 | Android APK | SHA-256 |
 | --- | --- |
-| [LocalCinema-TV-v1.0.2.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-TV-v1.0.2.apk) | `94a48d7babb7b6c500d3e1eb5d300f5599f3631e46b9dba2c2f4271ae3ab0b7d` |
-| [LocalCinema-Manager-Phone-v1.0.2.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/LocalCinema-Manager-Phone-v1.0.2.apk) | `39632b74b2a8242611aadf169a9b704eb025c6215e0e089f220d9dcd730aa78d` |
+| [LocalCinema-TV-v1.0.4.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-TV-v1.0.4.apk) | `a92ed3d4c48eb093e2dff51c326854b17c1bd67728ac510f5b053de1c7d11b65` |
+| [LocalCinema-Manager-Phone-v1.0.4.apk](https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-Manager-Phone-v1.0.4.apk) | `532dde2acfdf39db04a68ae3bf177ceb9b1d4f7fd079fc2f92304b3f95fdcfbd` |
 
-[Checksum file / ملف البصمات](https://github.com/alnouri96/local-cinema/releases/download/v1.0.2/checksums.txt)
+[Checksum file / ملف البصمات](https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/checksums.txt)
 
 ## Features / الميزات
 
@@ -60,4 +60,4 @@ Start with [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md). Use the [release
 
 ## Website and releases
 
-The MEEDX WEB checkout tracks the [public site repository](https://github.com/alnouri96/meedx). It serves the download links, setup guide, and OTA feed. Build the Android packages here. Use the website checkout's `docs/RELEASE.md` for the public release and Cloudflare Pages steps.
+The MEEDX WEB checkout tracks the private site repository `alnouri96/meedx`. It serves the download links, setup guide, and OTA feed. Build the Android packages here. Use the website checkout's `docs/RELEASE.md` for the public release and Cloudflare Pages steps.

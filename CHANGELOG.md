@@ -18,6 +18,10 @@
 
 - **Coordinated release**. Local Cinema Manager moves to 1.0.4 (24) alongside the TV release. The only change to the phone app is its version.
 
+#### Shared across TV and Phone
+
+- **Signed downloads**. The public release includes signed TV (ARMv7) and Manager (ARM64) APKs and a SHA-256 checksum for each download.
+
 <div dir="rtl" align="right">
 
 ### العربية
@@ -35,6 +39,10 @@
 #### تطبيق المدير <bdi>Local Cinema Manager</bdi>
 
 - **توحيد رقم الإصدار**. يحمل مدير Local Cinema الإصدار 1.0.4 (24) بالتزامن مع تطبيق التلفاز. يقتصر التغيير في تطبيق الهاتف على رقم الإصدار.
+
+#### المشترك بين التلفاز والهاتف
+
+- **التنزيلات الموقّعة**. يتضمن الإصدار العام حزمتَي APK موقّعتين للتلفاز (ARMv7) والهاتف (ARM64)، مع بصمة SHA-256 مستقلة لكل تنزيل.
 
 </div>
 
