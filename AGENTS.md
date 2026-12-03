@@ -6,7 +6,7 @@ Local Cinema TV uses `com.meedx.localcinema.tv` (`Video/`). Local Cinema Manager
 
 - **Official Repository & Releases:** `alnouri96/local-cinema` (default branch: `main`).
 - **Official OTA Feed:** `https://meedx.pages.dev/api/v2/version.json` (allowlist strictly limited to `github.com/alnouri96/local-cinema` and `meedx.pages.dev`).
-- **Published Latest:** `v1.0.3` (`versionCode = 23`, 2026-12-03).
+- **Published Latest:** `v1.0.4` (`versionCode = 24`, 2026-12-03).
 - Active work and status: see [HANDOFF.md](HANDOFF.md). Build and release procedure: see [docs/RELEASE.md](docs/RELEASE.md).
 - Stable release history lives in [CHANGELOG.md](CHANGELOG.md). Earlier notes remain in [CHANGELOG-CINEMA.md](CHANGELOG-CINEMA.md). The current checksums live in `releases/<tag>/checksums.txt`.
 

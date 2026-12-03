@@ -7,10 +7,10 @@ Start with [AGENTS.md](AGENTS.md) and [docs/RELEASE.md](docs/RELEASE.md).
 ## Published status
 
 - **Official Repository:** `alnouri96/local-cinema` (branch `main`)
-- **Published Latest:** [`v1.0.3`](https://github.com/alnouri96/local-cinema/releases/tag/v1.0.3) (`versionCode = 23`, 2026-12-03).
+- **Published Latest:** [`v1.0.4`](https://github.com/alnouri96/local-cinema/releases/tag/v1.0.4) (`versionCode = 24`, 2026-12-03).
 - **Official OTA Feed:** https://meedx.pages.dev/api/v2/version.json
 - **Website Downloads Center:** https://meedx.pages.dev/downloads (Downloader code `3213660`)
-- **Release Checksum Record:** [`releases/v1.0.3/checksums.txt`](releases/v1.0.3/checksums.txt)
+- **Release Checksum Record:** [`releases/v1.0.4/checksums.txt`](releases/v1.0.4/checksums.txt)
 
 ## Permanent UI & Settings Architecture Rules
 
@@ -28,8 +28,3 @@ Start with [AGENTS.md](AGENTS.md) and [docs/RELEASE.md](docs/RELEASE.md).
 - **Pause and timeouts.** Show the media title and timeline on pause and hide them immediately on play. In-player Preferences owns two independent, persistent, live D-pad sliders with minus, plus and a centered value. Both use one-second steps from 1 to 30 and default to 3 seconds. Only the pause slider adds “طوال فترة الإيقاف” / “While paused” at its right endpoint.
 
 ## Active Unreleased Patch
-
-- **Approved for publication.** TV and Manager v1.0.4 (24) built sequentially. The official release staging checks passed for package IDs, ABIs, signing certificate continuity and both APK credential audits. The staged TV APK also passed its independent audit.
-- **Signed distribution files.** See [checksums.txt](releases/v1.0.4/checksums.txt) for `LocalCinema-TV-v1.0.4.apk` and `LocalCinema-Manager-Phone-v1.0.4.apk`.
-- **TV installation reference.** `releases/_local/v1.0.4-translucent-gold-20261203-201910/LocalCinema-TV-1.0.4-test.apk`, SHA-256 `5f8ce2648c34ff8bb414c1935f4b0d93af2484474ebee67c8cff2084e55f3370`. All 2,222 uncompressed entries match the final TV package.
-- **Next step.** Publish the approved Git tag and bilingual GitHub Release, verify uploaded asset digests, then close this checkpoint.

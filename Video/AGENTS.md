@@ -101,9 +101,11 @@ Base Java path: `Video/src/main/java/com/archos/mediacenter/video/`.
 - **Subtitle backgrounds and loading.** Draw one rounded pill per non-empty laid-out line with the configured opacity and a transparent gap, including wrapped Arabic and English text. Center the loading label beneath a gold `#FBBF24` ring on a silver `#26E4E4E7` track.
 - **Pause and timeouts.** Show the media title and timeline on pause and hide them immediately on play. In-player Preferences owns two independent, persistent, live D-pad sliders with minus, plus and a centered value. Both use one-second steps from 1 to 30 and default to 3 seconds. Only the pause slider adds “طوال فترة الإيقاف” / “While paused” at its right endpoint.
 
-## Active Unreleased Patch
+## Published release
 
-- TV 1.0.4 (24) includes foreground gold focus, shared glass screens and dialogs, centered loading, per-line caption pills, bottom-anchored playback HUDs and deferred Subtitle Center setup. Keep the D-pad edge guard, 192 MiB Media3 buffer, silent SMB saves and both 1–30 s timers. The developer installed the local TV candidate and approved release. Both signed APKs passed staging. GitHub publication is pending. See [HANDOFF.md](../HANDOFF.md).
+- [Local Cinema TV v1.0.4 (24)](https://github.com/alnouri96/local-cinema/releases/tag/v1.0.4) is published. The signed ARMv7 distribution hash is recorded in [checksums.txt](../releases/v1.0.4/checksums.txt).
+
+## Active Unreleased Patch
 
 ## Build & TV guardrails
 
