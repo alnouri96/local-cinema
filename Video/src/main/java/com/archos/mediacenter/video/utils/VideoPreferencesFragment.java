@@ -13,6 +13,7 @@
 // limitations under the License.
 package com.archos.mediacenter.video.utils;
 
+import com.archos.mediacenter.video.leanback.cinema.CinemaPreferenceCards;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.graphics.Insets;
@@ -37,6 +38,11 @@ public class VideoPreferencesFragment extends PreferenceFragmentCompat {
     private VideoPreferencesCommon mPreferencesCommon = new VideoPreferencesCommon(this);
 
     @Override
+    protected androidx.recyclerview.widget.RecyclerView.Adapter onCreateAdapter(androidx.preference.PreferenceScreen screen) {
+        return new CinemaPreferenceCards(screen);
+    }
+
+    @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         mPreferencesCommon.onCreatePreferences(savedInstanceState, rootKey);
     }
@@ -44,7 +50,8 @@ public class VideoPreferencesFragment extends PreferenceFragmentCompat {
     @Override
     public void onViewCreated(View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        com.archos.mediacenter.video.leanback.cinema.CinemaUi.stylePreferenceScreen(view, getListView());
+        CinemaPreferenceCards.watchFocus(view);
+        CinemaPreferenceCards.styleScreen(view, getListView());
         // Adjust padding for edge-to-edge
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             view.setOnApplyWindowInsetsListener((v, insets) -> {

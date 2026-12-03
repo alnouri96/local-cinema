@@ -28,6 +28,8 @@ import android.util.Log;
 import android.util.SparseArray;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.FrameLayout;
+import com.archos.mediacenter.video.ui.loading.SkeletonShimmerDrawable;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
@@ -80,6 +82,8 @@ public class AllMoviesGridFragment extends MyVerticalGridFragment implements Loa
     public static final String SHOW_WATCHED_KEY = AllMoviesGridFragment.class.getName() + "_SHOW_WATCHED";
 
     private CursorObjectAdapter mMoviesAdapter;
+    private View loadingPosters;
+    private boolean waitingForMovies;
     private DisplayMode mDisplayMode;
     private SharedPreferences mPrefs;
     private Overlay mOverlay;
@@ -188,6 +192,19 @@ public class AllMoviesGridFragment extends MyVerticalGridFragment implements Loa
     @Override
     public void onViewCreated(View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        if (mDisplayMode == DisplayMode.GRID) {
+            FrameLayout dock = view.findViewById(R.id.browse_grid_dock);
+            View grid = dock.getChildAt(0);
+            int width = getResources().getDimensionPixelSize(R.dimen.poster_width);
+            int height = getResources().getDimensionPixelSize(R.dimen.poster_height);
+            int heightDp = Math.round(height / getResources().getDisplayMetrics().density);
+            loadingPosters = SkeletonShimmerDrawable.grid(view.getContext(),
+                    () -> getGridPresenter().getNumberOfColumns(), heightDp, width / (float) height, 12, 0);
+            loadingPosters.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(), grid.getPaddingRight(), grid.getPaddingBottom());
+            dock.addView(loadingPosters, new FrameLayout.LayoutParams((FrameLayout.LayoutParams) grid.getLayoutParams()));
+            loadingPosters.setVisibility(waitingForMovies ? View.VISIBLE : View.GONE);
+        }
 
         // Add private mode indicator overlay
         PrivateModeUIHelper.addPrivateModeIndicator(getActivity(), view);
@@ -312,6 +329,7 @@ public class AllMoviesGridFragment extends MyVerticalGridFragment implements Loa
 
     @Override
     public void onDestroyView() {
+        loadingPosters = null;
         mOverlay.destroy();
         // Unregister theme change listener
         if (mThemeChangeListener != null) {
@@ -336,6 +354,8 @@ public class AllMoviesGridFragment extends MyVerticalGridFragment implements Loa
     @Override
     public Loader<Cursor> onCreateLoader(int id, Bundle args) {
         if (id == 0) {
+            waitingForMovies = mMoviesAdapter.size() == 0;
+            if (loadingPosters != null) loadingPosters.setVisibility(waitingForMovies ? View.VISIBLE : View.GONE);
             if (args == null) {
                 if (mSeparateAnimeFromShowMovie)
                     return new FilmsLoader(getActivity(), true, VideoLoader.GRIDVIDEO_THROTTLE, VideoLoader.GRIDVIDEO_THROTTLE_DELAY);
@@ -353,6 +373,8 @@ public class AllMoviesGridFragment extends MyVerticalGridFragment implements Loa
     public void onLoadFinished(Loader<Cursor> cursorLoader, Cursor cursor) {
         if (getActivity() == null) return;
         if (cursorLoader.getId()==0) {
+            waitingForMovies = false;
+            if (loadingPosters != null) loadingPosters.setVisibility(View.GONE);
             mMoviesAdapter.swapCursor(cursor);
             setEmptyViewVisiblity(cursor.getCount()<1);
 

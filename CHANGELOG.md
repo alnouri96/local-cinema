@@ -1,5 +1,43 @@
 # Local Cinema Changelog / سجل تغييرات Local Cinema
 
+## v1.0.4 (`versionCode = 24`, 2026-12-03)
+
+### English
+
+#### Local Cinema TV
+
+- **Gold focus and glass surfaces**. Settings, Network & Library Sources, Add-ons, Live TV and player dialogs share dark translucent glass (#B80E0E12), gold headings and silver accents. A rotating 2 dp gold border appears in front of the focused icon or poster. Remote Back dismisses selection sheets.
+
+- **Subtitle Center**. The center opens at 80% of the viewport width and 83% of its height, 14 dp from the top. Track setup runs after the first frame. Translucent cards include a single live timing shortcut. Each visible text line has its own rounded background, including wrapped captions.
+
+- **Playback controls and remote navigation**. Media3 and AVOS center six actions at the bottom. Overlapping subtitles rise to leave a 10 dp gap, then return to their saved position. Preferences offers independent 1–30 second timers for the controls and pause HUD, plus a “While paused” option. Holding the D-pad at the home row edge keeps focus on the row until a fresh press opens the rail.
+
+- **Playback and network subtitles**. Media3 uses a 192 MiB target buffer. Read-only SMB shares use a silent subtitle fallback and a per-share write cooldown. A gold loading ring has its status centered beneath it.
+
+#### Local Cinema Manager
+
+- **Coordinated release**. Local Cinema Manager moves to 1.0.4 (24) alongside the TV release. The only change to the phone app is its version.
+
+<div dir="rtl" align="right">
+
+### العربية
+
+#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>
+
+- **إطار التركيز والزجاج الشفاف**. تستخدم الإعدادات والشبكة ومصادر المكتبة والإضافات والبث المباشر وحوارات المشغّل زجاجاً داكناً شفافاً (#B80E0E12) بعناوين ذهبية ولمسات فضية. يدور إطار ذهبي بسماكة 2dp أمام الأيقونة أو الملصق المحدّد. يُغلق زر الرجوع في الريموت قوائم الاختيار.
+
+- **مركز الترجمة**. يفتح المركز بعرض 80% وارتفاع 83% من مساحة العرض وعلى بُعد 14dp من الأعلى. يبدأ تجهيز المسارات بعد الإطار الأول. تتضمن البطاقات الشفافة اختصاراً موحّداً لضبط توقيت الترجمة أثناء المشاهدة. لكل سطر نصّي خلفية مستديرة مستقلة، حتى عند التفاف النص.
+
+- **شريط المشغّل والتنقّل بالريموت**. تتمركز ستة أزرار أسفل المشغّل في Media3 وAVOS. ترتفع الترجمة المتداخلة لتترك مسافة 10dp فوق الشريط ثم تعود إلى موضعها المحفوظ. تضم «تفضيلات» مؤقّتَين مستقلّين من 1 إلى 30 ثانية لشريط التحكّم وشريط الإيقاف المؤقت، مع خيار «طوال فترة الإيقاف». عند حافة صفّ الرئيسية، تُفتح القائمة الجانبية بضغطة جديدة.
+
+- **التشغيل والترجمة عبر الشبكة**. يستخدم Media3 مخزناً مؤقتاً مستهدفاً بحجم 192 MiB. تنتقل ترجمة مشاركات SMB المخصّصة للقراءة فقط إلى الحفظ البديل بصمت، مع مهلة مستقلة لإعادة محاولة الكتابة لكل مشاركة. تتوسط رسالة التحميل أسفل الحلقة الذهبية.
+
+#### تطبيق المدير <bdi>Local Cinema Manager</bdi>
+
+- **توحيد رقم الإصدار**. يحمل مدير Local Cinema الإصدار 1.0.4 (24) بالتزامن مع تطبيق التلفاز. يقتصر التغيير في تطبيق الهاتف على رقم الإصدار.
+
+</div>
+
 ## v1.0.3 (`versionCode = 23`, 2026-12-03)
 
 ### English

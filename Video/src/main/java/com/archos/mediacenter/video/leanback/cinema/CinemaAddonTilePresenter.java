@@ -46,24 +46,14 @@ final class CinemaAddonTilePresenter {
                                       ExecutorService io, Handler main, int edgeHint, boolean moving, Runnable open) {
         Context context = tile.getContext();
         var brand = addon == null ? null : StremioAddons.builtIn(addon);
-        int accent = brand != null ? brand.accent() : addon == null ? 0xff3b2d1b
-                : Color.HSVToColor(new float[]{Math.floorMod(addon.id.hashCode(), 360), .42f, .28f});
-        int radius = CinemaUi.dp(context, 16);
-        var surface = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{accent, CinemaTokens.CANVAS});
-        surface.setCornerRadius(radius);
-        surface.setStroke(CinemaUi.dp(context, moving ? 2 : 1), moving ? CinemaTokens.GOLD : 0xff4c4235);
-        tile.setBackground(surface);
+        tile.setBackground(TvSettingsRow.focusBackground(context, 16));
         tile.setClipToOutline(true);
         tile.setFocusable(true);
         tile.setClickable(true);
         tile.setLongClickable(true);
         tile.setOnClickListener(v -> { if (open != null) open.run(); });
 
-        var focusRing = CinemaUi.rounded(Color.TRANSPARENT, radius, 0);
-        focusRing.setStroke(CinemaUi.dp(context, 3), CinemaTokens.GOLD);
         tile.setOnFocusChangeListener((v, focused) -> {
-            v.setForeground(focused ? focusRing : null);
             float scale = focused ? 1.05f : 1f;
             v.animate().scaleX(scale).scaleY(scale)
                     .setDuration(CinemaUi.motion(context) ? CinemaTokens.FOCUS_MS : 0).start();

@@ -4,8 +4,6 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,7 +14,6 @@ import android.widget.ScrollView;
 import android.widget.RadioButton;
 import android.widget.TextView;
 import android.widget.SeekBar;
-import android.widget.Switch;
 
 import com.archos.mediacenter.video.R;
 
@@ -28,7 +25,7 @@ final class CinemaArtSettingsSheet {
     static final String SHIFT = "shift", SLEEP = "sleep", CLOCK = "clock";
 
     private static final int GOLD = 0xffe5a93b;
-    private static final int ROW = 0xff252423;
+    private static final int ROW = CinemaSettingsStyle.CARD;
 
     static void show(Activity activity, SharedPreferences settings, Runnable choose, Runnable restoreDefault, Runnable update) {
         var rows = column(activity);
@@ -37,7 +34,7 @@ final class CinemaArtSettingsSheet {
         rows.setClipChildren(false);
         rows.setClipToPadding(false);
         var scroll = scrollable(activity, rows);
-        var sheet = CinemaUi.dialog(activity).setTitle(R.string.cinema_art_settings).setView(scroll)
+        var sheet = CinemaUi.settingsDialog(activity).setTitle(R.string.cinema_art_settings).setView(scroll)
                 .setPositiveButton(android.R.string.ok, null).create();
 
         section(rows, R.string.cinema_art_appearance);
@@ -47,7 +44,7 @@ final class CinemaArtSettingsSheet {
         pick.setText(R.string.cinema_art_choose_images);
         pick.setTextColor(Color.WHITE);
         decorate(pick);
-        CinemaUi.icon(pick, R.drawable.cinema_folder);
+        CinemaSettingsStyle.badge(pick, R.drawable.ic_ui_folder_open, CinemaSettingsStyle.SKY);
         addRow(rows, pick);
         pick.setOnClickListener(v -> {
             sheet.dismiss();
@@ -61,7 +58,7 @@ final class CinemaArtSettingsSheet {
             defaults.setText(R.string.cinema_art_default_gallery);
             defaults.setTextColor(Color.WHITE);
             decorate(defaults);
-            CinemaUi.icon(defaults, R.drawable.cinema_ambient_frame);
+            CinemaSettingsStyle.badge(defaults, R.drawable.ic_ui_gallery_horizontal_end, CinemaSettingsStyle.CORAL);
             addRow(rows, defaults);
             defaults.setOnClickListener(v -> {
                 sheet.dismiss();
@@ -116,8 +113,8 @@ final class CinemaArtSettingsSheet {
     private static ScrollView scrollable(android.content.Context context, LinearLayout rows) {
         var scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
         scroll.addView(rows, new ScrollView.LayoutParams(-1, -2));
         return scroll;
     }
@@ -140,15 +137,8 @@ final class CinemaArtSettingsSheet {
 
     private static void decorate(View control) {
         var context = control.getContext();
-        int radius = CinemaUi.dp(context, 12);
-        var states = new StateListDrawable();
-        states.addState(new int[]{-android.R.attr.state_enabled}, CinemaUi.rounded(0xff202020, radius, 0xff303030));
-        GradientDrawable focus = CinemaUi.rounded(0xff342b1e, radius, 0);
-        focus.setStroke(CinemaUi.dp(context, 2), GOLD);
-        states.addState(new int[]{android.R.attr.state_focused}, focus);
-        states.addState(new int[]{}, CinemaUi.rounded(ROW, radius, 0xff3a3631));
-        control.setBackground(states);
-        control.setMinimumHeight(CinemaUi.dp(context, 48));
+        control.setBackground(TvSettingsRow.focusBackground(context));
+        control.setMinimumHeight(CinemaUi.dp(context, 54));
         int gutter = CinemaUi.dp(context, 14);
         control.setPaddingRelative(gutter, 0, gutter, 0);
         control.setFocusable(true);
@@ -158,12 +148,13 @@ final class CinemaArtSettingsSheet {
                                   int min, int max, int step, int fallback, boolean showDefault, Runnable update) {
         var context = rows.getContext();
         var group = column(context);
-        group.setBackground(CinemaUi.rounded(ROW, CinemaUi.dp(context, 12), 0xff3a3631));
+        group.setBackground(CinemaUi.rounded(ROW, CinemaUi.dp(context, 12), CinemaSettingsStyle.EDGE));
         var header = new LinearLayout(context);
         int gutter = CinemaUi.dp(context, 14);
         header.setPaddingRelative(gutter, CinemaUi.dp(context, 9), gutter, 0);
         var title = CinemaUi.text(context, 15, true);
         title.setText(label);
+        CinemaUi.icon(title, FRAME_SIZE.equals(key) ? R.drawable.ic_ui_scaling : R.drawable.ic_ui_sun);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         var current = CinemaUi.text(context, 14, true);
         current.setTextColor(GOLD);
@@ -219,6 +210,13 @@ final class CinemaArtSettingsSheet {
         decorate(control);
         var title = CinemaUi.text(context, 15, true);
         title.setText(label);
+        int icon = switch (key) {
+            case FRAME -> R.drawable.ic_ui_frame;
+            case TONE -> R.drawable.ic_ui_palette;
+            case INTERVAL -> R.drawable.ic_ui_timer;
+            default -> R.drawable.ic_ui_power;
+        };
+        CinemaUi.icon(title, icon);
         control.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         var current = CinemaUi.text(context, 14, false);
         current.setTextColor(0xffded2bc);
@@ -236,7 +234,7 @@ final class CinemaArtSettingsSheet {
             var options = column(context);
             int inset = CinemaUi.dp(context, 12);
             options.setPaddingRelative(inset, 0, inset, inset);
-            var menu = CinemaUi.dialog(context).setTitle(label).setView(scrollable(context, options))
+            var menu = CinemaUi.settingsDialog(context).setTitle(label).setView(scrollable(context, options))
                     .setNegativeButton(android.R.string.cancel, null).create();
             int selected = settings.getInt(key, fallback);
             for (int i = 0; i < choices.length; i++) {
@@ -269,9 +267,8 @@ final class CinemaArtSettingsSheet {
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         button.setPaddingRelative(CinemaUi.dp(parent.getContext(), 14), 0,
                 CinemaUi.dp(parent.getContext(), 14), 0);
-        CinemaUi.focusable(button);
-        button.setOnFocusChangeListener((view, focused) -> button.setTextColor(
-                focused ? CinemaTokens.ON_FOCUS : CinemaTokens.TEXT));
+        button.setFocusable(true);
+        button.setBackground(TvSettingsRow.focusBackground(parent.getContext()));
         button.setTextColor(CinemaTokens.TEXT);
         var size = new LinearLayout.LayoutParams(-1, CinemaUi.dp(parent.getContext(), 48));
         size.bottomMargin = CinemaUi.dp(parent.getContext(), 6);
@@ -285,7 +282,8 @@ final class CinemaArtSettingsSheet {
         String title = context.getString(label);
         String[] choices = context.getResources().getStringArray(values);
         var button = addButton(rows, title + " · " + choices[settings.getInt(key, fallback)]);
-        button.setOnClickListener(v -> CinemaUi.dialog(context).setTitle(label)
+        CinemaUi.icon(button, AmbientYoutubeSettingsDialog.QUALITY.equals(key) ? R.drawable.ic_ui_monitor : R.drawable.ic_ui_monitor_play);
+        button.setOnClickListener(v -> CinemaUi.settingsDialog(context).setTitle(label)
                 .setSingleChoiceItems(choices, settings.getInt(key, fallback), (dialog, index) -> {
                     settings.edit().putInt(key, index).apply();
                     button.setText(title + " · " + choices[index]);
@@ -296,17 +294,14 @@ final class CinemaArtSettingsSheet {
 
     private static void toggle(LinearLayout rows, SharedPreferences settings, String key, boolean fallback,
                                int label, Runnable update) {
-        var toggle = new Switch(rows.getContext());
-        toggle.setText(label);
-        toggle.setChecked(settings.getBoolean(key, fallback));
-        toggle.setTextColor(Color.WHITE);
-        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{GOLD, 0xffa6a29a}));
-        decorate(toggle);
-        toggle.setOnCheckedChangeListener((v, on) -> {
+        var context = rows.getContext();
+        LinearLayout row = TvSettingsRow.add(context, rows, SHIFT.equals(key) ? R.drawable.ic_ui_scan : R.drawable.ic_ui_clock,
+                context.getString(label), null, settings.getBoolean(key, fallback), null, () -> {});
+        row.setOnClickListener(v -> {
+            boolean on = !settings.getBoolean(key, fallback);
             settings.edit().putBoolean(key, on).apply();
+            TvSettingsRow.toggle(row).setChecked(on);
             update.run();
         });
-        addRow(rows, toggle);
     }
 }

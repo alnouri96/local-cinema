@@ -91,10 +91,7 @@ public class TVCardDialog extends FrameLayout implements TVSlaveView  {
         isSlaveView=false;
         onResult=null;
         if (mContext != null) {
-            setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-            setAlpha(0.96f);
-            setBackground(com.archos.mediacenter.video.leanback.cinema.CinemaUi.rounded(
-                    0xF518181D, com.archos.mediacenter.video.leanback.cinema.CinemaUi.dp(mContext, 14), 0xFFE5B94C));
+            setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
         }
         requestFocus();
     }

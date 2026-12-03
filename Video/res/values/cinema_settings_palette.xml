@@ -1,0 +1,36 @@
+<resources>
+    <item type="id" name="cinema_player_glass_windows" />
+    <color name="cinema_settings_canvas">@color/cinema_subtitle_glass</color>
+    <color name="cinema_settings_title">#FAFAFA</color>
+    <color name="cinema_settings_body">#D4D4D8</color>
+    <color name="cinema_settings_gold">#F59E0B</color>
+    <color name="cinema_subtitle_glass">#B80E0E12</color>
+    <color name="cinema_subtitle_glass_edge">#33E4E4E7</color>
+
+    <style name="CinemaSettingsDialogTheme" parent="CinemaDialogTheme">
+        <item name="android:colorBackground">@color/cinema_settings_canvas</item>
+        <item name="android:textColorPrimary">@color/cinema_settings_title</item>
+        <item name="android:textColorSecondary">@color/cinema_settings_body</item>
+        <item name="colorAccent">@color/cinema_settings_gold</item>
+        <item name="android:colorAccent">@color/cinema_settings_gold</item>
+    </style>
+
+    <style name="CinemaSubtitleHubTheme" parent="CinemaSettingsDialogTheme">
+        <item name="android:windowBackground">@drawable/cinema_subtitle_hub_glass</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.25</item>
+    </style>
+
+    <style name="CinemaPlayerSidebarTheme" parent="MyLeanbackTheme.Preferences">
+        <item name="preferenceTheme">@style/CinemaPlayerSidebarPreferences</item>
+        <item name="android:backgroundDimAmount">0.25</item>
+        <item name="alertDialogTheme">@style/CinemaSubtitleHubTheme</item>
+    </style>
+
+    <style name="CinemaPlayerSidebarPreferences" parent="MyLeanbackPreferenceTheme">
+        <item name="android:windowBackground">@drawable/cinema_subtitle_hub_glass</item>
+        <item name="defaultBrandColor">@android:color/transparent</item>
+        <item name="colorAccent">@color/cinema_settings_gold</item>
+        <item name="android:colorAccent">@color/cinema_settings_gold</item>
+    </style>
+</resources>

@@ -691,8 +691,19 @@ public class Player implements IPlayerControl,
     public boolean isTorrent(){
         return mIsTorrent;
     }
+    NativePerformanceStats performanceStats;
+
+    int performancePosition() {
+        return mIsBusy ? -1 : getCurrentPosition();
+    }
+
+    boolean hasPerformanceTexture() {
+        return mVideoTexture != null;
+    }
+
     /* TextureView.SurfaceTextureListener */
     public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+        if (performanceStats != null) performanceStats.textureUpdated();
         if (log.isDebugEnabled()) log.debug("CONFIG onSurfaceTextureUpdated");
     }
 
@@ -901,6 +912,7 @@ public class Player implements IPlayerControl,
             if (mPlayerListener != null) {
                 mPlayerListener.onSeekStart(msec);
             }
+            if (performanceStats != null) performanceStats.resetInterval();
             mMediaPlayer.seekTo(msec);
             mIsBusy = true;
         } else {
@@ -1447,6 +1459,10 @@ public class Player implements IPlayerControl,
         if (mp != mMediaPlayer) return true;
         if (log.isDebugEnabled()) log.debug("onInfo: {} {}", what, extra);
         switch(what) {
+        case IMediaPlayer.MEDIA_INFO_BUFFERING_START:
+        case IMediaPlayer.MEDIA_INFO_BUFFERING_END:
+            if (mPlayerListener != null) mPlayerListener.onBufferingStateChanged(what == IMediaPlayer.MEDIA_INFO_BUFFERING_START);
+            return true;
         case IMediaPlayer.MEDIA_INFO_METADATA_UPDATE:
             if (mIsBusy) {
                 if (log.isDebugEnabled()) log.debug("onInfo: mIsBusy set mUpdateMetadata = true");
@@ -1515,6 +1531,7 @@ public class Player implements IPlayerControl,
         void onVideoMetadataUpdated(VideoMetadata vMetadata);
         void onAudioMetadataUpdated(VideoMetadata vMetadata, int currentAudio);
         void onSubtitleMetadataUpdated(VideoMetadata vMetadata, int currentSubtitle);
+        default void onBufferingStateChanged(boolean buffering) {}
         void onBufferingUpdate(int percent);
         void onSubtitle(Subtitle subtitle);
     }

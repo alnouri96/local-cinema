@@ -201,46 +201,47 @@ public class Subtitle3DTextView extends LinearLayout {
         private View previousSecondary;
 
         public void update(View root, View primary, Rect primaryBounds, View secondary, boolean dual, int order,
-                           int primaryInset, int secondaryInset) {
+                           int primaryInset, int secondaryInset, int reserved) {
             if (primary != previousPrimary) translate(previousPrimary, 0);
             if (secondary != previousSecondary) translate(previousSecondary, 0);
             previousPrimary = primary;
             previousSecondary = secondary;
 
-            if (!dual || root.getHeight() == 0) {
-                translate(primary, 0);
-                translate(secondary, 0);
+            root.getLocationOnScreen(rootLocation);
+            int screenHeight = root.getHeight();
+            int available = Math.max(0, screenHeight - reserved);
+            if (!dual || screenHeight == 0) {
+                clearBottom(primary, primaryBounds, available, reserved);
+                clearBottom(secondary, null, available, reserved);
                 return;
             }
 
-            root.getLocationOnScreen(rootLocation);
-            int screenHeight = root.getHeight();
             int primaryHeight = height(primary, primaryBounds);
             int secondaryHeight = height(secondary, null);
             if (order == UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP || order == UnifiedSubtitleConfig.SPLIT_SECONDARY_TOP) {
                 boolean primaryTop = order == UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP;
                 place(primary, primaryBounds, primaryTop ? topInset(root, primaryInset)
-                        : screenHeight - primaryInset - primaryHeight, screenHeight);
-                place(secondary, null, primaryTop ? screenHeight - secondaryInset - secondaryHeight
-                        : topInset(root, secondaryInset), screenHeight);
+                        : screenHeight - Math.max(primaryInset, reserved) - primaryHeight, available);
+                place(secondary, null, primaryTop ? screenHeight - Math.max(secondaryInset, reserved) - secondaryHeight
+                        : topInset(root, secondaryInset), available);
                 return;
             }
 
             boolean primaryAbove = order == UnifiedSubtitleConfig.STACK_PRIMARY_ABOVE;
-            int primaryTop = screenHeight - primaryInset - primaryHeight;
-            int secondaryTop = screenHeight - secondaryInset - secondaryHeight;
+            int primaryTop = screenHeight - Math.max(primaryInset, reserved) - primaryHeight;
+            int secondaryTop = screenHeight - Math.max(secondaryInset, reserved) - secondaryHeight;
             int gap = Math.round(12 * root.getResources().getDisplayMetrics().density);
             if (primaryHeight > 0 && secondaryHeight > 0) {
                 if (primaryAbove) {
-                    secondaryTop = Math.max(Math.min(screenHeight - secondaryHeight, primaryHeight + gap), secondaryTop);
+                    secondaryTop = Math.max(Math.min(available - secondaryHeight, primaryHeight + gap), secondaryTop);
                     primaryTop = Math.min(primaryTop, secondaryTop - primaryHeight - gap);
                 } else {
-                    primaryTop = Math.max(Math.min(screenHeight - primaryHeight, secondaryHeight + gap), primaryTop);
+                    primaryTop = Math.max(Math.min(available - primaryHeight, secondaryHeight + gap), primaryTop);
                     secondaryTop = Math.min(secondaryTop, primaryTop - secondaryHeight - gap);
                 }
             }
-            place(primary, primaryBounds, primaryTop, screenHeight);
-            place(secondary, null, secondaryTop, screenHeight);
+            place(primary, primaryBounds, primaryTop, available);
+            place(secondary, null, secondaryTop, available);
         }
 
         private static int topInset(View root, int bottomInset) {
@@ -248,10 +249,26 @@ public class Subtitle3DTextView extends LinearLayout {
             return Math.max(Math.round(12 * density), Math.round(56 * density) - bottomInset);
         }
 
+        private static View content(View caption) {
+            return caption instanceof Subtitle3DTextView stereo ? stereo.mPrimaryTV : caption;
+        }
+
+        private int baseTop(View view, Rect bounds) {
+            content(view).getLocationOnScreen(captionLocation);
+            return captionLocation[1] - rootLocation[1] - Math.round(view.getTranslationY())
+                    + (bounds == null ? 0 : bounds.top);
+        }
+
+        private void clearBottom(View view, Rect bounds, int available, int reserved) {
+            int height = height(view, bounds);
+            int offset = height == 0 || reserved == 0 ? 0 : Math.min(0, available - baseTop(view, bounds) - height);
+            translate(view, offset);
+        }
+
         private static int height(View view, Rect bounds) {
-            if (view == null) return 0;
+            if (!SubtitleTextView.captionVisible(view)) return 0;
             if (bounds != null && !bounds.isEmpty()) return bounds.height();
-            return SubtitleTextView.captionVisible(view) ? view.getHeight() : 0;
+            return content(view).getHeight();
         }
 
         private void place(View view, Rect bounds, int desiredTop, int screenHeight) {
@@ -260,14 +277,19 @@ public class Subtitle3DTextView extends LinearLayout {
                 translate(view, 0);
                 return;
             }
-            view.getLocationOnScreen(captionLocation);
-            int top = bounds != null && !bounds.isEmpty() ? bounds.top : captionLocation[1];
-            int baseTop = top - rootLocation[1] - Math.round(view.getTranslationY());
-            translate(view, Math.max(0, Math.min(screenHeight - height, desiredTop)) - baseTop);
+            translate(view, Math.max(0, Math.min(screenHeight - height, desiredTop)) - baseTop(view, bounds));
         }
 
         private static void translate(View view, int translation) {
-            if (view != null && view.getTranslationY() != translation) view.setTranslationY(translation);
+            if (view == null || view.getTranslationY() == translation) return;
+            view.setTranslationY(translation);
+            // External AVOS surfaces paint in screen coordinates inside the subtitle draw pass.
+            if (view instanceof Subtitle3DTextView stereo && stereo.mExternalSurface != null) {
+                stereo.mPrimaryTV.invalidate();
+                if (stereo.mNeed3d) stereo.mSecondaryTV.invalidate();
+            } else if (view instanceof SubtitleGfxView) {
+                view.invalidate();
+            }
         }
     }
 

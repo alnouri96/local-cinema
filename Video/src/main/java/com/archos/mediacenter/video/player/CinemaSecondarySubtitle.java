@@ -14,6 +14,8 @@ import android.widget.Toast;
 import com.archos.filecorelibrary.FileEditorFactory;
 import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleCodec;
 import com.archos.mediacenter.video.leanback.cinema.CinemaUi;
+import com.archos.mediacenter.video.leanback.cinema.SubtitleStorage;
+import com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -187,6 +189,15 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
         if (language.isBlank()) return;
         int request = ++generation;
         io.execute(() -> {
+            if (SubtitleStorage.isSmb(source)) {
+                var result = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleSyncBridge
+                        .fetchNativeSecondarySubtitle(context, source, title, imdbId, year, season, episode,
+                                language, () -> request != generation);
+                if (result != null) handler.post(() -> {
+                    if (request == generation) loadDecoded(result.decoded(), null, result.name(), language, null);
+                });
+                return;
+            }
             try {
                 var query = com.meedx.providers.UnifiedSubtitleEngine.resolveQuery(context, title, null, null,
                         imdbId, 0L, year, series, season, episode, false);
@@ -211,11 +222,6 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
                     } catch (Exception ignored) {}
                 }
             } catch (Exception ignored) {}
-            handler.post(() -> {
-                if (request == generation) Toast.makeText(context,
-                        CinemaUi.label(context, "لم يتم العثور على ترجمة ثانوية", "No secondary subtitle found"),
-                        Toast.LENGTH_SHORT).show();
-            });
         });
     }
 
@@ -267,19 +273,28 @@ final class CinemaSecondarySubtitle implements AutoCloseable {
     }
 
     void load(Uri uri) {
+        load(uri, null);
+    }
+
+    void load(Uri uri, Uri pickedForMedia) {
         int request = ++generation;
         io.execute(() -> {
             try {
                 byte[] raw = readUriBytes(uri);
                 var decoded = CinemaSubtitleCodec.decodeAndCache(context, raw, uri.toString());
                 List<Cue> parsed = parseCues(decoded.ext(), decoded.utf8Bytes());
+                boolean retain = SubtitleStorage.isSmb(pickedForMedia) && !parsed.isEmpty();
+                Uri saved = retain ? SubtitleStorage.retainSecondary(context, pickedForMedia, decoded,
+                        com.meedx.providers.UnifiedSubtitleConfig.secondaryLanguage(context), true,
+                        () -> request == generation) : uri;
                 handler.post(() -> {
                     if (request != generation) return;
-                    selectFile(parsed, uri.getLastPathSegment(), uri.toString(), trackLangCanon);
+                    if (retain) CinemaTrackChoices.saveSecondary(context, pickedForMedia, "file:" + saved);
+                    selectFile(parsed, uri.getLastPathSegment(), saved.toString(), trackLangCanon);
                 });
             } catch (Exception failure) {
                 handler.post(() -> {
-                    if (request == generation && !primaryMode) {
+                    if (request == generation && pickedForMedia != null && !primaryMode) {
                         Toast.makeText(context,
                                 CinemaUi.label(context, "تعذّر قراءة ملف الترجمة الثانية", "Could not read the secondary subtitle"),
                                 Toast.LENGTH_SHORT).show();

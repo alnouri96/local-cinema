@@ -507,14 +507,11 @@ final class CinemaAddonPicker {
 
         var list = new android.widget.ListView(activity);
         list.setId(android.view.View.generateViewId());
-        list.setBackgroundColor(0xff171717);
+        list.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         list.setDivider(null);
         list.setPadding(CinemaUi.dp(activity, 12), CinemaUi.dp(activity, 6), CinemaUi.dp(activity, 12), CinemaUi.dp(activity, 8));
-        list.setClipToPadding(false);
-        var focus = new android.graphics.drawable.GradientDrawable();
-        focus.setColor(android.graphics.Color.TRANSPARENT);
-        focus.setCornerRadius(CinemaUi.dp(activity, 12));
-        focus.setStroke(CinemaUi.dp(activity, 2), 0xffe5a93b);
+        list.setClipToPadding(true);
+        var focus = new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT);
         list.setSelector(focus);
         list.setDrawSelectorOnTop(true);
         container.addView(list, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
@@ -539,7 +536,7 @@ final class CinemaAddonPicker {
                     card.setOrientation(android.widget.LinearLayout.VERTICAL);
                     card.setPaddingRelative(CinemaUi.dp(activity, 18), CinemaUi.dp(activity, 10),
                             CinemaUi.dp(activity, 18), CinemaUi.dp(activity, 10));
-                    card.setBackground(CinemaUi.rounded(0xff24211b, CinemaUi.dp(activity, 12), 0xff403524));
+                    card.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, CinemaUi.dp(activity, 12), CinemaSettingsStyle.EDGE));
                     var heading = new android.widget.LinearLayout(activity);
                     heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
                     heading.addView(sourceBadge(activity), new android.widget.LinearLayout.LayoutParams(0, -2, 1));
@@ -612,8 +609,7 @@ final class CinemaAddonPicker {
                                 ? activity.getString(R.string.addon_connection_failed, addon.name, result.millis())
                                 : activity.getString(R.string.addon_health_sources, addon.name, result.results(), result.millis());
                     }).toArray(String[]::new);
-            CinemaUi.dialog(activity).setTitle(R.string.addon_source_health).setItems(health, null)
-                    .setNegativeButton(R.string.addon_back, null).show();
+            CinemaUi.dialog(activity).setTitle(R.string.addon_source_health).setItems(health, null).show();
         });
         if (dialog.getWindow() != null) {
             var metrics = activity.getResources().getDisplayMetrics();
@@ -652,12 +648,7 @@ final class CinemaAddonPicker {
             pill.setCompoundDrawablesRelative(drawable, null, null, null);
             pill.setCompoundDrawablePadding(CinemaUi.dp(host, 6));
         }
-        var states = new android.graphics.drawable.StateListDrawable();
-        var focusedBg = CinemaUi.rounded(0xff3d2e14, CinemaUi.dp(host, 12), 0xffe5a93b);
-        focusedBg.setStroke(CinemaUi.dp(host, 2), 0xffe5a93b);
-        states.addState(new int[]{android.R.attr.state_focused}, focusedBg);
-        states.addState(new int[]{}, CinemaUi.rounded(0xff25211c, CinemaUi.dp(host, 12), 0xff5a4a33));
-        pill.setBackground(states);
+        pill.setBackground(TvSettingsRow.focusBackground(host, 12));
         pill.setOnFocusChangeListener((v, focused) -> {
             pill.setTextColor(focused ? 0xffe5a93b : android.graphics.Color.WHITE);
             v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(100).start();
@@ -681,7 +672,7 @@ final class CinemaAddonPicker {
         badge.setVisibility(text.isBlank() ? android.view.View.GONE : android.view.View.VISIBLE);
         badge.setText(text);
         badge.setTextColor(color);
-        badge.setBackground(CinemaUi.rounded(0xff24211d, CinemaUi.dp(row.getContext(), 7),
+        badge.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, CinemaUi.dp(row.getContext(), 7),
                 (color & 0x00ffffff) | 0x55000000));
         var size = (android.widget.LinearLayout.LayoutParams) badge.getLayoutParams();
         size.setMarginEnd(index == row.getChildCount() - 1 ? 0 : CinemaUi.dp(row.getContext(), 6));

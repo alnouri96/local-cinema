@@ -18,7 +18,6 @@ package com.archos.mediacenter.video.player;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Message;
 import android.util.Log;
@@ -26,7 +25,6 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -37,7 +35,6 @@ import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.archos.mediacenter.video.R;
-import com.archos.mediacenter.video.info.VideoInfoCommonClass;
 
 public class SubtitleSettingsDialog extends AlertDialog implements
         SeekBar.OnSeekBarChangeListener, View.OnTouchListener, SubtitleColorPicker.ColorPickListener {
@@ -71,7 +68,7 @@ public class SubtitleSettingsDialog extends AlertDialog implements
     private int mColor;
 
     public SubtitleSettingsDialog(Context context, SubtitleManager subtitleManager) {
-        super(context);
+        super(context, R.style.CinemaSubtitleHubTheme);
         init(context, subtitleManager);
     }
 
@@ -83,8 +80,6 @@ public class SubtitleSettingsDialog extends AlertDialog implements
         setIcon(R.drawable.ic_menu_settings);
 
         getWindow().setGravity(Gravity.TOP);
-        getWindow().setBackgroundDrawable(new ColorDrawable(VideoInfoCommonClass.getAlphaColor(ContextCompat.getColor(context, R.color.background_material_dark),128)));
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 
         final LayoutInflater inflater =
                 (LayoutInflater) context.getSystemService(Context.LAYOUT_INFLATER_SERVICE);

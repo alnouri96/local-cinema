@@ -348,35 +348,22 @@ public class SubtitleTextView extends AppCompatTextView {
 
             // 1. Word-bounded rounded dark background box (tightly wraps actual measured lines only)
             if (mBgEnabled && mBgOpacity > 0) {
-                float minLeft = Float.MAX_VALUE;
-                float maxRight = 0f;
-                int firstLine = -1;
-                int lastLine = -1;
+                float pad = dpF(10);
+                float radius = dpF(8);
+                float y = padTop + vOffset;
+                mBgPaint.setColor(UnifiedSubtitleConfig.bgColorWithOpacity(true, mBgOpacity));
                 for (int i = 0; i < layout.getLineCount(); i++) {
                     int start = layout.getLineStart(i);
-                    int end = layout.getLineEnd(i);
-                    if (end <= start) continue;
-                    String seg = txt.subSequence(start, end).toString().trim();
-                    if (seg.isEmpty()) continue;
-                    float l = layout.getLineLeft(i);
-                    float ri = layout.getLineRight(i);
-                    if (ri <= l) continue;
-                    if (firstLine < 0) firstLine = i;
-                    lastLine = i;
-                    if (l < minLeft) minLeft = l;
-                    if (ri > maxRight) maxRight = ri;
-                }
-                if (firstLine >= 0 && maxRight > minLeft) {
-                    float boxPadH = dpF(11f);
-                    float boxPadV = dpF(4.5f);
-                    float left = Math.max(0f, padLeft + minLeft - boxPadH);
-                    float right = Math.min(getWidth(), padLeft + maxRight + boxPadH);
-                    float top = Math.max(0f, padTop + vOffset + layout.getLineTop(firstLine) - boxPadV);
-                    float bottom = Math.min(getHeight(), padTop + vOffset + layout.getLineBottom(lastLine) + boxPadV);
-                    float radius = dpF(8f);
-                    mBgPaint.setStyle(Paint.Style.FILL);
-                    mBgPaint.setColor(UnifiedSubtitleConfig.bgColorWithOpacity(true, mBgOpacity));
-                    mBgRect.set(left, top, right, bottom);
+                    int end = layout.getLineVisibleEnd(i);
+                    while (start < end && Character.isWhitespace(txt.charAt(start))) start++;
+                    if (start == end) continue;
+                    float left = layout.getLineLeft(i);
+                    float right = layout.getLineRight(i);
+                    float lineTop = y + layout.getLineTop(i);
+                    float lineBottom = y + layout.getLineBottom(i);
+                    float inset = Math.min(dpF(1.5f), (lineBottom - lineTop) / 8f);
+                    mBgRect.set(Math.max(0, padLeft + left - pad), lineTop + inset,
+                            Math.min(getWidth(), padLeft + right + pad), lineBottom - inset);
                     c.drawRoundRect(mBgRect, radius, radius, mBgPaint);
                 }
             }

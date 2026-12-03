@@ -94,7 +94,7 @@ import com.archos.mediacenter.video.info.VideoInfoActivity;
 import com.archos.mediacenter.video.info.VideoInfoCommonClass;
 import com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleTimingOverlay;
 import com.archos.mediacenter.video.leanback.cinema.CinemaTrackChoices;
-import com.archos.mediacenter.video.leanback.settings.VideoSettingsActivity;
+import com.archos.mediacenter.video.leanback.cinema.CinemaNovaLegacyPrefs;
 import com.archos.mediacenter.video.leanback.wizard.SubtitlesWizardActivity;
 import com.archos.mediacenter.video.player.TrackInfoController.TrackInfoListener;
 import com.archos.mediacenter.video.player.tvmenu.AudioDelayTVPicker;
@@ -115,7 +115,6 @@ import com.archos.mediacenter.video.utils.VideoMetadata;
 import com.archos.mediacenter.video.utils.VideoMetadata.AudioTrack;
 import com.archos.mediacenter.video.utils.VideoMetadata.SubtitleTrack;
 import com.archos.mediacenter.video.utils.VideoMetadata.VideoTrack;
-import com.archos.mediacenter.video.utils.VideoPreferencesActivity;
 import com.archos.mediacenter.video.utils.VideoPreferencesCommon;
 import com.archos.mediacenter.video.utils.VideoUtils;
 import com.archos.medialib.IMediaPlayer;
@@ -335,6 +334,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     private View                mRootView;
     private static final int SECONDARY_SUBTITLE_REQUEST=914;
+    private PlayerPerformanceHudView performanceHud;
     private PlayerController    mPlayerController;
     private View                mPlayerControllerPlaceholder;
     private Player              mPlayer;
@@ -569,6 +569,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
     }
 
     private void applySecondaryChoice(VideoMetadata metadata, String choice) {
+        applySecondaryChoice(metadata, choice, false);
+    }
+
+    private void applySecondaryChoice(VideoMetadata metadata, String choice, boolean picked) {
         if (mSecondarySubtitle == null || choice.equals(mAppliedSecondaryChoice)) return;
         mSecondarySubtitleRequest++;
         mSecondarySubtitle.setVideo(mUri);
@@ -578,7 +582,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             Uri file = Uri.parse(choice.substring(5));
             String label = file.getLastPathSegment();
             mSecondarySubtitle.setTrackMeta(label, file.toString(), "");
-            mSecondarySubtitle.load(file);
+            mSecondarySubtitle.load(file, picked ? cinemaSubtitleMediaUri() : null);
         } else if (choice.startsWith("track:")) {
             int ordinal;
             try { ordinal = Integer.parseInt(choice.substring(6)); } catch (NumberFormatException invalid) { return; }
@@ -1000,6 +1004,9 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         else getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         setContentView(R.layout.player);
         mRootView = findViewById(R.id.root);
+        performanceHud = new PlayerPerformanceHudView(findViewById(android.R.id.content),
+                new NativePerformanceStats(() -> mPlayer, this::cinemaSubtitleMediaUri,
+                        () -> mVideoInfo == null ? -1 : mVideoInfo.audioTrack));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             mRootView.setOnApplyWindowInsetsListener( new View.OnApplyWindowInsetsListener() {
@@ -1072,12 +1079,15 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         reloadCaptionTypefaces();
         mAdaptiveSubtitleContrast=new AdaptiveSubtitleContrast(mRootView,mSubtitleManager);
         if(mRootView instanceof android.widget.RelativeLayout root) {
+            if (com.archos.environment.ArchosFeatures.isAndroidTV(this))
+                pauseHud = new com.archos.mediacenter.video.leanback.cinema.CinemaPauseHud(root);
             mCastPrimarySubtitle=new CinemaSecondarySubtitle(root,()->mPlayer==null?-1:mPlayer.getCurrentPosition(),true);
             mSecondarySubtitle=new CinemaSecondarySubtitle(root,()->mPlayer==null?-1:mPlayer.getCurrentPosition(),false);
             mCastPrimarySubtitle.setOnStateChanged(this::refreshSubtitleHubTrackRows);
             mSecondarySubtitle.setOnStateChanged(this::refreshSubtitleHubTrackRows);
         }
         var placement = new Subtitle3DTextView.CaptionPlacement();
+        var controls = new com.archos.mediacenter.video.leanback.cinema.CinemaToolbarPlacement(mRootView);
         mRootView.getViewTreeObserver().addOnPreDrawListener(() -> {
             View cast = mCastPrimarySubtitle == null ? null : mCastPrimarySubtitle.view();
             View primary = cast != null && SubtitleTextView.captionVisible(cast) ? cast : mSubtitleManager.visibleCaption();
@@ -1093,8 +1103,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 setCaptionBottomInset(secondary, secondaryPosition);
                 boolean dual = mPrimarySubtitleEnabled && mSecondarySubtitle.hasCues()
                         && UnifiedSubtitleConfig.dualSubtitlesEnabled(this);
-                placement.update(mRootView, primary, dual ? mSubtitleManager.captionBounds(primary) : null, secondary,
-                        dual, UnifiedSubtitleConfig.dualSubtitleOrder(this), primaryPosition, secondaryPosition);
+                View toolbar = mPlayerController == null ? null : mPlayerController.quickControls();
+                int reserved = controls.bottomInset(toolbar, pauseHud == null ? null : pauseHud.timeline());
+                android.graphics.Rect bounds = dual || reserved > 0 ? mSubtitleManager.captionBounds(primary) : null;
+                placement.update(mRootView, primary, bounds, secondary,
+                        dual, UnifiedSubtitleConfig.dualSubtitleOrder(this), primaryPosition, secondaryPosition, reserved);
             }
             return true;
         });
@@ -1535,6 +1548,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         cinemaPlaybackFilters.setMedia(mUri, mVideoId, getIntent());
         cinemaPlaybackFilters.resume();
         if (mDelegatedToAdaptive) return;
+        if (performanceHud != null) performanceHud.setResumed(true);
         restorePlaybackAfterStandby();
         if (mPlayer != null && mPlayer.isPlaying()) mPlayer.stayAwake(true);
         if(mCastPrimarySubtitle!=null)mCastPrimarySubtitle.setActive(true);
@@ -1575,6 +1589,9 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
 
 
+        if (pauseHud != null && mUserPausedVideo && mPlayer != null && mPlayer.isPaused())
+            pauseHud.state(true, getCinemaPlaybackTitle(), mPlayer.getCurrentPosition(), mPlayer.getDuration());
+
         // Restore the previous notifications mode
         mNotificationMode = mPreferences.getInt(KEY_NOTIFICATIONS_MODE, NOTIFICATION_MODE_ALL);
         if (mNotificationMode != NOTIFICATION_MODE_ALL) {
@@ -1587,6 +1604,8 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
 
     @Override
     protected void onPause() {
+        if (pauseHud != null) pauseHud.state(false, null, 0, 0);
+        if (performanceHud != null) performanceHud.setResumed(false);
         if (cinemaPlaybackFilters != null) cinemaPlaybackFilters.pause();
         if (mDelegatedToAdaptive) {
             super.onPause();
@@ -2622,6 +2641,12 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mSecondarySubtitleRequest++;
             if (mSecondarySubtitle != null) mSecondarySubtitle.clear();
         }
+        Uri saved = SubtitleStorage.localSmbSubtitle(this, mPrimaryModeMedia, selection.language());
+        if (saved != null && (selection.sources().contains(UnifiedSubtitleConfig.PRIO_SOURCE)
+                || selection.sources().contains(UnifiedSubtitleConfig.PRIO_ONLINE))) {
+            loadPrimarySubtitleFile(saved, request, () -> runPrimarySubtitleOrder(selection, 0, request, startup));
+            return;
+        }
         runPrimarySubtitleOrder(selection, 0, request, startup);
     }
 
@@ -2694,7 +2719,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             onMiss.run();
             return;
         }
-        if (mCastPrimarySubtitle == null) {
+        if (mCastPrimarySubtitle == null && !keepPrivateCopy) {
             if (PlayerService.sPlayerService != null) PlayerService.sPlayerService.reloadDownloadedSubtitle(file);
             else onMiss.run();
             return;
@@ -2714,9 +2739,8 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             Uri retained = file;
             if (keepPrivateCopy && media != null && primarySubtitleRequestCurrent(request)) {
                 try (SubtitleStorage storage = new SubtitleStorage(this)) {
-                    retained = storage.saveLocalFast(media,
-                            new SubtitleStorage.Entry("selected." + decoded.ext(), decoded.utf8Bytes()),
-                            0L, language, "", () -> primarySubtitleRequestCurrent(request)).uri();
+                    retained = storage.savePicked(media,
+                            new SubtitleStorage.Entry("selected." + decoded.ext(), decoded.utf8Bytes()), language, "", () -> primarySubtitleRequestCurrent(request)).uri();
                 } catch (Exception unavailable) {
                     log.debug("Could not retain a private copy of the chosen subtitle", unavailable);
                 }
@@ -2727,6 +2751,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 if (keepPrivateCopy) {
                     mAppliedPrimaryChoice = "file:" + saved;
                     CinemaTrackChoices.saveSubtitle(this, media, false, mAppliedPrimaryChoice);
+                }
+                if (mCastPrimarySubtitle == null) {
+                    if (PlayerService.sPlayerService != null) PlayerService.sPlayerService.reloadDownloadedSubtitle(saved);
+                    else onMiss.run();
+                    return;
                 }
                 clearPrimarySubtitleTrack();
                 mCastPrimarySubtitle.setDelayMs(getCurrentSubtitleDelayMs());
@@ -2805,15 +2834,20 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 mSecondarySubtitle.getTrackLabel());
     }
 
-    private void openUnifiedSubtitleHub() {
+    void openUnifiedSubtitleHub() {
         if (mOpenSubtitleHubControls != null) return;
         if (mPlayerController != null && mPlayerController.isTVMenuDisplayed()) {
             mPlayerController.showTVMenu(false);
         }
-        long delayMs = getCurrentSubtitleDelayMs();
-        var hub = com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.create(this)
-                .liveTimingShortcut(delayMs, this::showLiveSubtitleTimingOverlay, this::applyLiveSubtitleDelayMs,
-                        () -> mSubtitleTimingOverlay != null && mSubtitleTimingOverlay.isShowing(), this::getCurrentSubtitleDelayMs)
+        var hub = CinemaSubtitleHubDialog.create(this);
+        var dialog = hub.show(this::populateSubtitleHub);
+        mOpenSubtitleHubControls = hub;
+        dialog.setOnDismissListener(ignored -> mOpenSubtitleHubControls = null);
+    }
+
+    private void populateSubtitleHub(CinemaSubtitleHubDialog.Builder hub) {
+        hub.liveTimingShortcut(this::showLiveSubtitleTimingOverlay,
+                        () -> mSubtitleTimingOverlay != null && mSubtitleTimingOverlay.isShowing())
                 .primaryToggle(() -> mPrimarySubtitleEnabled, this::setPrimarySubtitleEnabled, null)
                 .activeSubtitleInfo(this::activePrimarySubtitleInfo, this::activeSecondarySubtitleInfo)
                 .fontDocuments(mSubtitleFontPicker)
@@ -2894,7 +2928,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         boolean noMatchYet = !anyTrackActive
                 && activeMode != com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleHubDialog.MODE_OFF;
 
-        var hubDialog = hub.subtitleMode(activeMode, noMatchYet,
+        hub.subtitleMode(activeMode, noMatchYet,
                         () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_AUTO, -2),
                         () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, -3),
                         () -> setPlaybackSubtitleMode(UnifiedSubtitleConfig.SUB_MODE_EMBEDDED, -4),
@@ -2932,20 +2966,17 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                                 com.archos.mediacenter.video.leanback.cinema.CinemaFileBrowserActivity
                                         .subtitlePickerIntent(this, null, true),
                                 SECONDARY_SUBTITLE_REQUEST))
-                .liveAppearance(delayMs, curSize, curColor, curBg, curBgOpacity, curOutlineLevel, curOutlineColor, curVisible, (action, value) -> {
+                .liveAppearance(curSize, curColor, curBg, curBgOpacity, curOutlineLevel, curOutlineColor, curVisible, (action, value) -> {
                     applyPhoneSubtitleStyle(action, value);
                     if ("reset".equals(action)) {
                         com.archos.mediacenter.video.leanback.cinema.CinemaSubtitleAppearancePanel
                                 .defaultConfigStyleCallback(this).onAction("reset", 0);
                         reloadUnifiedSubtitleAppearance();
                     }
-                })
-                .show();
-        mOpenSubtitleHubControls = hub;
-        hubDialog.setOnDismissListener(dialog -> mOpenSubtitleHubControls = null);
+                });
     }
 
-    private void openCinemaAudioTracks() {
+    void openCinemaAudioTracks() {
         if (mPlayer == null || mVideoInfo == null) return;
         VideoMetadata metadata = mPlayer.getVideoMetadata();
         if (metadata == null) return;
@@ -3083,8 +3114,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
     }
 
+    private com.archos.mediacenter.video.leanback.cinema.CinemaPauseHud pauseHud;
+    private com.archos.mediacenter.video.leanback.cinema.CinemaPlayerDialog playerPreferences;
+
     public void refreshCinemaPlaybackOptions() {
-        if (mPlayerController != null) mPlayerController.refreshCinemaPlaybackOptions();
+        if (playerPreferences != null) playerPreferences.refreshFilters();
     }
 
     public void createPlayerTVMenu() {
@@ -3140,8 +3174,6 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mAudioTracksTVCardView.addOtherView(mAudioTracksTVMenu);
             refreshAudioTracksTVMenu();
             //[/audiotrack]
-
-            mPlayerController.addCinemaPlaybackOptions();
 
             if (isStereoEffectOn()) {
                 TVCardView cv = tma.createAndAddView(ResourcesCompat.getDrawable(getResources(), R.drawable.tv_3d, null), null,
@@ -3297,22 +3329,60 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 cv.addOtherView(tvm2);
             }
 
-            final AppCompatActivity mActivity = this;
-            tcv = tma.createAndAddView(null, ResourcesCompat.getDrawable(getResources(), R.drawable.tv_settings, null),
-                                       getResources().getString(R.string.preferences));
-            tcv.setOnSwitchClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (mPlayer != null && mPlayer.isPlaying()) {
-                        mResumeAfterPreferences = true;
-                        mPlayer.pause(PlayerController.STATE_OTHER);
-                    }
-                    Intent p = new Intent(Intent.ACTION_MAIN);
-                    p.setComponent(new ComponentName(mActivity, VideoSettingsActivity.class));
-                    startActivity(p);
-                }
-            });
+            tcv = tma.createAndAddView(null, getDrawable(R.drawable.ic_ui_sliders_horizontal), getString(R.string.preferences));
+            tcv.setOnSwitchClickListener(v -> openPlayerPreferences());
         }
+    }
+
+    boolean quickSpeedAvailable() {
+        return mPreferences.getBoolean(KEY_PLAYBACK_SPEED, false)
+                && Integer.parseInt(mPreferences.getString("force_audio_passthrough_multiple", "-1")) <= 0;
+    }
+
+    void openQuickSpeed() {
+        if (quickSpeedAvailable()) myShowDialog(DIALOG_AUDIO_SPEED);
+    }
+
+    void openPlayerPreferences() {
+        var dialog = new com.archos.mediacenter.video.leanback.cinema.CinemaPlayerDialog(this);
+        boolean ar = com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic(this);
+        dialog.preferredAudio(null);
+        dialog.action(R.drawable.ic_ui_volume_2, getString(R.string.menu_audio),
+                com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this, "اختيار مسار الصوت الحالي", "Select active audio track"),
+                this::openCinemaAudioTracks);
+        String subLang = com.meedx.providers.UnifiedSubtitleConfig.languageDisplay(
+                com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this), ar);
+        dialog.action(R.drawable.ic_ui_subtitles, getString(R.string.menu_subtitles),
+                subLang + com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this, " · التفعيل والمظهر والتوقيت", " · Enable, style & timing"),
+                this::openUnifiedSubtitleHub);
+        playerPreferences = dialog;
+        dialog.setOnDismissListener(ignored -> playerPreferences = null);
+        dialog.playbackFilters(null);
+        dialog.timers(option -> {
+            if (option == com.archos.mediacenter.video.leanback.cinema.CinemaHudTimeout.MAIN) {
+                if (mPlayerController != null) mPlayerController.rearmAutoHide(option.milliseconds(this));
+            } else if (pauseHud != null) pauseHud.rearm();
+        });
+        if (!com.archos.mediacenter.video.leanback.cinema.CinemaEngineBoundary.usesMedia3(this)) {
+            if (quickSpeedAvailable()) dialog.action(R.drawable.ic_ui_gauge,
+                    getString(R.string.player_pref_audio_speed_title), null, this::openQuickSpeed);
+            dialog.action(R.drawable.ic_ui_sliders_horizontal, getString(R.string.cinema_advanced_video_and_audio_settings),
+                    com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this, "فك الترميز وتوقيت الصوت والفيديو وخيارات AVOS",
+                            "Hardware decoding, A/V timing & AVOS preferences"), () -> {
+                        if (mPlayer != null && mPlayer.isPlaying()) {
+                            mResumeAfterPreferences = true;
+                            mPlayer.pause(PlayerController.STATE_OTHER);
+                        }
+                        CinemaNovaLegacyPrefs.openLegacyAdvancedPlayerSettings(this);
+                    });
+        }
+        if (mEpisodeUris != null && mEpisodeIndex >= 0 && mEpisodeIndex < mEpisodeUris.size()) {
+            if (mEpisodeIndex > 0) dialog.action(R.drawable.ic_ui_skip_back, getString(R.string.cinema_previous),
+                    () -> switchEpisode(-1));
+            if (mEpisodeIndex + 1 < mEpisodeUris.size()) dialog.action(R.drawable.ic_ui_skip_forward,
+                    getString(R.string.cinema_next), () -> switchEpisode(1));
+        }
+        dialog.show();
     }
 
     // Common methods for TV and normal menu
@@ -3523,7 +3593,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                                 Toast.LENGTH_SHORT).show();
                 return true;
             case MENU_NOTIFICATION_MANAGEMENT_ID: {
-                AlertDialog.Builder adb = new AlertDialog.Builder(this);
+                AlertDialog.Builder adb = com.archos.mediacenter.video.leanback.cinema.CinemaUi.settingsDialog(this);
                 adb.setTitle(R.string.notification_mode);
                 adb.setSingleChoiceItems(R.array.pref_notification_mode_entries, mNotificationMode, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
@@ -3535,7 +3605,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 return true;
             }
             case MENU_PLAYMODE_ID: {
-                AlertDialog.Builder adb = new AlertDialog.Builder(this);
+                AlertDialog.Builder adb = com.archos.mediacenter.video.leanback.cinema.CinemaUi.settingsDialog(this);
                 adb.setTitle(R.string.pref_play_mode_title);
                 adb.setSingleChoiceItems(R.array.pref_play_mode_entries, PlayerService.sPlayerService.mPlayMode, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
@@ -3548,7 +3618,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 return true;
             }
             case MENU_AUDIO_FILTER_ID: {
-                AlertDialog.Builder adb = new AlertDialog.Builder(this);
+                AlertDialog.Builder adb = com.archos.mediacenter.video.leanback.cinema.CinemaUi.settingsDialog(this);
                 adb.setTitle(R.string.pref_audio_parameters_title);
                 final ArrayList<RadioButton> rbs = new  ArrayList<RadioButton>();
                 // Get passthrough mode to disable audio boost and night mode for passthrough modes 1 and 2 only
@@ -3638,7 +3708,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 int menuId = R.array.pref_s3d_mode_entries;
                 if (!isStereoEffectOn()) return true;
 
-                AlertDialog.Builder adb = new AlertDialog.Builder(this);
+                AlertDialog.Builder adb = com.archos.mediacenter.video.leanback.cinema.CinemaUi.settingsDialog(this);
                 Switch tb = new Switch(mContext);
                 tb.setText(R.string.pref_s3d_mode_title);
                 tb.setTextSize(25);
@@ -3720,14 +3790,12 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                 tb.setChecked(mPlayer.getEffectMode()!=VideoEffect.NORMAL_2D_MODE);
                 return true;
             }
-            case MENU_PREFERENCES: {
+            case MENU_PREFERENCES: { if (com.archos.mediacenter.video.leanback.cinema.CinemaEngineBoundary.usesMedia3(this)) { openPlayerPreferences(); return true; }
                 if (mPlayer != null && mPlayer.isPlaying()) {
                     mResumeAfterPreferences = true;
                     mPlayer.pause(PlayerController.STATE_OTHER);
                 }
-                Intent p = new Intent(Intent.ACTION_MAIN);
-                p.setComponent(new ComponentName(this, VideoPreferencesActivity.class));
-                startActivity(p);
+                CinemaNovaLegacyPrefs.openLegacyAdvancedPlayerSettings(this);
                 return true;
             }
             default:
@@ -3913,6 +3981,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mDialog.setOnDismissListener(this);
             mShowingDialogId = id;
             mDialog.show();
+            if ((id == DIALOG_AUDIO_SPEED || id == DIALOG_AUDIO_DELAY || id == DIALOG_SUBTITLE_SETTINGS
+                    || id == DIALOG_BRIGHTNESS) && mDialog instanceof AlertDialog settings) {
+                com.archos.mediacenter.video.leanback.cinema.CinemaPlayerGlass.styleAlert(settings);
+            }
         }
     }
 
@@ -4162,8 +4234,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         mPlayer.setSurfaceController(mSurfaceController);
         mPlayer.setWindow(getWindow());
         if (log.isDebugEnabled()) log.debug("start: {}", intent);
-        if (mBufferView != null)
+        if (mBufferView != null) {
             mBufferView.setText("");
+            TextView label = mProgressView.findViewById(android.R.id.message);
+            label.setText(R.string.player_loading_video);
+        }
         mHandler.removeMessages(MSG_PROGRESS_VISIBLE);
         if(!Player.sPlayer.isPlaying())
             mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_PROGRESS_VISIBLE), PROGRESS_VISIBLE_DELAY);
@@ -5145,7 +5220,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
                     com.archos.mediacenter.video.leanback.cinema.CinemaUi.label(this, "اختيار من ذاكرة الهاتف 📱", "Select from Phone Storage 📱"),
                     getString(R.string.cinema_sub_pick_movie_source)
             };
-            com.archos.mediacenter.video.leanback.cinema.CinemaUi.dialog(this)
+            com.archos.mediacenter.video.leanback.cinema.CinemaUi.settingsDialog(this)
                     .setTitle(R.string.cinema_sub_pick_movie_source)
                     .setItems(opts, (d, which) -> {
                         if (which == 0) {
@@ -5218,7 +5293,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             String choice = "file:" + data.getData();
             if (mPlayer != null && mPlayer.getVideoMetadata() != null) {
                 CinemaTrackChoices.saveSecondary(this, cinemaSubtitleMediaUri(), choice);
-                applySecondaryChoice(mPlayer.getVideoMetadata(), choice);
+                applySecondaryChoice(mPlayer.getVideoMetadata(), choice, true);
             }
             rearmHudAutoHideAfterSubtitle(true);
         }
@@ -5461,6 +5536,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
 
         public void onCompletion() {
+            onBufferingStateChanged(false);
             com.archos.mediacenter.video.leanback.cinema.CinemaLinkServer.playbackChanged();
             if (log.isDebugEnabled()) log.debug("onCompletion");
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -5472,6 +5548,8 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         public boolean onError(int errorCode, int errorQualCode, String msg) {
             if (isFinishing())
                 return true;
+            mHandler.removeMessages(MSG_PROGRESS_VISIBLE);
+            if (mProgressView != null) mProgressView.setVisibility(View.GONE);
             log.warn("onError: {}, {}", errorCode, errorQualCode);
 
             if (errorCode == IMediaPlayer.MEDIA_ERROR_VE_FILE_ERROR
@@ -5525,11 +5603,14 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
         }
 
         public void onAllSeekComplete() {
+            if (pauseHud != null && pauseHud.timeline().isShown() && mPlayer != null)
+                pauseHud.update(mPlayer.getCurrentPosition(), mPlayer.getDuration());
             if (mPlayerController != null)
                 mPlayerController.onAllSeekComplete();
         }
 
         public void onPlay(int state) {
+            if (pauseHud != null && state != PlayerController.STATE_SEEK) pauseHud.state(false, null, 0, 0);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             getWindow().getDecorView().setKeepScreenOn(true);
             if (mSubtitleManager != null)
@@ -5550,6 +5631,8 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             mPlayerController.hide();
         }
         public void onPause(int state) {
+            if (state == PlayerController.STATE_NORMAL && pauseHud != null && mPlayer != null)
+                pauseHud.state(true, getCinemaPlaybackTitle(), mPlayer.getCurrentPosition(), mPlayer.getDuration());
             if (state != PlayerController.STATE_SEEK) {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 getWindow().getDecorView().setKeepScreenOn(false);
@@ -5699,8 +5782,16 @@ public class PlayerActivity extends AppCompatActivity implements PlayerControlle
             }
         }
 
+        @Override public void onBufferingStateChanged(boolean buffering) {
+            if (mStopped || mProgressView == null || mPlayer == null || !mPlayer.isInPlaybackState()) return;
+            mBufferView.setText("");
+            TextView label = mProgressView.findViewById(android.R.id.message);
+            label.setText(buffering ? R.string.player_buffering_video : R.string.player_loading_video);
+            mProgressView.setVisibility(buffering ? View.VISIBLE : View.GONE);
+        }
+
         public void onBufferingUpdate(int percent) {
-            if (!mPlayer.isInPlaybackState()) {
+            if (mProgressView != null && (!mPlayer.isInPlaybackState() || mProgressView.getVisibility() == View.VISIBLE)) {
                 mBufferView.setText(" "+percent+"%");
             }
         }

@@ -27,7 +27,6 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.CompoundButton;
 import android.widget.SeekBar;
 import android.widget.CheckBox;
@@ -58,7 +57,7 @@ public class BrightnessDialog extends AlertDialog implements SeekBar.OnSeekBarCh
     private SwitchCompat mSystemMode;
 
     public BrightnessDialog(Context context) {
-        super(context);
+        super(context, R.style.CinemaSubtitleHubTheme);
         init(context);
     }
 
@@ -75,7 +74,6 @@ public class BrightnessDialog extends AlertDialog implements SeekBar.OnSeekBarCh
         mContext= context;
         mContentResolver = context.getContentResolver();
 
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         getWindow().getAttributes().gravity = Gravity.TOP;
         getWindow().getAttributes().y = 72;
         

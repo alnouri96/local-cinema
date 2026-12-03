@@ -186,4 +186,7 @@
     <string name="link_restart">Restart Local Cinema to apply the new port, then rescan.</string>
     <string name="link_server_active">Server active: %1$s</string>
     <string name="link_connected">Connected · %1$s</string>
+    <string name="cinema_decoder_expert_mode">Expert decoder and network options</string>
+    <string name="cinema_playback_section">Playback, audio and subtitles</string>
+    <string name="cinema_library_section">Library, posters and storage</string>
 </resources>

@@ -21,6 +21,7 @@ import java.util.List;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
 
 public class CinemaSettingsActivity extends LeanbackActivity {
+    static final String OPEN_SETTINGS = "cinema.open_feature_settings";
     private LinearLayout content;
     private ScrollView scrollView;
     private SharedPreferences prefs;
@@ -32,6 +33,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private String persistedFocusKey;
     private int persistedFocusIndex = -1;
     private int persistedScrollY = -1;
+    private static final String EXTRA_SECTION = "cinema.settings.section";
     private static final String EXTRA_REMOTE_SETTINGS = "local_cinema_remote_settings";
     private static final String PREF_SETTINGS_PAGE = "cinema_settings_last_page";
     private static final String PREF_SETTINGS_KEY = "cinema_settings_last_key";
@@ -57,7 +59,16 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         androidx.core.content.ContextCompat.registerReceiver(this, syncReceiver,
                 settingsSyncActions(),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
-        if (state == null && getIntent().getBooleanExtra(EXTRA_REMOTE_SETTINGS, false)) {
+        String requested = state == null ? getIntent().getStringExtra(EXTRA_SECTION) : null;
+        if ("root".equals(requested)) {
+            showRoot();
+        } else if ("playback_audio".equals(requested) || "library_posters".equals(requested)) {
+            seedParentBreadcrumbsFor(requested);
+            if ("root".equals(requested)) {
+            showRoot();
+        } else if ("playback_audio".equals(requested)) playbackAudioGroup();
+            else libraryAndPostersGroup();
+        } else if (state == null && getIntent().getBooleanExtra(EXTRA_REMOTE_SETTINGS, false)) {
             seedParentBreadcrumbsFor("remote");
             remoteSettings();
         } else {
@@ -65,9 +76,21 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         }
     }
 
-    static void openRemoteSettings(android.app.Activity activity) {
-        activity.startActivity(new Intent(activity, CinemaSettingsActivity.class)
-                .putExtra(EXTRA_REMOTE_SETTINGS, true));
+    static Intent rootIntent(android.content.Context context) {
+        return new Intent(context, CinemaSettingsActivity.class).putExtra(EXTRA_SECTION, "root");
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == CinemaNovaLegacyPrefs.CLASSIC_REQUEST && result != RESULT_CANCELED) {
+            setResult(result, data);
+            finish();
+        }
+    }
+
+    public static Intent sectionIntent(android.content.Context context, boolean playback) {
+        return new Intent(context, CinemaSettingsActivity.class)
+                .putExtra(EXTRA_SECTION, playback ? "playback_audio" : "library_posters");
     }
 
     private void seedParentBreadcrumbsFor(String pageId) {
@@ -80,20 +103,18 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 savedFocusKeys.putIfAbsent("playback_audio", focusKey(getString(com.archos.mediacenter.video.R.string.cinema_cinema_engine)));
                 savedFocusKeys.putIfAbsent("root", focusKey(l("التشغيل والصوت والترجمة", "Playback, Audio & Subtitles")));
             }
-            case "playback_filters" -> savedFocusKeys.putIfAbsent("root", focusKey(l("المشاهدة العائلية وتخطي الإعلانات", "Family Watch & Skip Ads")));
             case "library_posters" -> savedFocusKeys.putIfAbsent("root", focusKey(l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage")));
             case "storage_cache" -> {
                 savedFocusKeys.putIfAbsent("library_posters", focusKey(l("التخزين وتنظيف الكاش الآمن", "Storage & Safe Cache Cleaner")));
                 savedFocusKeys.putIfAbsent("root", focusKey(l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage")));
             }
-            case "metadata", "posters" -> {
+            case "metadata" -> {
                 savedFocusKeys.putIfAbsent("library_posters", focusKey(l("مصدر البيانات وتحديث البوسترات", "Metadata Source & Poster Refresh")));
                 savedFocusKeys.putIfAbsent("root", focusKey(l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage")));
             }
-            case "libraries" -> savedFocusKeys.putIfAbsent("root", focusKey(l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage")));
             case "connections" -> savedFocusKeys.putIfAbsent("root", focusKey(l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync")));
             case "remote" -> {
-                savedFocusKeys.putIfAbsent("connections", focusKey(l("ريموت الهاتف والأذونات", "Phone Remote & Permissions")));
+                savedFocusKeys.putIfAbsent("connections", focusKey(l("ريموت الهاتف ولوحة المفاتيح", "Phone Remote & Keyboard")));
                 savedFocusKeys.putIfAbsent("root", focusKey(l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync")));
             }
             case "phone_sync" -> {
@@ -106,10 +127,9 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 savedFocusKeys.putIfAbsent("root", focusKey(l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync")));
             }
             case "system" -> savedFocusKeys.putIfAbsent("root", focusKey(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates")));
-            case "about" -> savedFocusKeys.putIfAbsent("root", focusKey(getString(R.string.cinema_about_licenses)));
-            case "network" -> {
-                savedFocusKeys.putIfAbsent("system", focusKey(getString(com.archos.mediacenter.video.R.string.cinema_network)));
-                savedFocusKeys.putIfAbsent("root", focusKey(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates")));
+            case "about" -> {
+                seedParentBreadcrumbsFor("system");
+                savedFocusKeys.putIfAbsent("system", focusKey(getString(R.string.cinema_about_licenses)));
             }
         }
     }
@@ -117,6 +137,12 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void restorePersistedSettingsPage() {
         String savedPage = prefs.getString(PREF_SETTINGS_PAGE, "root");
         String resolvedPage = savedPage == null ? "root" : savedPage;
+        resolvedPage = switch (resolvedPage) {
+            case "posters" -> "metadata";
+            case "libraries", "network" -> "library_posters";
+            case "playback_filters" -> "playback_audio";
+            default -> resolvedPage;
+        };
         persistedFocusKey = prefs.getString(PREF_SETTINGS_KEY, null);
         persistedFocusIndex = prefs.getInt(PREF_SETTINGS_INDEX, -1);
         persistedScrollY = prefs.getInt(PREF_SETTINGS_SCROLL_Y, -1);
@@ -135,19 +161,15 @@ public class CinemaSettingsActivity extends LeanbackActivity {
             case "language" -> languageGroup();
             case "library_posters" -> libraryAndPostersGroup();
             case "playback_audio" -> playbackAudioGroup();
-            case "playback_filters" -> playbackFiltersPage();
-            case "libraries" -> librariesPage();
             case "metadata" -> metadataPage();
             case "connections" -> connectionsGroup();
             case "phone_sync" -> phoneSyncStatusPage();
             case "system" -> systemGroup();
             case "about" -> aboutLicenses();
-            case "network" -> networkPage();
             case "cinema_engine" -> cinemaEngine();
             case "trakt" -> traktSettings();
             case "appearance" -> appearance();
             case "remote" -> remoteSettings();
-            case "posters" -> posterSettings();
             default -> showRoot();
         }
     }
@@ -204,12 +226,14 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         pageTitle=name;
         rootPage=false;
         restoringPageFocus=true;
-        ScrollView scroll=new ScrollView(this);scroll.setBackground(CinemaUi.surface());scrollView=scroll;
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(CinemaSettingsStyle.CANVAS);scroll.setClipChildren(true);scroll.setClipToPadding(true);FocusGlowHelper.watch(scroll);scrollView=scroll;
         if(arabic(this))scroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(this,CinemaTokens.UTILITY_GUTTER),dp(this,CinemaTokens.SAFE),dp(this,CinemaTokens.UTILITY_GUTTER),dp(this,CinemaTokens.SAFE));
         content.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
         scroll.addView(content);setContentView(scroll);
-        TextView title=text(this,CinemaTokens.PAGE_TITLE,true);title.setText(name);title.setPadding(0,0,0,dp(this,18));content.addView(title);
+        TextView title=text(this,CinemaTokens.PAGE_TITLE,true);title.setTextColor(CinemaSettingsStyle.GLOW);title.setText(name);title.setPadding(0,0,0,dp(this,18));content.addView(title);
         LinearLayout pageContent=content;
         String restore=persistedFocusKey!=null?persistedFocusKey:savedFocusKeys.get(pid);
         int savedIndex=persistedFocusIndex>=0?persistedFocusIndex:savedFocusPositions.getOrDefault(pid,1);
@@ -267,11 +291,15 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     }
     private String focusKey(String label){return label.replaceFirst("^[✓✕○]\\s*", "").split(" · ",2)[0].trim();}
     private void button(String title,Runnable action){
-        rowButton(R.drawable.cinema_ic_system, title, null, null, action);
+        rowButton(R.drawable.ic_ui_unlink, title, null, null, action);
     }
     private void iconButton(int iconRes, String title, String subtitle, Runnable action){
         rowButton(iconRes, title, subtitle, null, action);
     }
+    // A settings setter can synchronously rebuild this page. Carry the clicked thumb across that bind.
+    private String changingToggleKey;
+    private Boolean previousToggleState;
+
     private void rowButton(int iconRes, String title, String subtitle, Boolean toggleState, Runnable action){
         final String ownerPageId = currentPageId;
         final String cardKey = focusKey(title);
@@ -285,30 +313,49 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 if (scrollView != null) savedScrollPositions.put(ownerPageId, Math.max(0, scrollView.getScrollY()));
             }
         };
-        holder[0] = CinemaUi.settingsCard(this, content, iconRes, title, subtitle, toggleState, rememberFocus, action == null ? null : () -> {
+        holder[0] = TvSettingsRow.add(this, content, iconRes, title, subtitle, toggleState, rememberFocus, action == null ? null : () -> {
             if (ownerPageId != null && holder[0] != null && content != null && holder[0].getParent() == content) {
                 int idx = content.indexOfChild(holder[0]);
                 if (idx >= 0) savedFocusPositions.put(ownerPageId, idx);
                 savedFocusKeys.put(ownerPageId, cardKey);
                 if (scrollView != null) savedScrollPositions.put(ownerPageId, Math.max(0, scrollView.getScrollY()));
             }
-            action.run();
+            changingToggleKey = toggleState == null ? null : ownerPageId + "/" + cardKey;
+            previousToggleState = toggleState;
+            try {
+                action.run();
+            } finally {
+                changingToggleKey = null;
+                previousToggleState = null;
+            }
         });
+        if (toggleState != null && previousToggleState != null && !previousToggleState.equals(toggleState)
+                && (ownerPageId + "/" + cardKey).equals(changingToggleKey)) {
+            CinemaSwitchView thumb = TvSettingsRow.toggle(holder[0]);
+            thumb.snapTo(previousToggleState);
+            thumb.setChecked(toggleState);
+        }
         if (action == null) {
             holder[0].setClickable(false);
             holder[0].setAlpha(0.5f);
         }
         holder[0].setTag(cardKey);
     }
-    private void note(String value){TextView t=text(this,CinemaTokens.LABEL,false);t.setText(value);t.setPadding(0,dp(this,8),0,dp(this,14));content.addView(t);}
+    private void note(String value){TextView t=text(this,CinemaTokens.LABEL,false);t.setTextColor(CinemaSettingsStyle.BODY);t.setText(CinemaSettingsStyle.summary(value));t.setPadding(0,dp(this,8),0,dp(this,14));content.addView(t);}
     private void sectionHeader(String title) {
         TextView header = text(this, 14, true);
         header.setText(title);
-        header.setTextColor(CinemaTokens.GOLD);
+        header.setTextColor(CinemaSettingsStyle.GLOW);
         header.setFocusable(false);
         header.setClickable(false);
         header.setPaddingRelative(dp(this, 6), dp(this, 14), dp(this, 6), dp(this, 6));
         content.addView(header);
+        View divider = new View(this);
+        divider.setBackground(new android.graphics.drawable.GradientDrawable(arabic(this)
+                ? android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT
+                : android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0x66f59e0b, 0x33e4e4e7}));
+        content.addView(divider, new LinearLayout.LayoutParams(-1, dp(this, 1)));
     }
     private String l(String ar,String en){return label(this,ar,en);}
     private void advanced(){CinemaNovaLegacyPrefs.openLegacyAdvancedPlayerSettings(this);}
@@ -345,47 +392,41 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         refreshStorageSummaryAsync(null);
 
         sectionHeader(l("الواجهة واللغة", "Interface & Language"));
-        iconButton(R.drawable.cinema_globe,
+        iconButton(R.drawable.ic_ui_languages,
                 l("اللغة وأولوية اللغات", "Language & Priorities"),
-                l("التطبيق: ", "App: ") + currentAppLanguageLabel()
-                        + l(" · البوسترات: ", " · Posters: ") + currentMetadataLangLabel(),
+                l("التطبيق: ", "App: ") + currentAppLanguageLabel() + " · " + currentMetadataLangLabel(),
                 this::languageGroup);
-        iconButton(R.drawable.cinema_ic_appearance,
+        iconButton(R.drawable.ic_ui_panels_top_left,
                 l("المظهر وتخصيص الشاشة الرئيسية", "Appearance & Home Screen"),
-                l("ترتيب الأقسام والإعلانات · البوسترات · الساعة والطقس", "Sections & Trailers order · Posters · Clock & Weather"),
+                l("ترتيب الأقسام والإعلانات · الساعة والطقس", "Sections & trailers · Clock & weather"),
                 this::appearance);
 
         sectionHeader(l("التشغيل والمحتوى", "Playback & Content"));
-        iconButton(R.drawable.cinema_play_movie,
+        String activeEngine = CinemaEngineBoundary.usesMedia3(this) ? "Media3" : "AVOS";
+        iconButton(R.drawable.ic_ui_monitor_play,
                 l("التشغيل والصوت والترجمة", "Playback, Audio & Subtitles"),
-                l("أولوية الصوت · محرّك السينما · الترجمة · المشغّل المتقدم", "Audio Priority · Cinema Engine · Subtitles · Advanced Player"),
+                activeEngine + l(" · أولوية الصوت · الترجمة الموحّدة · سلوك المشاهدة",
+                        " · Audio Priority · Unified Subtitles · Watch Behavior"),
                 this::playbackAudioGroup);
-        iconButton(R.drawable.cinema_ic_shield,
-                l("المشاهدة العائلية وتخطي الإعلانات", "Family Watch & Skip Ads"),
-                l("المشاهدة العائلية: ", "Family Watch: ") + CinemaPlaybackOption.FAMILY_WATCH.state(this)
-                        + l(" · تخطّي الإعلانات: ", " · Skip Ads: ") + CinemaPlaybackOption.SKIP_ADS.state(this),
-                this::playbackFiltersPage);
-        iconButton(R.drawable.cinema_addons, getString(R.string.addon_hub_title),
+        iconButton(R.drawable.ic_ui_puzzle, getString(R.string.addon_hub_title),
                 getString(R.string.addon_settings_description), this::addonsSettings);
-        iconButton(R.drawable.cinema_folder,
+        iconButton(R.drawable.ic_ui_library,
                 l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage"),
-                l("مصادر SMB · البوسترات (", "SMB Sources · Posters (") + currentAutoRefreshLabel()
-                        + l(") · التخزين والكاش", ") · Storage & Cache"),
+                l("مصادر SMB وUSB · البوسترات (", "SMB & USB Sources · Posters (") + currentAutoRefreshLabel()
+                        + l(") · التقييمات · الكاش", ") · Ratings · Cache"),
                 this::libraryAndPostersGroup);
 
         sectionHeader(l("الاتصال والنظام", "Connections & System"));
-        iconButton(R.drawable.cinema_ic_addons,
+        iconButton(R.drawable.ic_ui_smartphone,
                 l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync"),
-                l("ربط الهاتف · الريموت وADB المحلي · المزامنة وTrakt", "Link Phone · Remote & Local ADB · Sync & Trakt"),
+                l("ربط الهاتف (QR) · الريموت · المزامنة وTrakt", "Link Phone (QR) · Remote · Sync & Trakt"),
                 this::connectionsGroup);
-        iconButton(R.drawable.cinema_ic_system,
+        iconButton(R.drawable.ic_ui_settings,
                 l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates"),
                 com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME)
-                        + l(" · التحديثات · معالج الصلاحيات", " · Updates · Permissions Wizard"),
+                        + l(" · الصلاحيات وSMB وADB · مراقب الأداء · ربط QR",
+                                " · Permissions, SMB & ADB · HUD · QR Link"),
                 this::systemGroup);
-        iconButton(R.drawable.cinema_ic_shield, getString(R.string.cinema_about_licenses),
-                l("الإصدار والمطوّر وتراخيص المكوّنات", "Version, developer and component licenses"),
-                this::aboutLicenses);
     }
 
     private void storageAndCachePage() {
@@ -399,7 +440,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        card.setBackground(rounded(0xff1d1e21, dp(this, 14), 0xff4c4637));
+        card.setBackground(rounded(CinemaSettingsStyle.CARD, dp(this, 14), CinemaSettingsStyle.EDGE));
         card.setPadding(dp(this, 18), dp(this, 16), dp(this, 18), dp(this, 16));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.bottomMargin = dp(this, 14);
@@ -412,20 +453,20 @@ public class CinemaSettingsActivity extends LeanbackActivity {
 
         TextView heading = text(this, 17, true);
         heading.setText(l("تحليل الكاش الآمن للشاشة", "Safe Cache Breakdown"));
-        heading.setTextColor(CinemaTokens.GOLD);
+        heading.setTextColor(CinemaSettingsStyle.GOLD);
         heading.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         headerRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView totalBadge = text(this, 13, true);
         totalBadge.setText(l("جارٍ الحساب…", "Calculating…"));
-        totalBadge.setTextColor(0xff141517);
-        totalBadge.setBackground(rounded(CinemaTokens.GOLD, dp(this, 10), 0));
+        totalBadge.setTextColor(CinemaSettingsStyle.CANVAS);
+        totalBadge.setBackground(rounded(CinemaSettingsStyle.GOLD, dp(this, 10), 0));
         totalBadge.setPadding(dp(this, 12), dp(this, 4), dp(this, 12), dp(this, 4));
         headerRow.addView(totalBadge);
 
         LinearLayout rowsBox = new LinearLayout(this);
         rowsBox.setOrientation(LinearLayout.VERTICAL);
-        rowsBox.setBackground(rounded(0xff151619, dp(this, 10), 0xff2c2d33));
+        rowsBox.setBackground(rounded(CinemaSettingsStyle.CANVAS, dp(this, 10), CinemaSettingsStyle.EDGE));
         rowsBox.setPadding(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
         LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, -2);
         boxLp.topMargin = dp(this, 10);
@@ -440,7 +481,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         safetyNote.setText(l(
                 "تنظيف آمن بالكامل: يحذف الملفات المؤقتة وبقايا البث فقط، ولا يمس ربط الهاتف أو الإضافات أو حساب Trakt أو تقدم المشاهدة أو الإعدادات.",
                 "100% Safe: clears temporary buffers and caches only. Phone Link, add-ons, Trakt, watch progress, and settings stay untouched."));
-        safetyNote.setTextColor(0xffb4b4bd);
+        safetyNote.setTextColor(CinemaSettingsStyle.MUTED);
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(-1, -2);
         noteLp.topMargin = dp(this, 10);
         card.addView(safetyNote, noteLp);
@@ -463,11 +504,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         reloadSizes.run();
 
         sectionHeader(l("التنظيف اليدوي الآمن", "Manual Safe Cleanup"));
-        iconButton(R.drawable.cinema_ic_system,
+        iconButton(R.drawable.ic_ui_brush_cleaning,
                 l("تنظيف الكاش الآمن الآن", "Clean Safe Cache Now"),
                 l("تحرير بقايا التورنت وحزم التحديث والصور والملفات المؤقتة فوراً دون المساس ببياناتك",
                         "Free torrent remnants, old update APKs, image caches & temp files safely"),
-                () -> dialog(this)
+                () -> settingsDialog(this)
                         .setTitle(l("تنظيف الكاش الآمن الآن؟", "Clean Safe Cache Now?"))
                         .setMessage(l("سيتم تحرير حوالي ", "Approximately ")
                                 + CinemaCacheMaintenance.formatSize(latest[0].totalBytes())
@@ -486,11 +527,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                         .setNegativeButton(android.R.string.cancel, null)
                         .show());
 
-        iconButton(R.drawable.cinema_ic_posters,
+        iconButton(R.drawable.ic_ui_eraser,
                 l("مسح كاش البوسترات والبيانات فقط", "Clear Posters & Metadata Cache Only"),
                 l("حذف صور البوسترات وملفات TMDB المخبأة فقط وإعادة تنزيلها بنظافة",
                         "Delete cached poster images & TMDB JSON files only and re-fetch cleanly"),
-                () -> dialog(this)
+                () -> settingsDialog(this)
                         .setTitle(l("مسح كاش البوسترات والبيانات", "Clear Posters & Metadata Cache"))
                         .setMessage(l("سيتم حذف صور البوسترات وبيانات TMDB المخبأة وإعادة تنزيلها دون المساس بسجل المشاهدة أو الإعدادات.",
                                 "Cached poster images and TMDB metadata JSON files will be deleted and reloaded. Watch history and settings remain untouched."))
@@ -517,7 +558,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 + (lastRun > 0L
                         ? l(" · آخر صيانة حرّرت: ", " · Last run freed: ") + CinemaCacheMaintenance.formatSize(lastFreed)
                         : l(" · يزيل بقايا التورنت والتحديثات تلقائياً", " · Auto-prunes orphan torrents & stale APKs"));
-        rowButton(R.drawable.cinema_ic_shield,
+        rowButton(R.drawable.ic_ui_brush_cleaning,
                 l("الصيانة الذاتية الذكية التلقائية", "Smart Auto Self-Maintenance"),
                 smartSub,
                 smartOn,
@@ -526,7 +567,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                     storageAndCachePage();
                 });
 
-        iconButton(R.drawable.cinema_ic_updates,
+        iconButton(R.drawable.ic_ui_refresh_ccw,
                 l("تشغيل الصيانة الذكية الآن", "Run Smart Maintenance Now"),
                 l("حذف بقايا التورنت وحزم التحديث القديمة وتقليص الكاش الزائد مع إبقاء البوسترات الحديثة",
                         "Prune orphan torrent buffers, stale APKs & excess cache while keeping recent posters"),
@@ -554,13 +595,13 @@ public class CinemaSettingsActivity extends LeanbackActivity {
 
         TextView lbl = text(this, 13, false);
         lbl.setText(labelText);
-        lbl.setTextColor(0xffe4e4e7);
+        lbl.setTextColor(CinemaSettingsStyle.BRIGHT_SILVER);
         lbl.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         row.addView(lbl, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView val = text(this, 13, true);
         val.setText("…");
-        val.setTextColor(CinemaTokens.GOLD);
+        val.setTextColor(CinemaSettingsStyle.GOLD);
         row.addView(val);
         return val;
     }
@@ -568,11 +609,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void languageGroup(){
         currentPageId="language";homePage=false;backTarget=this::showRoot;currentRender=this::languageGroup;
         page(l("اللغة وأولوية اللغات", "Language & Priorities"));
-        iconButton(R.drawable.cinema_globe,
+        iconButton(R.drawable.ic_ui_languages,
                 l("لغة التطبيق", "App Language"),
                 l("اللغة الحالية: ", "Current language: ") + currentAppLanguageLabel(),
                 this::appLanguage);
-        iconButton(R.drawable.cinema_ic_posters,
+        iconButton(R.drawable.ic_ui_image,
                 l("لغة البوسترات والتقييمات", "Posters & Metadata Language"),
                 l("المختار حالياً: ", "Selected: ") + currentMetadataLangLabel(),
                 this::metadataLanguage);
@@ -581,20 +622,24 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void libraryAndPostersGroup(){
         currentPageId="library_posters";homePage=false;backTarget=this::showRoot;currentRender=this::libraryAndPostersGroup;
         page(l("المكتبة والبوسترات والتخزين", "Library, Posters & Storage"));
-        iconButton(R.drawable.cinema_network, getString(com.archos.mediacenter.video.R.string.cinema_manage_library_sources),
+        iconButton(R.drawable.ic_ui_folder_tree, getString(com.archos.mediacenter.video.R.string.cinema_manage_library_sources),
                 l("مجلدات الشبكة (SMB) والتخزين الداخلي وUSB", "SMB network shares, internal & USB video folders"),
                 () -> startActivity(new Intent(this, CinemaNetworkActivity.class)));
-        iconButton(R.drawable.cinema_ic_posters, l("مصدر البيانات وتحديث البوسترات", "Metadata Source & Poster Refresh"),
+        iconButton(R.drawable.ic_ui_image_down, l("مصدر البيانات وتحديث البوسترات", "Metadata Source & Poster Refresh"),
                 l("المصدر: ", "Source: ") + (OpenMetadata.enabled(this) ? l("مصادر مفتوحة", "Open Providers") : "TMDb")
                         + l(" · التحديث التلقائي: ", " · Auto-refresh: ") + currentAutoRefreshLabel(),
                 this::metadataPage);
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_rating_sources),
+        iconButton(R.drawable.ic_ui_star, getString(com.archos.mediacenter.video.R.string.cinema_rating_sources),
                 l("تحديث قاعدة بيانات IMDb وإعداد مفتاح OMDb", "Update IMDb dataset & configure OMDb key"),
                 () -> startActivity(new Intent(this, CinemaRatingsActivity.class)));
-        iconButton(R.drawable.cinema_folder, getString(com.archos.mediacenter.video.R.string.cinema_advanced_library_lists),
-                l("استعراض وإدارة قوائم الفيديو المخصّصة", "Browse and manage custom video lists"),
-                () -> CinemaNovaLegacyPrefs.openLegacyCustomVideoLists(this));
-        iconButton(R.drawable.cinema_ic_system,
+        iconButton(R.drawable.ic_ui_radio, getString(R.string.addon_live_sources),
+                l("قنوات البث المباشر وتصفية الدول والفئات المفضّلة", "Live TV channels, country & category filters"),
+                () -> startActivity(new Intent(this, CinemaLiveActivity.class).putExtra(OPEN_SETTINGS, true)));
+        iconButton(R.drawable.ic_ui_list_plus, getString(R.string.addon_iptv),
+                l("إضافة وإدارة قوائم M3U وحسابات Xtream", "Add & manage M3U playlists and Xtream IPTV sources"),
+                () -> startActivity(new Intent(this, CinemaLiveActivity.class)
+                        .putExtra(CinemaLiveActivity.CUSTOM, true).putExtra(OPEN_SETTINGS, true)));
+        iconButton(R.drawable.ic_ui_hard_drive,
                 l("التخزين وتنظيف الكاش الآمن", "Storage & Safe Cache Cleaner"),
                 storageSubtitleCache != null ? storageSubtitleCache
                         : l("تحليل وتنظيف الكاش المؤقت والصيانة الذاتية الذكية", "Inspect & clean temp cache and smart self-maintenance"),
@@ -604,85 +649,104 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void playbackAudioGroup(){
         currentPageId="playback_audio";homePage=false;backTarget=this::showRoot;currentRender=this::playbackAudioGroup;
         page(l("التشغيل والصوت والترجمة", "Playback, Audio & Subtitles"));
+        sectionHeader(l("المحرّكات والفيديو", "Engines & video"));
         String engineTitle = l("محرّك التشغيل", "Playback Engine");
-        String[] engines = {l("Media3 (المشغّل الحديث — موصى به)", "Media3 (Modern Engine — Recommended)"),
-                l("المشغّل التقليدي", "Legacy Player")};
-        int selected = CinemaEngineBoundary.usesMedia3(this) ? 0 : 1;
-        iconButton(R.drawable.cinema_play_movie, engineTitle, engines[selected], () ->
-                CinemaUi.dialog(this).setTitle(engineTitle).setSingleChoiceItems(engines, selected, (dialog, index) -> {
+        String[] engines = {
+                l("Media3 (المشغّل الحديث — موصى به)", "Media3 (Modern Engine — Recommended)"),
+                l("AVOS (المشغّل التقليدي)", "AVOS (Legacy Engine)")
+        };
+        boolean media3 = CinemaEngineBoundary.usesMedia3(this);
+        int selected = media3 ? 0 : 1;
+        iconButton(R.drawable.ic_ui_monitor_play, engineTitle, engines[selected], () ->
+                CinemaUi.settingsDialog(this).setTitle(engineTitle).setSingleChoiceItems(engines, selected, (dialog, index) -> {
                     CinemaEngineBoundary.setPlaybackEngine(this, index == 0);
                     CinemaLinkServer.notifyTvSettingsMutated(this);
                     dialog.dismiss();
                     playbackAudioGroup();
                 }).show());
-        iconButton(R.drawable.cinema_ic_audio, getString(R.string.addon_preferred_audio),
+        iconButton(R.drawable.ic_ui_monitor_cog, getString(com.archos.mediacenter.video.R.string.cinema_cinema_engine),
+                "HDMI · " + currentDisplayModeLabel() + " · " + (CinemaEngineBoundary.getDisplaySwitchDelayMs(this) / 1000.0) + " s",
+                this::cinemaEngine);
+        if (!media3) {
+            iconButton(R.drawable.ic_ui_sliders_horizontal, getString(com.archos.mediacenter.video.R.string.cinema_advanced_video_and_audio_settings),
+                    l("فك الترميز وتوقيت الصوت والفيديو وخيارات AVOS", "Hardware decoding, A/V timing & AVOS preferences"),
+                    this::advanced);
+        }
+        iconButton(R.drawable.ic_brand_youtube, getString(R.string.cinema_ambient_playback_settings),
+                l("جودة العرض المحيطي ومحرك تشغيل مشاهد YouTube", "Ambient video quality cap & playback engine"),
+                () -> AmbientYoutubeSettingsDialog.show(this, getSharedPreferences("cinema_ambient_youtube", MODE_PRIVATE)));
+
+        sectionHeader(l("الصوت", "Audio"));
+        iconButton(R.drawable.ic_ui_volume_2, getString(R.string.addon_preferred_audio),
                 CinemaPreferredAudio.label(this), () -> CinemaPreferredAudio.choose(this, this::playbackAudioGroup));
-        iconButton(R.drawable.cinema_ic_audio, getString(com.archos.mediacenter.video.R.string.cinema_cinema_engine),
-                currentDisplayModeLabel() + " · " + (CinemaEngineBoundary.getDisplaySwitchDelayMs(this) / 1000.0) + " s", this::cinemaEngine);
-        iconButton(R.drawable.cinema_subtitles,
+
+        sectionHeader(l("الترجمة", "Subtitles"));
+        iconButton(R.drawable.ic_ui_subtitles,
                 l("إعدادات الترجمة الموحّدة ومصادرها", "Unified Subtitle Settings & Sources"),
                 com.meedx.providers.UnifiedSubtitleConfig.searchSelectionSummary(this, arabic(this))
                         + " · " + com.meedx.providers.UnifiedSubtitleConfig.languageDisplay(
                                 com.meedx.providers.UnifiedSubtitleConfig.primaryLanguage(this), arabic(this))
-                        + l(" · المظهر والمزامنة مع الهاتف", " · Appearance & Phone Sync"),
+                        + l(" · المزامنة مع الهاتف", " · Phone Sync"),
                 () -> SubtitleSources.settings(this));
-        iconButton(R.drawable.cinema_ic_appearance,
+        iconButton(R.drawable.ic_ui_palette,
                 l("مظهر وموضع وتوقيت الترجمة", "Subtitle Appearance, Position & Timing"),
-                com.meedx.providers.UnifiedSubtitleConfig.appearanceSummary(this, arabic(this)),
-                () -> CinemaSubtitleAppearancePanel.showStandaloneDialog(this, this::playbackAudioGroup));
-        iconButton(R.drawable.cinema_play_movie, getString(com.archos.mediacenter.video.R.string.cinema_advanced_video_and_audio_settings),
-                l("إعدادات فك الترميز والمزامنة والمشغّل المتقدمة والاستيراد/التصدير", "Hardware decoding, A/V, player preferences & import/export"), this::advanced);
-    }
+                l("الحجم: ", "Size: ") + com.meedx.providers.UnifiedSubtitleConfig.textSize(this) + " sp · "
+                        + l("الموضع: ", "Position: ") + com.meedx.providers.UnifiedSubtitleConfig.vpos(this) + "%"
+                        + l(" · اللون والحدود ومزامنة التوقيت", " · Color, outline & live timing"),
+                () -> SubsourceSettingsActivity.openAppearance(this));
 
-    private void playbackFiltersPage() {
-        homePage = false;
-        backTarget = this::showRoot;
-        currentPageId = "playback_filters";
-        currentRender = this::playbackFiltersPage;
-        page(l("المشاهدة العائلية وتخطي الإعلانات", "Family Watch & Skip Ads"));
-        for (CinemaPlaybackOption option : CinemaPlaybackOption.values()) {
-            if (!option.available()) {
-                rowButton(option.icon, getString(option.title), option.state(this), null, null);
-                continue;
-            }
-            String source = option == CinemaPlaybackOption.FAMILY_WATCH
-                    ? l("يتخطّى المشاهد المحددة في CleanStream وMovieHavenDB ‏(CC BY 4.0) وملفات .mcf، ويقرأ أوصاف المشاهد في الترجمة عند غياب التوقيتات",
-                        "Uses CleanStream, MovieHavenDB (CC BY 4.0), .mcf files, and caption descriptions when timings are unavailable")
-                    : l("يتخطّى الإعلانات والمقدمات والفواصل المحددة على الإنترنت أو في فصول الفيديو وملفات .edl",
-                        "Skips marked ads, intros and breaks using online timings, chapters or .edl files");
-            rowButton(option.icon, getString(option.title), source, option.enabled(this), () -> {
-                option.toggle(this);
-                CinemaLinkServer.notifyTvSettingsMutated(this);
-                playbackFiltersPage();
-            });
-        }
-    }
-
-    private void librariesPage(){
-        currentPageId="libraries";homePage=false;backTarget=this::libraryAndPostersGroup;currentRender=this::librariesPage;
-        page(getString(com.archos.mediacenter.video.R.string.cinema_libraries));
-        iconButton(R.drawable.cinema_network, getString(com.archos.mediacenter.video.R.string.cinema_manage_library_sources),
-                l("إضافة أو تعديل مجلدات الفيديو على الشبكة والتخزين", "Add or manage network & storage video folders"),
-                ()->startActivity(new Intent(this,CinemaNetworkActivity.class)));
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_rating_sources),
-                l("تحديث قاعدة بيانات IMDb وإعداد مفتاح OMDb", "Update IMDb dataset & configure OMDb key"),
-                ()->startActivity(new Intent(this,CinemaRatingsActivity.class)));
-        iconButton(R.drawable.cinema_folder, getString(com.archos.mediacenter.video.R.string.cinema_advanced_library_lists),
-                l("استعراض وإدارة قوائم الفيديو المخصّصة", "Browse and manage custom video lists"),
-                ()->CinemaNovaLegacyPrefs.openLegacyCustomVideoLists(this));
+        sectionHeader(l("سلوك التشغيل", "Playback behavior"));
+        boolean autoResume = prefs.getBoolean("display_resume_box", true);
+        rowButton(R.drawable.ic_ui_bookmark,
+                l("استئناف التشغيل تلقائياً", "Auto-resume playback"),
+                (autoResume ? l("مفعّل · ", "Enabled · ") : l("غير مفعّل · ", "Not enabled · "))
+                        + l("متابعة الأفلام والحلقات من آخر موضع توقفت عنده",
+                                "Continue movies and episodes from your last watched position"),
+                autoResume, () -> {
+                    prefs.edit().putBoolean("display_resume_box", !autoResume).apply();
+                    playbackAudioGroup();
+                });
     }
 
     private void metadataPage(){
         currentPageId="metadata";homePage=false;backTarget=this::libraryAndPostersGroup;currentRender=this::metadataPage;
         page(l("مصدر البيانات وتحديث البوسترات", "Metadata Source & Poster Refresh"));
+        sectionHeader(l("البوسترات والخلفيات", "Posters & Backdrops"));
+        iconButton(R.drawable.ic_ui_grid_3x3, getString(com.archos.mediacenter.video.R.string.cinema_posters_per_row),
+                l("العدد الحالي: ", "Selected: ") + prefs.getInt(HomePreferences.COUNT, 6),
+                () -> CinemaUi.settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_posters_per_row))
+                        .setItems(new String[]{"4", "5", "6", "7", "8", "9"}, (d, w) -> {
+                            prefs.edit().putInt(HomePreferences.COUNT, w + 4).apply();
+                            metadataPage();
+                        }).show());
+        iconButton(R.drawable.ic_ui_scaling, getString(com.archos.mediacenter.video.R.string.cinema_poster_size),
+                l("الحجم الحالي: ", "Selected: ") + posterSizeLabel(),
+                () -> CinemaUi.settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_poster_size))
+                        .setItems(new String[]{
+                                getString(com.archos.mediacenter.video.R.string.cinema_small),
+                                getString(com.archos.mediacenter.video.R.string.cinema_medium),
+                                getString(com.archos.mediacenter.video.R.string.cinema_large)}, (d, w) -> {
+                            prefs.edit().putString(HomePreferences.SIZE, new String[]{"small", "medium", "large"}[w]).apply();
+                            metadataPage();
+                        }).show());
+        iconButton(R.drawable.ic_ui_image, getString(com.archos.mediacenter.video.R.string.cinema_backdrop_quality),
+                l("الجودة الحالية: ", "Current quality: ") + currentBackdropLabel(),
+                () -> CinemaUi.settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_backdrop_quality))
+                        .setItems(new String[]{
+                                getString(com.archos.mediacenter.video.R.string.cinema_balanced_1280),
+                                getString(com.archos.mediacenter.video.R.string.cinema_high_1920)}, (d, w) -> {
+                            prefs.edit().putString(HomePreferences.BACKDROP, w == 0 ? "balanced" : "high").apply();
+                            metadataPage();
+                        }).show());
+
         metadataSourceRow();
         autoRefreshMetadataRow(this::metadataPage);
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_fetch_missing_posters),
+        iconButton(R.drawable.ic_ui_image_down, getString(com.archos.mediacenter.video.R.string.cinema_fetch_missing_posters),
                 l("تنزيل البوسترات الناقصة فقط دون مسح الكاش", "Download missing posters without clearing cache"),
                 () -> requestPosterRefresh("missing"));
-        iconButton(R.drawable.cinema_ic_updates, l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"),
+        iconButton(R.drawable.ic_brand_themoviedatabase, l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"),
                 l("إعادة تحميل جميع البوسترات والسير والتقييمات", "Force refresh posters, cast & multi-ratings"), () ->
-                CinemaUi.dialog(this).setTitle(l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"))
+                CinemaUi.settingsDialog(this).setTitle(l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"))
                         .setMessage(getString(com.archos.mediacenter.video.R.string.cinema_library_posters_will_be_downloaded_again_from_tmdb))
                         .setPositiveButton(android.R.string.ok, (dialog, which) -> requestPosterRefresh("all"))
                         .setNegativeButton(android.R.string.cancel, null).show());
@@ -704,15 +768,15 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         currentPageId="connections";homePage=false;backTarget=this::showRoot;currentRender=this::connectionsGroup;
         com.meedx.providers.TraktSyncClient.migrateAndCleanCredentials(this);
         page(l("الاتصال ومزامنة الهاتف", "Connections & Phone Sync"));
-        iconButton(R.drawable.cinema_qr,
+        iconButton(R.drawable.ic_ui_qr_code,
                 l("ربط الهاتف (QR ورمز الاقتران)", "Link Phone (QR & Pairing Code)"),
                 l("مسح رمز QR أو استخدام رمز الاقتران للتحكم والمزامنة", "Scan QR code or pair Phone companion"),
                 () -> startActivity(new Intent(this, CinemaPhoneLinkActivity.class)));
-        iconButton(R.drawable.cinema_ic_remote,
-                l("ريموت الهاتف والأذونات", "Phone Remote & Permissions"),
-                l("حماية الخلفية (TCL وبقية الشاشات) · الوصول · الكيبورد", "Sleep guard · Accessibility · ADB · Keyboard"),
+        iconButton(R.drawable.ic_ui_gamepad_2,
+                l("ريموت الهاتف ولوحة المفاتيح", "Phone Remote & Keyboard"),
+                l("ريموت الويب · بدء الاتصال · لوحة المفاتيح", "Web remote · Startup · Keyboard"),
                 this::remoteSettings);
-        iconButton(R.drawable.cinema_ic_addons,
+        iconButton(R.drawable.ic_ui_smartphone,
                 l("حالة مزامنة الهاتف", "Phone Sync Status"),
                 compactPhoneSyncSummary(),
                 this::phoneSyncStatusPage);
@@ -741,7 +805,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 + "  ·  " + l("الترجمة: ", "Subtitles: ") + (hasSubKey ? l("محفوظة ✓", "Saved ✓") : l("تلقائي مجاني", "Free Auto"))
                 + "  ·  TMDb: " + (hasTmdb ? l("محفوظ ✓", "Saved ✓") : l("مفتوح", "Open")));
 
-        iconButton(R.drawable.cinema_ic_updates,
+        iconButton(R.drawable.ic_ui_refresh_ccw,
                 l("مزامنة من الهاتف الآن", "Sync from Phone Now"),
                 CinemaLinkServer.hasOnlineController()
                         ? l("طلب سحب آخر إعدادات Trakt والإضافات والمفاتيح من الهاتف المتصل", "Pull latest Trakt, addons & keys from connected Phone now")
@@ -762,7 +826,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                                 android.widget.Toast.LENGTH_LONG).show();
                     }
                 });
-        iconButton(R.drawable.cinema_ic_trakt,
+        iconButton(R.drawable.ic_brand_trakt,
                 l("حالة ومزامنة Trakt", "Trakt Sync Status"),
                 traktLinked
                         ? l("متصل من الهاتف ✓", "Synced from Phone ✓")
@@ -773,42 +837,63 @@ public class CinemaSettingsActivity extends LeanbackActivity {
     private void systemGroup(){
         currentPageId="system";homePage=false;backTarget=this::showRoot;currentRender=this::systemGroup;
         page(l("النظام والصلاحيات والتحديثات", "System, Permissions & Updates"));
-        iconButton(R.drawable.cinema_ic_updates,
+        iconButton(R.drawable.ic_ui_shield_check, l("إعداد الصلاحيات والخدمات",
+                "Permissions & services"),
+                l("الملفات وصلاحيات مشاركة SMB وإعادة فحص الكتابة وتفعيل ADB المحلي",
+                        "Files, SMB share access, write re-check & local ADB"),
+                () -> TvPermissionsWizardDialog.show(this));
+        iconButton(R.drawable.ic_ui_qr_code,
+                l("ربط تطبيق الهاتف (QR)", "Link Phone App (QR)"),
+                l("مسح رمز QR أو إدخال رمز الاقتران للتحكم والمزامنة مع الهاتف",
+                        "Scan QR code or pair Phone companion for remote & sync"),
+                () -> startActivity(new Intent(this, CinemaPhoneLinkActivity.class)));
+        sectionHeader(l("التشخيص والمطوّرون", "Diagnostics & developers"));
+        boolean hudEnabled = PlayerPerformanceHudSettings.enabled(this);
+        rowButton(R.drawable.ic_ui_activity, getString(R.string.perf_title),
+                hudEnabled
+                        ? l("مفعّل · يعرض الإطارات والبفر والمعالج أثناء التشغيل", "Enabled · Shows live FPS, buffer & decoder stats")
+                        : l("غير مفعّل · إظهار إحصائيات الأداء الحية أثناء المشاهدة", "Not enabled · Show live playback performance stats"),
+                hudEnabled, () -> {
+                    PlayerPerformanceHudSettings.toggle(this);
+                    systemGroup();
+                });
+        iconButton(R.drawable.ic_ui_picture_in_picture_2, getString(R.string.perf_position),
+                PlayerPerformanceHudSettings.positionLabel(this),
+                () -> PlayerPerformanceHudSettings.choosePosition(this, this::systemGroup));
+        iconButton(R.drawable.ic_ui_radar,
+                l("حالة الريموت الهجين واختباره", "Hybrid Remote Status & Test"),
+                l("حالة خادم الريموت وADB وخدمة الوصول", "Remote server, ADB and Accessibility status"),
+                () -> TvRemotePermissionKeeper.showRemoteManagerDialog(this, this::systemGroup));
+        sectionHeader(l("التحديثات ومعلومات الإصدار", "Updates & version"));
+        String ver = com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME);
+        iconButton(R.drawable.ic_brand_github,
                 l("التحديثات ومعلومات الإصدار", "Updates & Version"),
-                com.meedx.updates.AppUpdates.displayVersion(com.archos.mediacenter.video.BuildConfig.VERSION_NAME),
+                ver + l(" · التحقق من التحديثات وسجل الإصدار", " · Check for updates & release notes"),
                 ()->com.meedx.updates.AppUpdates.settings(this,true,
                 new com.meedx.updates.AppUpdates.NoteLabels(com.archos.mediacenter.video.R.string.cinema_update_patch_notes,
                         com.archos.mediacenter.video.R.string.cinema_update_notes_missing)));
-        iconButton(R.drawable.cinema_ic_shield, l("معالج الصلاحيات والخدمات (التخزين والبطارية والريموت)",
-                "Permissions & Services Wizard"),
-                l("التحقق من إدارة الملفات والبطارية والوصول وحماية TCL وADB المحلي", "Verify All Files Access, Battery, Accessibility, TCL & Local ADB"),
-                () -> TvPermissionsWizardDialog.show(this));
+        iconButton(R.drawable.ic_ui_info, getString(R.string.cinema_about_licenses),
+                ver + l(" · المطوّر وتراخيص المكوّنات المفتوحة", " · Developer & open-source licenses"),
+                this::aboutLicenses);
     }
 
     private void aboutLicenses() {
         homePage = false;
-        backTarget = this::showRoot;
+        backTarget = this::systemGroup;
         currentPageId = "about";
         currentRender = this::aboutLicenses;
         page(getString(R.string.cinema_about_licenses));
         note("Local Cinema · " + com.meedx.updates.AppUpdates.displayVersion(
-                "v" + com.archos.mediacenter.video.BuildConfig.VERSION_NAME));
+                com.archos.mediacenter.video.BuildConfig.VERSION_NAME));
         note(l("مشغّل Android TV للأفلام والمسلسلات والموسيقى من مكتباتك المحلية والشبكية. من تطوير MEEDX.",
                 "An Android TV player for movies, series and music from your local and network libraries. Developed by MEEDX."));
-        iconButton(R.drawable.cinema_ic_shield, getString(R.string.cinema_third_party_licenses),
+        iconButton(R.drawable.ic_ui_scroll_text, getString(R.string.cinema_third_party_licenses),
                 l("المكتبات المفتوحة المصدر والخطوط المدمجة", "Open-source libraries and bundled fonts"),
                 () -> ProjectLicenses.show(this, true, arabic(this), R.string.cinema_project_link_unavailable));
-        iconButton(R.drawable.cinema_ic_system, getString(R.string.cinema_source_code), "GitHub",
+        iconButton(R.drawable.ic_brand_github, getString(R.string.cinema_source_code), "GitHub",
                 () -> ProjectLinks.open(this, ProjectLinks.SOURCE, R.string.cinema_project_link_unavailable));
-        iconButton(R.drawable.cinema_network, l("موقع المشروع", "Project website"), "meedx.pages.dev",
+        iconButton(R.drawable.ic_ui_earth, l("موقع المشروع", "Project website"), "meedx.pages.dev",
                 () -> ProjectLinks.open(this, ProjectLinks.WEBSITE, R.string.cinema_project_link_unavailable));
-    }
-
-    private void networkPage(){
-        currentPageId="network";homePage=false;backTarget=this::systemGroup;currentRender=this::networkPage;
-        page(getString(com.archos.mediacenter.video.R.string.cinema_network));
-        iconButton(R.drawable.cinema_network, getString(com.archos.mediacenter.video.R.string.cinema_smb_files_and_network_sources),
-                l("تعديل مجلدات الشبكة المتصلة", "Configure SMB & local network shares"), ()->startActivity(new Intent(this,CinemaNetworkActivity.class)));
     }
 
     private void cinemaEngine(){
@@ -820,20 +905,14 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 profile.ramBytes()/1073741824.0,availability(profile.dolbyVision()),availability(profile.hdr10Plus()),
                 availability(profile.profile7Decoder()),profile.ultraEligible()?getString(com.archos.mediacenter.video.R.string.cinema_hardware_eligible):getString(com.archos.mediacenter.video.R.string.cinema_below_memory_threshold)));
         String[] modes={getString(com.archos.mediacenter.video.R.string.cinema_off),getString(com.archos.mediacenter.video.R.string.cinema_refresh_rate_only),getString(com.archos.mediacenter.video.R.string.cinema_refresh_rate_and_resolution)};
-        iconButton(R.drawable.cinema_play_movie, getString(com.archos.mediacenter.video.R.string.cinema_display_matching),
+        iconButton(R.drawable.ic_ui_monitor, getString(com.archos.mediacenter.video.R.string.cinema_display_matching),
                 l("المختار حالياً: ", "Selected: ") + currentDisplayModeLabel(), ()->
-                dialog(this).setItems(modes,(d,n)->{CinemaEngineBoundary.setDisplayMode(this,n);cinemaEngine();}).show());
+                settingsDialog(this).setItems(modes,(d,n)->{CinemaEngineBoundary.setDisplayMode(this,n);cinemaEngine();}).show());
         String[] delays=new String[11];
         for(int n=0;n<delays.length;n++)delays[n]=String.format(java.util.Locale.US,"%.1f s",n/2.0);
-        iconButton(R.drawable.cinema_ic_timer, getString(com.archos.mediacenter.video.R.string.cinema_display_switch_delay),
+        iconButton(R.drawable.ic_ui_hourglass, getString(com.archos.mediacenter.video.R.string.cinema_display_switch_delay),
                 l("التأخير الحالي: ", "Current delay: ") + (CinemaEngineBoundary.getDisplaySwitchDelayMs(this)/1000.0)+" s",()->
-                dialog(this).setItems(delays,(d,n)->{CinemaEngineBoundary.setDisplaySwitchDelayMs(this,500*n);cinemaEngine();}).show());
-        boolean dynAudio = CinemaNovaLegacyPrefs.isDynamicAudioDelayEnabled(this);
-        rowButton(R.drawable.cinema_ic_audio, getString(com.archos.mediacenter.video.R.string.cinema_automatic_audio_sync),
-                null, dynAudio, () -> {
-                    CinemaNovaLegacyPrefs.setDynamicAudioDelayEnabled(this, !dynAudio);
-                    cinemaEngine();
-                });
+                settingsDialog(this).setItems(delays,(d,n)->{CinemaEngineBoundary.setDisplaySwitchDelayMs(this,500*n);cinemaEngine();}).show());
         note(profile.displayModesSummary());
     }
 
@@ -891,7 +970,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         String[] tags = {"", "ar", "en"};
         String[] labels = {getString(R.string.locale_system), getString(R.string.locale_ar), getString(R.string.locale_en)};
         int selected = current.startsWith("ar") ? 1 : current.startsWith("en") ? 2 : 0;
-        dialog(this).setTitle(R.string.locale_app).setSingleChoiceItems(labels, selected, (d, index) -> {
+        settingsDialog(this).setTitle(R.string.locale_app).setSingleChoiceItems(labels, selected, (d, index) -> {
             d.dismiss();
             String tag = tags[index];
             if (index == selected) return;
@@ -913,7 +992,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                     : "App language has been updated. Please restart the app now to apply the new language and layout direction completely.";
             String btnRestart = targetArabic ? "إعادة التشغيل الآن" : "Restart Now";
             String btnLater = targetArabic ? "لاحقاً" : "Later";
-            dialog(this)
+            settingsDialog(this)
                     .setTitle(dlgTitle)
                     .setMessage(dlgMsg)
                     .setPositiveButton(btnRestart, (rd, rw) -> restartApplicationNow())
@@ -957,7 +1036,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 : label(this,
                         "الحالة: غير متصل.\nافتح تطبيق الهاتف ← TV Hub ← تبويب Connection واضغط «ربط حساب Trakt» لتنتقل الجلسة تلقائياً وتُحفظ هنا دائماً.",
                         "Status: Disconnected.\nOpen Phone app -> TV Hub -> Connection and tap Connect Trakt Account. Your session will sync and persist permanently on TV."));
-        iconButton(R.drawable.cinema_ic_updates,
+        iconButton(R.drawable.ic_brand_trakt,
                 label(this, "مزامنة Trakt الآن", "Sync Trakt Now"),
                 connected ? l("مزامنة سجل المشاهدة وقائمة المشاهدة والتقدم الآن", "Push & pull watch history, progress & watchlist now")
                         : l("اربط الحساب من الهاتف أولاً لتفعيل المزامنة", "Link your Trakt account on Phone first"), () -> {
@@ -992,7 +1071,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
             });
         });
         if (!connected) {
-            iconButton(R.drawable.cinema_qr,
+            iconButton(R.drawable.ic_ui_qr_code,
                     getString(com.archos.mediacenter.video.R.string.cinema_link_phone),
                     l("اقترن بالهاتف لإدارة الربط بضغطة واحدة", "Pair Phone to connect Trakt in one tap"),
                     () -> startActivity(new Intent(this, CinemaPhoneLinkActivity.class)));
@@ -1014,10 +1093,10 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         String[] options = {label(this, "مصادر مفتوحة تلقائياً · بدون مفتاح", "Automatic open providers · No key"),
                 label(this, "مفتاح TMDb خاص", "Personal TMDb API key")};
         boolean open = OpenMetadata.enabled(this);
-        iconButton(R.drawable.cinema_ic_posters,
+        iconButton(R.drawable.ic_ui_gallery_vertical_end,
                 l("مصدر البيانات والملخصات", "Metadata & Synopsis Source"),
                 l("المختار حالياً: ", "Selected: ") + options[open ? 0 : 1], () ->
-                dialog(this).setTitle(label(this, "مصدر المعلومات", "Metadata source"))
+                settingsDialog(this).setTitle(label(this, "مصدر المعلومات", "Metadata source"))
                         .setSingleChoiceItems(options, open ? 0 : 1, (d, index) -> {
                             prefs.edit().putBoolean(OpenMetadata.PRIVATE_TMDB, index == 1).apply();
                             d.dismiss();
@@ -1025,7 +1104,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                             if (index == 1) com.meedx.providers.ProviderSettings.edit(this,
                                     CinemaPhoneLink::withPasteBadge, com.meedx.providers.ProviderKeys.TMDB);
                         }).show());
-        if (!open) iconButton(R.drawable.cinema_ic_key, l("مفتاح TMDb API", "TMDb API Key"),
+        if (!open) iconButton(R.drawable.ic_brand_themoviedatabase, l("مفتاح TMDb API", "TMDb API Key"),
                 !com.meedx.providers.ProviderKeys.get(this, com.meedx.providers.ProviderKeys.TMDB).isBlank()
                         ? l("محفوظ ✓", "Saved ✓") : l("غير مضبوط", "Not configured"), () ->
                 com.meedx.providers.ProviderSettings.edit(this, CinemaPhoneLink::withPasteBadge,
@@ -1040,7 +1119,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 getString(R.string.locale_en)
         };
         int selected = java.util.Arrays.asList(values).indexOf(prefs.getString(MetadataLanguage.PREF, ""));
-        dialog(this).setTitle(l("لغة البوسترات والتقييمات", "Posters & Metadata Language"))
+        settingsDialog(this).setTitle(l("لغة البوسترات والتقييمات", "Posters & Metadata Language"))
                 .setSingleChoiceItems(labels, Math.max(0, selected), (d, index) -> {
                     d.dismiss();
                     if (selected == index) return;
@@ -1077,8 +1156,8 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         String labelText = l("تحديث تلقائي للبوسترات والبيانات", "Auto-Refresh Metadata & Posters");
         String subText = l("المختار حالياً: ", "Selected: ") + dayLabels[selected];
         final int initIdx = selected;
-        iconButton(R.drawable.cinema_ic_timer, labelText, subText, () ->
-                dialog(this).setTitle(l("تحديث تلقائي للبوسترات والبيانات", "Auto-Refresh Metadata & Posters"))
+        iconButton(R.drawable.ic_ui_clock, labelText, subText, () ->
+                settingsDialog(this).setTitle(l("تحديث تلقائي للبوسترات والبيانات", "Auto-Refresh Metadata & Posters"))
                         .setSingleChoiceItems(dayLabels, initIdx, (d, index) -> {
                             d.dismiss();
                             prefs.edit()
@@ -1093,6 +1172,10 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         currentPageId="appearance";homePage=false;backTarget=this::showRoot;currentRender=this::appearance;
         page(l("المظهر وتخصيص الشاشة الرئيسية", "Appearance & Home Screen"));
 
+        iconButton(R.drawable.ic_ui_frame, getString(R.string.cinema_art_settings),
+                l("معرض اللوحات، الإطار، السطوع، إزاحة البكسل ومؤقت السكون",
+                        "Art gallery, frame style, brightness, pixel shift & sleep timer"),
+                () -> startActivity(new Intent(this, CinemaArtModeActivity.class).putExtra(OPEN_SETTINGS, true)));
         sectionHeader(l("أقسام الشاشة الرئيسية وأولوية الترتيب", "Home Screen Sections & Priority Order"));
         List<String> available = HomePreferences.defaultAvailableKeys(prefs);
         List<String> sectionOrder = HomePreferences.sectionOrder(prefs, available);
@@ -1101,8 +1184,8 @@ public class CinemaSettingsActivity extends LeanbackActivity {
             final int pos = idx;
             String title = CinemaHomeFragment.sectionTitle(this, key);
             boolean shown = HomePreferences.isSectionVisible(prefs, key);
-            int iconRes = HomePreferences.isTrailerKey(key) ? R.drawable.cinema_play_movie
-                    : (HomePreferences.isLibKey(key) ? R.drawable.cinema_folder : R.drawable.cinema_ic_appearance);
+            int iconRes = HomePreferences.isTrailerKey(key) ? R.drawable.ic_ui_monitor_play
+                    : (HomePreferences.isLibKey(key) ? R.drawable.ic_ui_library : R.drawable.ic_ui_panels_top_left);
             String kindTag = HomePreferences.isTrailerKey(key)
                     ? l("قسم إعلانات", "Trailers Section")
                     : (HomePreferences.isLibKey(key) ? l("مجلد مكتبة", "Library Folder") : l("صف رئيسي", "Home Row"));
@@ -1110,7 +1193,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                     + l(" · اضغط للتحكم بالظهور والترتيب", " · Tap to toggle or reorder");
             rowButton(iconRes, title, sub, shown, () -> showHomeSectionActionsDialog(sectionOrder, key, title, pos, shown));
         }
-        iconButton(R.drawable.cinema_ic_updates,
+        iconButton(R.drawable.ic_ui_rotate_ccw,
                 l("استعادة الترتيب والإعدادات الافتراضية", "Restore Default Order & Layout"),
                 l("إرجاع ترتيب الأقسام والبوسترات إلى الوضع الافتراضي", "Reset home sections, visibility & poster layout to default"),
                 () -> {
@@ -1118,38 +1201,11 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                     appearance();
                 });
 
-        sectionHeader(l("البوسترات والخلفيات", "Posters & Backdrops"));
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_posters_per_row),
-                l("العدد الحالي: ", "Selected: ") + prefs.getInt(HomePreferences.COUNT, 6),
-                () -> CinemaUi.dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_posters_per_row))
-                        .setItems(new String[]{"4", "5", "6", "7", "8", "9"}, (d, w) -> {
-                            prefs.edit().putInt(HomePreferences.COUNT, w + 4).apply();
-                            appearance();
-                        }).show());
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_poster_size),
-                l("الحجم الحالي: ", "Selected: ") + posterSizeLabel(),
-                () -> CinemaUi.dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_poster_size))
-                        .setItems(new String[]{
-                                getString(com.archos.mediacenter.video.R.string.cinema_small),
-                                getString(com.archos.mediacenter.video.R.string.cinema_medium),
-                                getString(com.archos.mediacenter.video.R.string.cinema_large)}, (d, w) -> {
-                            prefs.edit().putString(HomePreferences.SIZE, new String[]{"small", "medium", "large"}[w]).apply();
-                            appearance();
-                        }).show());
-        toggle(R.drawable.cinema_play_movie, getString(com.archos.mediacenter.video.R.string.cinema_transitions), HomePreferences.MOTION, true, this::appearance);
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_backdrop_quality),
-                l("الجودة الحالية: ", "Current quality: ") + currentBackdropLabel(),
-                () -> CinemaUi.dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.cinema_backdrop_quality))
-                        .setItems(new String[]{
-                                getString(com.archos.mediacenter.video.R.string.cinema_balanced_1280),
-                                getString(com.archos.mediacenter.video.R.string.cinema_high_1920)}, (d, w) -> {
-                            prefs.edit().putString(HomePreferences.BACKDROP, w == 0 ? "balanced" : "high").apply();
-                            appearance();
-                        }).show());
+        toggle(R.drawable.ic_ui_blend, getString(com.archos.mediacenter.video.R.string.cinema_transitions), HomePreferences.MOTION, true, this::appearance);
 
         sectionHeader(l("الساعة والطقس", "Clock & Weather"));
-        toggle(R.drawable.cinema_ic_timer, l("إظهار الساعة والتاريخ", "Show Clock & Date"), HomePreferences.CLOCK, true, this::appearance);
-        iconButton(R.drawable.cinema_ic_timer, l("حجم الساعة", "Clock Size"),
+        toggle(R.drawable.ic_ui_clock, l("إظهار الساعة والتاريخ", "Show Clock & Date"), HomePreferences.CLOCK, true, this::appearance);
+        iconButton(R.drawable.ic_ui_scaling, l("حجم الساعة", "Clock Size"),
                 l("الحجم الحالي: ", "Current size: ") + currentClockSizeLabel(), () -> {
                     String[] vals = {"large", "medium", "small"};
                     String[] names = {
@@ -1158,14 +1214,14 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                             l("صغيرة (Small · افتراضي)", "Small (Default)")
                     };
                     int sel = java.util.Arrays.asList(vals).indexOf(prefs.getString(HomePreferences.CLOCK_SIZE, "small"));
-                    CinemaUi.dialog(this).setTitle(l("حجم الساعة", "Clock Size"))
+                    CinemaUi.settingsDialog(this).setTitle(l("حجم الساعة", "Clock Size"))
                             .setSingleChoiceItems(names, Math.max(0, sel), (d, w) -> {
                                 d.dismiss();
                                 prefs.edit().putString(HomePreferences.CLOCK_SIZE, vals[w]).apply();
                                 appearance();
                             }).setNegativeButton(android.R.string.cancel, null).show();
                 });
-        iconButton(R.drawable.cinema_ic_appearance, l("شفافية خلفية الساعة", "Clock Background Opacity"),
+        iconButton(R.drawable.ic_ui_contrast, l("شفافية خلفية الساعة", "Clock Background Opacity"),
                 l("الشفافية الحالية: ", "Current opacity: ") + currentClockOpacityLabel(), () -> {
                     int[] ops = {0, 25, 50, 75, 100};
                     String[] opNames = {
@@ -1178,16 +1234,16 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                     int cur = prefs.getInt(HomePreferences.CLOCK_OPACITY, 50);
                     int sel = 2;
                     for (int i = 0; i < ops.length; i++) if (ops[i] == cur) { sel = i; break; }
-                    CinemaUi.dialog(this).setTitle(l("شفافية خلفية الساعة", "Clock Background Opacity"))
+                    CinemaUi.settingsDialog(this).setTitle(l("شفافية خلفية الساعة", "Clock Background Opacity"))
                             .setSingleChoiceItems(opNames, sel, (d, w) -> {
                                 d.dismiss();
                                 prefs.edit().putInt(HomePreferences.CLOCK_OPACITY, ops[w]).apply();
                                 appearance();
                             }).setNegativeButton(android.R.string.cancel, null).show();
                 });
-        toggle(R.drawable.cinema_ic_timer, l("إظهار التحية (صباح الخير / مساء الخير)", "Show Greeting (Good Morning / Good Evening)"),
+        toggle(R.drawable.ic_ui_hand_heart, l("إظهار التحية (صباح الخير / مساء الخير)", "Show Greeting (Good Morning / Good Evening)"),
                 HomePreferences.CLOCK_GREETING, true, this::appearance);
-        toggle(R.drawable.cinema_ic_timer, l("إظهار أيقونة الشمس/القمر والطقس", "Show Sun/Moon & Weather"),
+        toggle(R.drawable.ic_ui_cloud_sun, l("إظهار أيقونة الشمس/القمر والطقس", "Show Sun/Moon & Weather"),
                 HomePreferences.CLOCK_WEATHER, true, this::appearance);
     }
 
@@ -1220,7 +1276,7 @@ public class CinemaSettingsActivity extends LeanbackActivity {
                 HomePreferences.saveSectionOrder(prefs, updated);
             });
         }
-        CinemaUi.dialog(this).setTitle(title)
+        CinemaUi.settingsDialog(this).setTitle(title)
                 .setItems(labels.toArray(new String[0]), (d, w) -> {
                     if (w >= 0 && w < actions.size()) {
                         actions.get(w).run();
@@ -1248,162 +1304,39 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         };
     }
     private void toggle(String title,String key,boolean fallback,Runnable refresh){
-        toggle(R.drawable.cinema_ic_system, title, key, fallback, refresh);
+        toggle(R.drawable.ic_ui_settings, title, key, fallback, refresh);
     }
     private void toggle(int iconRes, String title, String key, boolean fallback, Runnable refresh){
         boolean on = prefs.getBoolean(key, fallback);
-        rowButton(iconRes, title, null, on, ()->{prefs.edit().putBoolean(key,!on).apply();refresh.run();});
+        String state = on ? l("مفعّل", "Enabled") : l("غير مفعّل", "Not enabled");
+        rowButton(iconRes, title, state, on, ()->{prefs.edit().putBoolean(key,!on).apply();refresh.run();});
     }
     private void remoteSettings() {
         currentPageId="remote";homePage = false;backTarget=this::connectionsGroup;currentRender=this::remoteSettings;
         page(getString(com.archos.mediacenter.video.R.string.cinema_phone_remote));
         var connection = getSharedPreferences("cinema_link", MODE_PRIVATE);
         boolean webRemote = CinemaLinkServer.isWebRemoteEnabled(this);
-        rowButton(R.drawable.cinema_ic_remote,
+        rowButton(R.drawable.ic_ui_wifi,
                 l("الريموت عبر الويب (Web Remote)", "Web Remote Control (Web)"),
                 webRemote
-                        ? l("مُفعّل — يستقبل أوامر التنقل واللمس عبر WebSocket فوراً", "ON — Receiving live WebSocket remote commands")
-                        : l("متوقف — أزرار الريموت عبر الويب معطّلة", "OFF — WebSocket remote navigation disabled"),
+                        ? l("يستقبل أوامر التنقل واللمس عبر WebSocket فوراً", "Receiving live WebSocket remote commands")
+                        : l("أزرار الريموت عبر الويب معطّلة", "WebSocket remote navigation disabled"),
                 webRemote, () -> {
                     CinemaLinkServer.setWebRemoteEnabled(this, !webRemote);
                     remoteSettings();
                 });
         boolean boot = connection.getBoolean("background_at_boot", true);
-        rowButton(R.drawable.cinema_ic_remote,
+        rowButton(R.drawable.ic_ui_power,
                 getString(com.archos.mediacenter.video.R.string.cinema_start_connection_at_boot),
                 l("بدء خادم ربط الهاتف تلقائياً عند تشغيل الشاشة", "Start Phone Link service on TV boot"),
                 boot, () -> {
                     connection.edit().putBoolean("background_at_boot", !boot).apply();
                     remoteSettings();
                 });
-        if (hasTclGuard()) tclGuardButton();
-        otherTvProtectionButton();
-        boolean accEnabled = TvRemoteAccessibilityService.available();
-        rowButton(R.drawable.cinema_ic_shield,
-                getString(com.archos.mediacenter.video.R.string.cinema_accessibility_settings),
-                accEnabled ? getString(com.archos.mediacenter.video.R.string.cinema_system_wide_remote_control_enabled)
-                        : getString(com.archos.mediacenter.video.R.string.cinema_enable_local_cinema_in_accessibility_settings),
-                accEnabled,
-                () -> openRemoteSystemSettings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        localAdbPermissionRow();
-        iconButton(R.drawable.cinema_ic_remote,
-                l("حالة الريموت الهجين واختباره", "Hybrid Remote Status & Test"),
-                l("حالة خادم الريموت وADB وخدمة الوصول", "Remote server, ADB and Accessibility status"),
-                () -> TvRemotePermissionKeeper.showRemoteManagerDialog(this, this::refreshRemoteSettings));
-        iconButton(R.drawable.cinema_ic_remote,
-                getString(com.archos.mediacenter.video.R.string.cinema_enable_remote_keyboard_bridge),
-                l("السماح بالكتابة من كيبورد الهاتف داخل الشاشة", "Allow typing from Phone keyboard onto TV"),
-                () -> openRemoteSystemSettings(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS));
-        iconButton(R.drawable.cinema_ic_remote,
+        iconButton(R.drawable.ic_ui_text_cursor_input,
                 getString(com.archos.mediacenter.video.R.string.cinema_choose_tv_keyboard),
                 l("تحديد لوحة مفاتيح Local Cinema كإدخال افتراضي", "Select Local Cinema IME input method"),
                 () -> getSystemService(android.view.inputmethod.InputMethodManager.class).showInputMethodPicker());
-    }
-
-    private void localAdbPermissionRow() {
-        boolean adbOk = TvLocalAdbBridge.isReady();
-        rowButton(R.drawable.cinema_ic_remote,
-                l("تفعيل ADB المحلي (التحكم الهجين بالنظام)", "Enable Local ADB Bridge (Hybrid Remote)"),
-                l("يتيح التحكم الكامل بالنظام والتطبيقات الخارجية مثل SmartTube واللانشر، وإبقاء صلاحيات الريموت مفعّلة تلقائياً بعد التحديثات.",
-                        "Enables full system & external app control (SmartTube, custom launchers) and keeps remote permissions enabled after updates."),
-                adbOk,
-                () -> TvRemotePermissionKeeper.connectLocalAdb(this, this::refreshRemoteSettings));
-    }
-
-    private void refreshRemoteSettings() {
-        if ("remote".equals(currentPageId) && !isFinishing() && !isDestroyed()) remoteSettings();
-    }
-
-    private void otherTvProtectionButton() {
-        boolean batteryOk = false;
-        try {
-            var pm = getSystemService(android.os.PowerManager.class);
-            batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-        } catch (Exception ignored) {}
-        rowButton(R.drawable.cinema_ic_shield,
-                l("منع السكون وحماية الخلفية (لبقية الشاشات: Sony, Xiaomi, Hisense, Google TV)",
-                        "Sleep & Background Protection (Other TVs: Sony, Xiaomi, Hisense, Google TV)"),
-                l("استثناء توفير الطاقة وإعدادات التشغيل التلقائي لنظام Android TV",
-                        "Battery unrestricted mode & Autostart setup for non-TCL TVs"),
-                batteryOk,
-                this::showOtherTvProtectionDialog);
-    }
-
-    private void showOtherTvProtectionDialog() {
-        String message = l(
-                "لضمان بقاء ربط الهاتف والمزامنة نشطين دون إيقاف من النظام على شاشات Android TV / Google TV:\n\n"
-                        + "1. استثناء توفير الطاقة: اختر Local Cinema واضبطه على «عدم التحسين» أو «غير مقيد» (Don't optimize / Unrestricted).\n\n"
-                        + "2. إعدادات التطبيق والتشغيل التلقائي: في شاشات Xiaomi وMi Box فعّل «التشغيل التلقائي (Autostart)»، وفي Sony وHisense وGoogle TV راجع الأذونات وحالة البطارية.",
-                "Keep Phone Link and sync active on Sony, Xiaomi, Hisense, or Google TV:\n\n"
-                        + "1. Battery Optimization: select Local Cinema and choose \"Don't optimize\" / \"Unrestricted\".\n\n"
-                        + "2. App Info & Autostart: enable Autostart on Xiaomi/Mi Box or check App battery & background permissions on Sony/Hisense/Google TV.");
-        dialog(this)
-                .setTitle(l("حماية الخلفية لبقية الشاشات", "Other TVs Background Protection"))
-                .setMessage(message)
-                .setNeutralButton(l("1. إعدادات توفير الطاقة", "1. Battery Settings"), (d, w) -> requestSystemBatteryExemption())
-                .setPositiveButton(l("2. إعدادات التطبيق والتشغيل التلقائي", "2. App Info / Autostart"), (d, w) -> {
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse("package:" + getPackageName())));
-                    } catch (Exception e) {
-                        openRemoteSystemSettings(android.provider.Settings.ACTION_SETTINGS);
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
-    private void requestSystemBatteryExemption() {
-        try {
-            Intent direct = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    android.net.Uri.parse("package:" + getPackageName()));
-            if (direct.resolveActivity(getPackageManager()) != null) {
-                startActivity(direct);
-                return;
-            }
-        } catch (Exception ignored) {}
-        openRemoteSystemSettings(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-    }
-
-    private boolean hasTclGuard() {
-        try {
-            getPackageManager().getPackageInfo("com.tcl.guard", 0);
-            return true;
-        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
-            return false;
-        }
-    }
-
-    private void tclGuardButton() {
-        iconButton(R.drawable.cinema_ic_shield,
-                getString(com.archos.mediacenter.video.R.string.cinema_tcl_guard_title),
-                getString(com.archos.mediacenter.video.R.string.cinema_tcl_guard_summary),
-                this::showTclGuardDialog);
-    }
-
-    private void showTclGuardDialog() {
-        dialog(this)
-                .setTitle(com.archos.mediacenter.video.R.string.cinema_tcl_guard_title)
-                .setMessage(com.archos.mediacenter.video.R.string.cinema_tcl_guard_steps)
-                .setPositiveButton(com.archos.mediacenter.video.R.string.cinema_tcl_guard_open, (d, w) -> openTclGuard())
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
-    private void openTclGuard() {
-        try {
-            var pm = getPackageManager();
-            Intent intent = pm.getLeanbackLaunchIntentForPackage("com.tcl.guard");
-            if (intent == null) intent = pm.getLaunchIntentForPackage("com.tcl.guard");
-            if (intent != null) {
-                startActivity(intent);
-                return;
-            }
-            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:com.tcl.guard")));
-        } catch (Exception e) {
-            openRemoteSystemSettings(android.provider.Settings.ACTION_SETTINGS);
-        }
     }
 
     private void openRemoteSystemSettings(String action) {
@@ -1412,21 +1345,6 @@ public class CinemaSettingsActivity extends LeanbackActivity {
         } catch (android.content.ActivityNotFoundException error) {
             android.widget.Toast.makeText(this, getString(com.archos.mediacenter.video.R.string.cinema_this_setting_is_unavailable_on_this_tv), android.widget.Toast.LENGTH_SHORT).show();
         }
-    }
-
-    private void posterSettings() {
-        currentPageId="posters";homePage = false;backTarget=this::libraryAndPostersGroup;currentRender=this::posterSettings;
-        page(getString(com.archos.mediacenter.video.R.string.cinema_refresh_posters));
-        autoRefreshMetadataRow(this::posterSettings);
-        iconButton(R.drawable.cinema_ic_posters, getString(com.archos.mediacenter.video.R.string.cinema_fetch_missing_posters),
-                l("تنزيل البوسترات الناقصة فقط دون مسح الكاش", "Download missing posters without clearing cache"),
-                () -> requestPosterRefresh("missing"));
-        iconButton(R.drawable.cinema_ic_updates, l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"),
-                l("إعادة تحميل جميع البوسترات والسير والتقييمات", "Force reload all posters, cast & ratings"), () ->
-                CinemaUi.dialog(this).setTitle(l("تحديث البوسترات والبيانات يدوياً الآن", "Refresh Posters & Metadata Now"))
-                        .setMessage(getString(com.archos.mediacenter.video.R.string.cinema_library_posters_will_be_downloaded_again_from_tmdb))
-                        .setPositiveButton(android.R.string.ok, (dialog, which) -> requestPosterRefresh("all"))
-                        .setNegativeButton(android.R.string.cancel, null).show());
     }
 
     private void requestPosterRefresh(String mode) {

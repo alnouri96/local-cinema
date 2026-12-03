@@ -19,7 +19,7 @@ final class AmbientYoutubeSettingsDialog {
                 R.array.cinema_ambient_qualities, () -> {});
         CinemaArtSettingsSheet.option(options, prefs, PLAYER, 0, R.string.cinema_ambient_player,
                 R.array.cinema_ambient_players, () -> {});
-        var dialog = CinemaUi.dialog(context).setTitle(R.string.cinema_ambient_playback_settings)
+        var dialog = CinemaUi.settingsDialog(context).setTitle(R.string.cinema_ambient_playback_settings)
                 .setView(options).setNegativeButton(android.R.string.ok, null).show();
         CinemaUi.focusDialogControl(dialog, options.getChildAt(0));
     }

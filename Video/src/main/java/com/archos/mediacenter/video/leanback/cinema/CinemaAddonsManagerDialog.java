@@ -42,7 +42,7 @@ final class CinemaAddonsManagerDialog {
     void show() {
         rows = column();
         refreshMain();
-        var dialog = sheet(R.string.addon_manage, rows).setNegativeButton(R.string.addon_back, null).create();
+        var dialog = sheet(R.string.addon_manage, rows).create();
         showSheet(dialog, rows);
     }
 
@@ -79,18 +79,18 @@ final class CinemaAddonsManagerDialog {
         historyRow.view.setMinimumHeight(dp(64));
 
         rows.addView(sectionLabel(CinemaUi.label(host, "الإضافات والمصادر", "Add-ons & Sources")));
-        installedButton = card(R.drawable.cinema_ic_addons, installedSummaryTitle(),
+        installedButton = card(R.drawable.ic_ui_blocks, installedSummaryTitle(),
                 host.getString(R.string.addon_manage_installed_hint), this::openInstalledManager);
         rows.addView(installedButton);
-        rows.addView(card(R.drawable.cinema_ic_addons, host.getString(R.string.addon_add_manifest), "", this::paste));
-        rows.addView(card(R.drawable.cinema_ic_posters, host.getString(R.string.addon_recommended),
+        rows.addView(card(R.drawable.ic_ui_link, host.getString(R.string.addon_add_manifest), "", this::paste));
+        rows.addView(card(R.drawable.ic_ui_star, host.getString(R.string.addon_recommended),
                 host.getString(R.string.addon_recommended_hint), this::chooseRecommended));
 
         rows.addView(sectionLabel(CinemaUi.label(host, "المزامنة والفحص", "Sync & Diagnostics")));
-        rows.addView(card(R.drawable.cinema_ic_system, host.getString(R.string.addon_sync_now), "", () -> Toast.makeText(host,
+        rows.addView(card(R.drawable.ic_ui_refresh_ccw, host.getString(R.string.addon_sync_now), "", () -> Toast.makeText(host,
                 CinemaLinkServer.requestAddonSync() ? R.string.addon_sync_requested : R.string.addon_pair_phone,
                 Toast.LENGTH_SHORT).show()));
-        rows.addView(card(R.drawable.cinema_ic_timer, host.getString(R.string.addon_connection_test), "", this::diagnose));
+        rows.addView(card(R.drawable.ic_ui_activity, host.getString(R.string.addon_connection_test), "", this::diagnose));
         updateCount();
     }
 
@@ -143,7 +143,6 @@ final class CinemaAddonsManagerDialog {
         };
         populate[0].run();
         var dialog = sheet(R.string.addon_installed_settings, content)
-                .setNegativeButton(R.string.addon_back, null)
                 .create();
         showSheet(dialog, content);
     }
@@ -172,15 +171,10 @@ final class CinemaAddonsManagerDialog {
         mainCard.setClipChildren(false);
         mainCard.setClipToPadding(false);
 
-        var mainBg = new android.graphics.drawable.StateListDrawable();
-        var mainFocus = CinemaUi.rounded(0xff332814, dp(12), 0xffe5a93b);
-        mainFocus.setStroke(dp(2), 0xffe5a93b);
-        mainBg.addState(new int[]{android.R.attr.state_focused}, mainFocus);
-        mainBg.addState(new int[]{}, CinemaUi.rounded(0xff1e1f23, dp(12), 0xff32343c));
-        mainCard.setBackground(mainBg);
+        mainCard.setBackground(TvSettingsRow.focusBackground(host));
 
         var logoBadge = CinemaAddonTilePresenter.createLogoBadge(
-                host, addon, R.drawable.cinema_ic_addons, 46, io, main);
+                host, addon, R.drawable.ic_ui_puzzle, 46, io, main);
         var logoLp = new LinearLayout.LayoutParams(dp(46), dp(46));
         logoLp.setMarginEnd(dp(14));
         mainCard.addView(logoBadge, logoLp);
@@ -201,28 +195,20 @@ final class CinemaAddonsManagerDialog {
         subView.setSingleLine(true);
         subView.setEllipsize(TextUtils.TruncateAt.END);
         String subBase = offline ? (host.getString(R.string.addon_unavailable) + " · " + typeLabel) : typeLabel;
-        subView.setText(subBase);
+        subView.setText(CinemaSettingsStyle.summary(subBase));
         var subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = dp(2);
         textCol.addView(subView, subLp);
         mainCard.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        var statusPill = CinemaUi.text(host, 12, true);
-        statusPill.setGravity(Gravity.CENTER);
-        statusPill.setSingleLine(true);
-        statusPill.setPaddingRelative(dp(12), dp(5), dp(12), dp(5));
+        var statusPill = new CinemaSwitchView(host);
         var pillLp = new LinearLayout.LayoutParams(-2, -2);
         pillLp.setMarginStart(dp(10));
         mainCard.addView(statusPill, pillLp);
 
         Runnable updateStatusVisuals = () -> {
             boolean on = enabledState[0];
-            statusPill.setText(on
-                    ? ("✓ " + host.getString(R.string.addon_enabled_label))
-                    : host.getString(R.string.addon_disabled_label));
-            statusPill.setTextColor(on ? 0xff86efac : 0xff9ca3af);
-            statusPill.setBackground(CinemaUi.rounded(
-                    on ? 0xff193325 : 0xff282930, dp(10), on ? 0xff2f6848 : 0xff3d3f48));
+            statusPill.setChecked(on);
             logoBadge.setAlpha(on ? 1f : 0.55f);
             titleView.setTextColor(mainCard.hasFocus() ? 0xffffe394 : (on ? Color.WHITE : 0xffb8b8c2));
         };
@@ -230,8 +216,6 @@ final class CinemaAddonsManagerDialog {
 
         mainCard.setOnFocusChangeListener((v, focused) -> {
             titleView.setTextColor(focused ? 0xffffe394 : (enabledState[0] ? Color.WHITE : 0xffb8b8c2));
-            v.animate().scaleX(focused ? 1.015f : 1f).scaleY(focused ? 1.015f : 1f)
-                    .setDuration(CinemaUi.motion(host) ? 90 : 0).start();
         });
 
         Runnable openActions = () -> manageAddon(addon, onStructureChanged, null);
@@ -255,24 +239,17 @@ final class CinemaAddonsManagerDialog {
         gearBtn.setFocusable(true);
         gearBtn.setClickable(true);
         gearBtn.setContentDescription(CinemaUi.label(host, "إعدادات الإضافة: ", "Add-on options: ") + addon.name);
-        var gearIcon = androidx.core.content.ContextCompat.getDrawable(host, R.drawable.ic_cog_outline);
+        var gearIcon = androidx.core.content.ContextCompat.getDrawable(host, R.drawable.ic_ui_settings);
         if (gearIcon != null) {
             gearIcon = gearIcon.mutate();
             gearIcon.setTint(0xffe5a93b);
             gearBtn.setImageDrawable(gearIcon);
         }
-        var gearBg = new android.graphics.drawable.StateListDrawable();
-        var gearFocus = CinemaUi.rounded(0xffe5a93b, dp(12), 0xffffd875);
-        gearFocus.setStroke(dp(2), 0xffffe394);
-        gearBg.addState(new int[]{android.R.attr.state_focused}, gearFocus);
-        gearBg.addState(new int[]{}, CinemaUi.rounded(0xff222329, dp(12), 0xff363842));
-        gearBtn.setBackground(gearBg);
+        gearBtn.setBackground(TvSettingsRow.focusBackground(host, 12));
         gearBtn.setOnFocusChangeListener((v, focused) -> {
             if (gearBtn.getDrawable() != null) {
-                gearBtn.getDrawable().setTint(focused ? 0xff141517 : 0xffe5a93b);
+                gearBtn.getDrawable().setTint(focused ? CinemaSettingsStyle.GLINT : CinemaSettingsStyle.GLOW);
             }
-            v.animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f)
-                    .setDuration(CinemaUi.motion(host) ? 90 : 0).start();
         });
         gearBtn.setOnClickListener(v -> openActions.run());
 
@@ -340,7 +317,7 @@ final class CinemaAddonsManagerDialog {
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
         headerRow.setPaddingRelative(dp(4), 0, dp(4), dp(8));
         var logoBadge = CinemaAddonTilePresenter.createLogoBadge(
-                host, latest, R.drawable.cinema_ic_addons, 44, io, main);
+                host, latest, R.drawable.ic_ui_puzzle, 44, io, main);
         var logoLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         logoLp.setMarginEnd(dp(12));
         headerRow.addView(logoBadge, logoLp);
@@ -353,8 +330,7 @@ final class CinemaAddonsManagerDialog {
         headerRow.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
         content.addView(headerRow);
 
-        var dialog = sheet(R.string.addon_single_settings_title, content).setTitle(latest.name)
-                .setNegativeButton(R.string.addon_back, null).create();
+        var dialog = sheet(R.string.addon_single_settings_title, content).setTitle(latest.name).create();
         var needsRefresh = new boolean[1];
         dialog.setOnDismissListener(d -> {
             if (needsRefresh[0] && refresh != null) refresh.run();
@@ -373,7 +349,7 @@ final class CinemaAddonsManagerDialog {
                 });
 
         if (onReloadCatalog != null) {
-            content.addView(card(R.drawable.cinema_ic_timer,
+            content.addView(card(R.drawable.ic_ui_gauge,
                     host.getString(R.string.addon_reload_this),
                     host.getString(R.string.addon_reload_this_hint),
                     () -> {
@@ -382,14 +358,14 @@ final class CinemaAddonsManagerDialog {
                     }));
         }
 
-        content.addView(card(R.drawable.cinema_ic_addons, host.getString(R.string.addon_edit_manifest),
+        content.addView(card(R.drawable.ic_ui_file_code, host.getString(R.string.addon_edit_manifest),
                 host.getString(R.string.addon_edit_manifest_hint),
                 () -> editManifest(addon, () -> {
                     needsRefresh[0] = true;
                     dialog.dismiss();
                 })));
 
-        content.addView(card(R.drawable.cinema_ic_timer, host.getString(R.string.addon_test_this_connection),
+        content.addView(card(R.drawable.ic_ui_wifi, host.getString(R.string.addon_test_this_connection),
                 host.getString(R.string.addon_test_this_connection_hint),
                 () -> CinemaAddonPicker.load(host, io, main, R.string.addon_connection_testing,
                         () -> StremioAddons.probeAddons(List.of(addon)), timings -> {
@@ -398,14 +374,13 @@ final class CinemaAddonsManagerDialog {
                             String msg = host.getString(
                                     item.ok() ? R.string.addon_connection_ok : R.string.addon_connection_failed,
                                     item.name(), item.millis());
-                            CinemaUi.showDialogWithButtonFocus(CinemaUi.dialog(host)
+                            CinemaUi.settingsDialog(host)
                                     .setTitle(R.string.addon_test_this_connection)
-                                    .setMessage(msg)
-                                    .setNegativeButton(R.string.addon_back, null), AlertDialog.BUTTON_NEGATIVE);
+                                    .setMessage(msg).show();
                         })));
 
         if (StremioAddons.mayStream(addon) && !StremioAddons.isLiveChannelAddon(addon)) {
-            content.addView(card(R.drawable.cinema_ic_posters, host.getString(R.string.addon_test_movie),
+            content.addView(card(R.drawable.ic_ui_film, host.getString(R.string.addon_test_movie),
                     host.getString(R.string.addon_test_movie_hint), () -> {
                         CinemaAddonPicker.load(host, io, main, R.string.addon_connection_testing,
                                 () -> StremioAddons.testMovie(addon), health -> {
@@ -415,18 +390,16 @@ final class CinemaAddonsManagerDialog {
                                     String result = health.unavailable()
                                             ? host.getString(message, addon.name, health.millis())
                                             : host.getString(message, addon.name, health.results(), health.millis());
-                                    CinemaUi.showDialogWithButtonFocus(CinemaUi.dialog(host).setTitle(R.string.addon_test_movie)
-                                            .setMessage(result).setNegativeButton(R.string.addon_back, null),
-                                            AlertDialog.BUTTON_NEGATIVE);
+                                    CinemaUi.settingsDialog(host).setTitle(R.string.addon_test_movie)
+                                            .setMessage(result).show();
                                 });
                     }));
         }
 
         if (StremioAddons.builtIn(addon) == null) {
-            content.addView(card(R.drawable.cinema_ic_system, host.getString(R.string.addon_remove), "", () ->
-                    CinemaUi.showDialogWithButtonFocus(CinemaUi.dialog(host).setTitle(R.string.addon_remove)
+            content.addView(card(R.drawable.ic_ui_trash, host.getString(R.string.addon_remove), "", () ->
+                    CinemaUi.showDialogWithButtonFocus(CinemaUi.settingsDialog(host).setTitle(R.string.addon_remove)
                             .setMessage(host.getString(R.string.addon_remove_confirm, addon.name))
-                            .setNegativeButton(R.string.addon_back, null)
                             .setPositiveButton(R.string.addon_remove, (d, w) -> {
                                 StremioAddons.remove(host, addon.manifestUrl);
                                 CinemaLinkServer.sendAddonRemoved(addon.manifestUrl);
@@ -448,15 +421,14 @@ final class CinemaAddonsManagerDialog {
         field.selectAll();
         var configUrl = StremioAddons.configurationPage(addon);
         decorate(field);
-        var dialog = CinemaUi.dialog(host).setTitle(R.string.addon_edit_manifest)
+        var dialog = CinemaUi.settingsDialog(host).setTitle(R.string.addon_edit_manifest)
                 .setView(CinemaPhoneLink.withPasteBadge(field))
-                .setNegativeButton(R.string.addon_back, null)
                 .setNeutralButton(R.string.addon_configure_on_web, (d, w) -> {
                     try {
                         host.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(configUrl)));
                     } catch (android.content.ActivityNotFoundException missing) {
-                        CinemaUi.showDialogWithButtonFocus(CinemaUi.dialog(host).setTitle(R.string.addon_configure_on_web)
-                                .setMessage(configUrl).setNegativeButton(R.string.addon_back, null), AlertDialog.BUTTON_NEGATIVE);
+                        CinemaUi.settingsDialog(host).setTitle(R.string.addon_configure_on_web)
+                                .setMessage(configUrl).show();
                     }
                 })
                 .setPositiveButton(R.string.addon_save_apply, (d, w) -> {
@@ -502,14 +474,14 @@ final class CinemaAddonsManagerDialog {
                         "Configure via Phone Browser (CinemaBrowser)")));
                 for (var cfgAddon : configureItems) {
                     String sub = "[" + cfgAddon.category + "] · " + cfgAddon.description;
-                    content.addView(card(R.drawable.cinema_ic_addons, cfgAddon.name, sub, () -> Toast.makeText(host,
+                    content.addView(card(R.drawable.ic_ui_puzzle, cfgAddon.name, sub, () -> Toast.makeText(host,
                             CinemaUi.label(host,
                                     "افتح قائمة الإضافات الجاهزة من تطبيق الهاتف لإعداد هذه الإضافة وإرسالها للشاشة تلقائياً.",
                                     "Open Curated Add-ons in the Phone app to configure and send this add-on to TV."),
                             Toast.LENGTH_LONG).show()));
                 }
             }
-            var dialog = sheet(R.string.addon_recommended, content).setNegativeButton(R.string.addon_back, null)
+            var dialog = sheet(R.string.addon_recommended, content)
                     .setPositiveButton(R.string.addon_save_apply, null).create();
             showSheet(dialog, content);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -536,8 +508,7 @@ final class CinemaAddonsManagerDialog {
         field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         decorate(field);
-        var dialog = CinemaUi.dialog(host).setTitle(R.string.addon_add_manifest).setView(CinemaPhoneLink.withPasteBadge(field))
-                .setNegativeButton(R.string.addon_back, null).setPositiveButton(R.string.addon_save_apply,
+        var dialog = CinemaUi.settingsDialog(host).setTitle(R.string.addon_add_manifest).setView(CinemaPhoneLink.withPasteBadge(field)).setPositiveButton(R.string.addon_save_apply,
                         (d, w) -> {
                             if (!field.getText().toString().isBlank()) install(List.of(field.getText().toString()));
                         }).show();
@@ -578,8 +549,7 @@ final class CinemaAddonsManagerDialog {
                         decorate(label);
                         content.addView(label, cardSize());
                     }
-                    CinemaUi.showDialogWithButtonFocus(sheet(R.string.addon_connection_test, content)
-                            .setNegativeButton(R.string.addon_back, null), AlertDialog.BUTTON_NEGATIVE);
+                    sheet(R.string.addon_connection_test, content).show();
                 });
     }
 
@@ -627,7 +597,6 @@ final class CinemaAddonsManagerDialog {
                 }
             }
         }
-        CinemaUi.focusDialogControl(dialog, dialog.getButton(AlertDialog.BUTTON_NEGATIVE));
     }
 
     private AlertDialog.Builder sheet(int heading, LinearLayout content) {
@@ -642,19 +611,16 @@ final class CinemaAddonsManagerDialog {
         frame.setClipToPadding(true);
         frame.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1,
                 Math.min(dp(480), host.getResources().getDisplayMetrics().heightPixels * 64 / 100)));
-        return CinemaUi.dialog(host).setTitle(heading).setView(frame);
+        return CinemaUi.settingsDialog(host).setTitle(heading).setView(frame);
     }
 
     private TextView card(int icon, String title, String description, Runnable action) {
         var view = CinemaUi.text(host, 16, true);
         view.setMaxLines(3);
         view.setEllipsize(TextUtils.TruncateAt.END);
-        view.setText(description == null || description.isBlank() ? title : title + "\n" + description);
-        var drawable = androidx.core.content.ContextCompat.getDrawable(host, icon).mutate();
-        drawable.setTint(0xffe5a93b);
-        drawable.setBounds(0, 0, dp(22), dp(22));
-        view.setCompoundDrawablesRelative(drawable, null, null, null);
-        view.setCompoundDrawablePadding(dp(14));
+        view.setText(description == null || description.isBlank() ? title
+                : android.text.TextUtils.concat(title, "\n", CinemaSettingsStyle.summary(description)));
+        CinemaSettingsStyle.badge(view, icon, CinemaSettingsStyle.accent(icon));
         decorate(view);
         view.setOnClickListener(v -> action.run());
         view.setLayoutParams(cardSize());
@@ -663,11 +629,11 @@ final class CinemaAddonsManagerDialog {
 
     private static final class ToggleRow {
         final LinearLayout view;
-        final ImageView box;
+        final CinemaSwitchView box;
         final TextView subtitleView;
         boolean checked;
 
-        ToggleRow(LinearLayout view, ImageView box, TextView subtitleView, boolean checked) {
+        ToggleRow(LinearLayout view, CinemaSwitchView box, TextView subtitleView, boolean checked) {
             this.view = view;
             this.box = box;
             this.subtitleView = subtitleView;
@@ -678,7 +644,7 @@ final class CinemaAddonsManagerDialog {
             if (text == null || text.isBlank()) {
                 subtitleView.setVisibility(View.GONE);
             } else {
-                subtitleView.setText(text);
+                subtitleView.setText(CinemaSettingsStyle.summary(text));
                 subtitleView.setVisibility(View.VISIBLE);
             }
         }
@@ -697,12 +663,8 @@ final class CinemaAddonsManagerDialog {
         row.setClipToPadding(false);
         row.setBackground(rowBackground());
 
-        var checkIcon = new ImageView(host);
-        checkIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        checkIcon.setImageDrawable(CinemaUi.createCinemaCheckDrawable(host, initial));
-        var iconLp = new LinearLayout.LayoutParams(dp(24), dp(24));
-        iconLp.setMarginEnd(dp(16));
-        row.addView(checkIcon, iconLp);
+        CinemaSwitchView checkIcon = new CinemaSwitchView(host);
+        checkIcon.snapTo(initial);
 
         var textCol = new LinearLayout(host);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -719,7 +681,7 @@ final class CinemaAddonsManagerDialog {
         subView.setMaxLines(2);
         subView.setEllipsize(TextUtils.TruncateAt.END);
         if (subtitle != null && !subtitle.isBlank()) {
-            subView.setText(subtitle);
+            subView.setText(CinemaSettingsStyle.summary(subtitle));
             subView.setVisibility(View.VISIBLE);
         } else {
             subView.setVisibility(View.GONE);
@@ -729,10 +691,11 @@ final class CinemaAddonsManagerDialog {
         textCol.addView(subView, subLp);
         row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
+        row.addView(checkIcon, new LinearLayout.LayoutParams(-2, -2));
         var holder = new ToggleRow(row, checkIcon, subView, initial);
         row.setOnClickListener(v -> {
             holder.checked = !holder.checked;
-            holder.box.setImageDrawable(CinemaUi.createCinemaCheckDrawable(host, holder.checked));
+            holder.box.setChecked(holder.checked);
             if (onChange != null) onChange.accept(holder, holder.checked);
         });
         parent.addView(row, cardSize());
@@ -740,10 +703,7 @@ final class CinemaAddonsManagerDialog {
     }
 
     private android.graphics.drawable.StateListDrawable rowBackground() {
-        var background = new android.graphics.drawable.StateListDrawable();
-        background.addState(new int[]{android.R.attr.state_focused}, CinemaUi.rounded(0xff392b18, dp(12), 0xffe5a93b));
-        background.addState(new int[]{}, CinemaUi.rounded(0xff24211d, dp(12), 0xff54432c));
-        return background;
+        return TvSettingsRow.focusBackground(host);
     }
 
     private void decorate(TextView view) {

@@ -1,6 +1,8 @@
 <resources>
-    <string name="cinema_sub_smb_tv_fallback">Subtitle enabled from TV storage. The SMB share could not be written to.</string>
-    <string name="cinema_sub_smb_cache_fallback">Subtitle enabled from the TV cache. The SMB share and TV storage could not be written to.</string>
+    <string name="cinema_smb_access">SMB Share Access Mode</string>
+    <string name="cinema_smb_write">Read &amp; Write — Save subtitles on SMB when permitted</string>
+    <string name="cinema_smb_readonly">Read-Only — Always save subtitles to TV storage</string>
+    <string name="cinema_smb_reset">Reset SMB write check</string>
     <string name="cinema_sub_pack_smb">%1$d in the SMB folder</string>
     <string name="cinema_sub_pack_beside_video">%1$d beside the videos</string>
     <string name="cinema_sub_pack_tv">%1$d on TV storage</string>

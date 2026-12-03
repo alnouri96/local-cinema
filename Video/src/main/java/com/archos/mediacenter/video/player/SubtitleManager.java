@@ -220,12 +220,7 @@ public class SubtitleManager {
     }
 
     Rect captionBounds(View view) {
-        if (view == null || view != mSubtitleGfxView || currentSubtitle == null
-                || currentSubtitle.getFrameHeight() <= 0) return null;
-        Rect bounds = currentSubtitle.getBounds();
-        if (bounds == null) return null;
-        float scale = view.getHeight() / (float) currentSubtitle.getFrameHeight();
-        return new Rect(0, Math.round(bounds.top * scale), view.getWidth(), Math.round(bounds.bottom * scale));
+        return view != null && view == mSubtitleGfxView ? mSubtitleGfxView.drawnBounds() : null;
     }
 
     private void adjustSubtitlePosition(SubtitleAlignment alignment) {
@@ -548,7 +543,7 @@ public class SubtitleManager {
     }
 
     private void adjustView() {
-        if (!mIsSubtitleGfx && TVUtils.isTV(mContext)) {
+        if (TVUtils.isTV(mContext)) {
             ViewGroup.LayoutParams params = mSubtitleLayout.getLayoutParams();
             if (params instanceof ViewGroup.MarginLayoutParams margins
                     && (margins.bottomMargin != 0 || margins.topMargin != 0
@@ -740,10 +735,6 @@ public class SubtitleManager {
             int height = mSubtitleLayout != null && mSubtitleLayout.getHeight() > 0
                     ? mSubtitleLayout.getHeight() : mScreenHeight;
             mSubtitleEvadedVPos = SubtitleTextView.bottomInsetPx(mContext, height, mSubtitleVPos);
-            if (TVUtils.isTV(mContext)
-                    && PlayerController.isControlBarShowing()) {
-                mSubtitleEvadedVPos = Math.max(mSubtitleEvadedVPos, PlayerController.getControlBarCurrentHeight());
-            }
         }
         if (mSubtitleSpacer == null || mSubtitleSpacerParams.height == mSubtitleEvadedVPos) return;
         mSubtitleSpacerParams.height = mSubtitleEvadedVPos;

@@ -228,8 +228,8 @@ public final class TvRemotePermissionKeeper {
                         "Remote Inactive (Server Stopped)"));
                 statusHeadline.setTextColor(0xfff87171);
             }
-            String ok = label(activity, "متصل ✓", "Active ✓");
-            String off = label(activity, "غير مفعّل ✗", "Inactive ✗");
+            String ok = "✓";
+            String off = "✕";
             detailText.setText(
                     label(activity, "١. خادم الويب (داخل التطبيق): ", "1. Web Server (In-App): ") + (serverOk ? ok : off) + "\n"
                     + label(activity, "٢. جسر ADB المحلي (127.0.0.1:5555): ", "2. Local ADB Bridge (127.0.0.1:5555): ") + (adbOk ? ok : off) + "\n"

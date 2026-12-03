@@ -37,7 +37,7 @@ public final class CinemaEngineBoundary {
 
     static final String KEY_PLAYBACK_ENGINE = "cinema_playback_engine";
 
-    static boolean usesMedia3(Context context) {
+    public static boolean usesMedia3(Context context) {
         return !"legacy".equals(PreferenceManager.getDefaultSharedPreferences(context)
                 .getString(KEY_PLAYBACK_ENGINE, "media3"));
     }

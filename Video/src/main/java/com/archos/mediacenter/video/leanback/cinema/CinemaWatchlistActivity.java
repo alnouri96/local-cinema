@@ -12,6 +12,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import com.archos.mediacenter.video.ui.loading.SkeletonShimmerDrawable;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -524,11 +525,14 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
             else return;handler.post(()->{if(isDestroyed()||fetched==null)return;artwork.put(path,fetched);if(fetched.poster()!=null){posters.put(path,Uri.parse(fetched.poster()));for(int i=0;i<videos.size();i++)if(videos.get(i).getFilePath().equals(path))adapter.notifyItemChanged(i,"artwork");}if(path.equals(selectedPath)&&fetched.backdrop()!=null)Picasso.get().load(fetched.backdrop()).resize(1280,720).centerCrop().into(backdrop);});}catch(Exception ignored){/* Cached library poster remains usable offline. */}});};handler.postDelayed(pendingArt,CinemaTokens.FOCUS_MS);
     }
     private final class Card extends RecyclerView.ViewHolder {
+        final View skeleton;
         final FrameLayout poster;final ImageView image;final TextView title;final View progress;
         final CinemaCollections.Badges badges;
         final TextView episodeBadge;
         Card(LinearLayout body,FrameLayout poster,ImageView image,TextView title,View progress){
             super(body);this.poster=poster;this.image=image;this.title=title;this.progress=progress;
+            skeleton = SkeletonShimmerDrawable.card(body.getContext());
+            poster.addView(skeleton, new FrameLayout.LayoutParams(-1, -1));
             badges = CinemaCollections.attachBadges(body.getContext(), poster);
             episodeBadge = CinemaCollections.attachPosterLabel(body.getContext(), poster, "");
             episodeBadge.setVisibility(View.GONE);
@@ -548,6 +552,7 @@ public class CinemaWatchlistActivity extends LeanbackActivity {
         }
         @Override public void onBindViewHolder(Card h,int p){
             Picasso.get().cancelRequest(h.image);h.image.setImageDrawable(null);h.itemView.animate().cancel();h.itemView.setScaleX(1);h.itemView.setScaleY(1);h.poster.setForeground(null);
+            h.skeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
             h.itemView.setFocusable(!loading);h.itemView.setClickable(!loading);h.title.setTextColor(h.itemView.hasFocus()?CinemaTokens.FOCUS:CinemaTokens.TEXT);h.title.setText(loading?"":displayName(videos.get(p)));h.progress.getLayoutParams().width=0;
             h.episodeBadge.setVisibility(View.GONE);
             if(loading){h.badges.bind(false, false);h.itemView.setContentDescription(h.itemView.getContext().getString(com.archos.mediacenter.video.R.string.cinema_watchlist_loading));return;}

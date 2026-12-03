@@ -1,5 +1,6 @@
 package com.archos.mediacenter.video.leanback.settings;
 
+import com.archos.mediacenter.video.leanback.cinema.CinemaPreferenceCards;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import androidx.preference.Preference;
@@ -10,6 +11,7 @@ import androidx.leanback.preference.LeanbackPreferenceFragmentCompat;
 import androidx.leanback.preference.LeanbackSettingsFragmentCompat;
 
 import com.archos.mediacenter.video.R;
+import com.archos.mediacenter.video.leanback.cinema.CinemaSettingsActivity;
 import com.archos.mediacenter.video.utils.ThemeManager;
 import com.archos.mediacenter.video.utils.VideoPreferencesCommon;
 
@@ -40,6 +42,7 @@ public class VideoSettingsMoreLeanbackFragment extends LeanbackSettingsFragmentC
     @Override
     public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        CinemaPreferenceCards.watchFocus(view);
 
         // Note: Don't apply window theme for leanback preferences
         // The activity uses MyLeanbackTheme.Preferences which has translucent window
@@ -68,19 +71,23 @@ public class VideoSettingsMoreLeanbackFragment extends LeanbackSettingsFragmentC
     public static class PrefsFragment extends LeanbackPreferenceFragmentCompat {
 
         @Override
+        protected androidx.recyclerview.widget.RecyclerView.Adapter onCreateAdapter(androidx.preference.PreferenceScreen screen) {
+            return new CinemaPreferenceCards(screen);
+        }
+
+        @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             addPreferencesFromResource(R.xml.preferences_more_leanback);
+            for (String key : new String[]{"open_playback_settings", "open_library_settings"}) {
+                Preference destination = findPreference(key);
+                destination.setIntent(CinemaSettingsActivity.sectionIntent(requireContext(), "open_playback_settings".equals(key)));
+            }
         }
 
         @Override
         public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
             super.onViewCreated(view, savedInstanceState);
-            // Apply theme background color to the preference list (RecyclerView)
-            // This colors only the right-side content area, not the entire window
-            if (getListView() != null) {
-                getListView().setBackgroundColor(ThemeManager.getInstance(requireContext()).getLeanbackBackgroundColor());
-            }
-            // Note: Header color is now handled by the theme (MyLeanbackTheme.Preferences.Black)
+            CinemaPreferenceCards.styleScreen(view, getListView());
         }
     }
 }

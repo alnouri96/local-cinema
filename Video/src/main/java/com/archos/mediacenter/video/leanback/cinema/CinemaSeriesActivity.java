@@ -387,6 +387,12 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
         if (openSubtitleHubControls != null) return;
         Episode episode = currentEpisode();
         if (episode == null) return;
+        var hub = CinemaSubtitleHubDialog.create(this);
+        openSubtitleHubControls = hub;
+        hub.show(h -> populateSubtitleHub(h, episode)).setOnDismissListener(dialog -> openSubtitleHubControls = null);
+    }
+
+    private void populateSubtitleHub(CinemaSubtitleHubDialog.Builder hub, Episode episode) {
         int savedChoice = episode.getFileUri() != null ? CinemaTrackChoices.embedded(this, episode.getFileUri()) : -2;
         int activeMode = switch (savedChoice) {
             case -2 -> CinemaSubtitleHubDialog.hubModeFromCentral(this);
@@ -395,10 +401,7 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
             case -1 -> CinemaSubtitleHubDialog.MODE_OFF;
             default -> CinemaSubtitleHubDialog.MODE_CUSTOM_TRACK;
         };
-        var hub = CinemaSubtitleHubDialog.create(this)
-                .title(label(this, "مركز الترجمة · ", "Subtitle Hub · ")
-                        + String.format(java.util.Locale.US, "S%02dE%02d", episode.getSeasonNumber(), episode.getEpisodeNumber()))
-                .activeSubtitleInfo(
+        hub.activeSubtitleInfo(
                         () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, episode.getFileUri(), episode.getMetadata(), false),
                         () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, episode.getFileUri(), episode.getMetadata(), true))
                 .subtitleMode(activeMode,
@@ -460,8 +463,6 @@ public final class CinemaSeriesActivity extends LeanbackActivity implements Load
                 })
                 .onPickMovieSource(() -> startActivityForResult(
                         CinemaFileBrowserActivity.subtitlePickerIntent(this, episode.getFileUri(), false), 914));
-        openSubtitleHubControls = hub;
-        hub.show().setOnDismissListener(dialog -> openSubtitleHubControls = null);
     }
 
     private void moreMenu(View anchor){

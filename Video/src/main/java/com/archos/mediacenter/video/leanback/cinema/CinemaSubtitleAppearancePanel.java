@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic;
-import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.dialog;
+import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.subtitleDialog;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.dp;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.label;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.rounded;
@@ -115,15 +115,15 @@ public final class CinemaSubtitleAppearancePanel {
                     originalDimAmount = lp.dimAmount;
                     lp.dimAmount = 0.04f;
                     win.setAttributes(lp);
-                    win.setBackgroundDrawable(rounded(0x30171717, dp(hostDialog.getContext(), 16), 0x66E5A93B));
+                    win.setBackgroundDrawable(rounded(0x300a0a0b, dp(hostDialog.getContext(), 16), CinemaSettingsStyle.EDGE));
                 } else {
                     WindowManager.LayoutParams lp = win.getAttributes();
-                    lp.dimAmount = originalDimAmount > 0f ? originalDimAmount : 0.55f;
+                    lp.dimAmount = originalDimAmount;
                     win.setAttributes(lp);
                     if (originalWindowBg != null) {
                         win.setBackgroundDrawable(originalWindowBg);
                     } else {
-                        win.setBackgroundDrawable(rounded(0xF2171717, dp(hostDialog.getContext(), 16), 0x884A4435));
+                        win.setBackgroundDrawableResource(R.drawable.cinema_subtitle_hub_glass);
                     }
                 }
             }
@@ -212,7 +212,7 @@ public final class CinemaSubtitleAppearancePanel {
         final AlertDialog[] dlgRef = {null};
         Handle handle = attach(a, body, cfg, () -> dlgRef[0]);
 
-        AlertDialog dlg = dialog(a)
+        AlertDialog dlg = subtitleDialog(a)
                 .setTitle(label(a, "مظهر وموضع وتوقيت الترجمة", "Subtitle Appearance, Position & Timing"))
                 .setView(scroll)
                 .setPositiveButton(label(a, "تم", "Done"), null)
@@ -256,7 +256,7 @@ public final class CinemaSubtitleAppearancePanel {
         TextView headingTv = text(a, compact ? 12 : 13, true);
         headingTv.setText(cfg.appearanceOnly ? label(a, "مظهر الترجمة", "Subtitle Appearance")
                 : label(a, "المظهر الفوري والتوقيت", "Live Appearance & Timing"));
-        headingTv.setTextColor(CinemaTokens.GOLD);
+        headingTv.setTextColor(CinemaSettingsStyle.GOLD);
         headingTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         headingTv.setPaddingRelative(dp(a, compact ? 3 : 4), dp(a, compact ? 6 : 8),
                 dp(a, compact ? 3 : 4), dp(a, compact ? 4 : 6));
@@ -287,7 +287,7 @@ public final class CinemaSubtitleAppearancePanel {
         LinearLayout previewFrame = new LinearLayout(a);
         previewFrame.setOrientation(LinearLayout.VERTICAL);
         previewFrame.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        previewFrame.setBackground(rounded(0xff0d0e11, dp(a, 10), 0xff3b3629));
+        previewFrame.setBackground(rounded(CinemaSettingsStyle.CANVAS, dp(a, 10), CinemaSettingsStyle.EDGE));
         previewFrame.setPadding(dp(a, compact ? 11 : 14), dp(a, compact ? 7 : 10),
                 dp(a, compact ? 11 : 14), 0);
         int previewHeight = dp(a, compact ? 102 : 116);
@@ -317,7 +317,7 @@ public final class CinemaSubtitleAppearancePanel {
 
         TextView previewHiddenTv = text(a, 13, true);
         previewHiddenTv.setText(a.getString(R.string.cinema_sub_preview_hidden));
-        previewHiddenTv.setTextColor(0xff9aa0aa);
+        previewHiddenTv.setTextColor(CinemaSettingsStyle.MUTED);
         previewHiddenTv.setGravity(Gravity.CENTER);
         previewHiddenTv.setVisibility(View.GONE);
 
@@ -359,7 +359,7 @@ public final class CinemaSubtitleAppearancePanel {
             if (focused) exitTranslucentIfActive.run();
             styleTrackTarget(a, trackButton[0], editingSecondary[0]);
         });
-        addActionChip(a, trackRow, label(a, "الأنماط", "Presets"), 1f, () -> dialog(a)
+        addActionChip(a, trackRow, label(a, "الأنماط", "Presets"), 1f, () -> subtitleDialog(a)
                 .setTitle(label(a, "أنماط الترجمة", "Subtitle Presets"))
                 .setItems(UnifiedSubtitleConfig.appearancePresetLabels(ar), (d, index) -> {
                     var style = UnifiedSubtitleConfig.appearancePreset(index, editingSecondary[0]);
@@ -506,7 +506,7 @@ public final class CinemaSubtitleAppearancePanel {
 
                 ImageView timerIcon = new ImageView(a);
                 timerIcon.setImageResource(R.drawable.cinema_ic_timer);
-                timerIcon.setColorFilter(CinemaTokens.GOLD);
+                timerIcon.setColorFilter(CinemaSettingsStyle.GOLD);
                 LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(a, 17), dp(a, 17));
                 icLp.setMarginEnd(dp(a, 9));
                 liveBarBtn.addView(timerIcon, icLp);
@@ -526,22 +526,22 @@ public final class CinemaSubtitleAppearancePanel {
                 liveTimingBadgeRef[0] = barBadgeTv;
 
                 Runnable styleLiveBarRest = () -> {
-                    liveBarBtn.setBackground(rounded(0xff201e18, dp(a, 9), 0xaaE5A93B));
-                    barTitleTv.setTextColor(0xfff8e2a6);
-                    timerIcon.setColorFilter(CinemaTokens.GOLD);
-                    barBadgeTv.setTextColor(CinemaTokens.GOLD);
-                    barBadgeTv.setBackground(rounded(0xff2b271c, dp(a, 7), 0x55E5A93B));
+                    liveBarBtn.setBackground(rounded(CinemaSettingsStyle.CARD, dp(a, 9), CinemaSettingsStyle.GOLD));
+                    barTitleTv.setTextColor(CinemaSettingsStyle.GLINT);
+                    timerIcon.setColorFilter(CinemaSettingsStyle.GOLD);
+                    barBadgeTv.setTextColor(CinemaSettingsStyle.GOLD);
+                    barBadgeTv.setBackground(rounded(CinemaSettingsStyle.GOLD_FILL, dp(a, 7), CinemaSettingsStyle.EDGE));
                 };
                 styleLiveBarRest.run();
 
                 liveBarBtn.setOnFocusChangeListener((v, has) -> {
                     if (has) {
                         exitTranslucentIfActive.run();
-                        liveBarBtn.setBackground(rounded(CinemaTokens.FOCUS, dp(a, 9), CinemaTokens.FOCUS));
-                        barTitleTv.setTextColor(0xff141517);
-                        timerIcon.setColorFilter(0xff141517);
-                        barBadgeTv.setTextColor(0xff141517);
-                        barBadgeTv.setBackground(rounded(0x33141517, dp(a, 7), 0));
+                        liveBarBtn.setBackground(rounded(CinemaSettingsStyle.GLOW, dp(a, 9), 0));
+                        barTitleTv.setTextColor(CinemaSettingsStyle.CANVAS);
+                        timerIcon.setColorFilter(CinemaSettingsStyle.CANVAS);
+                        barBadgeTv.setTextColor(CinemaSettingsStyle.CANVAS);
+                        barBadgeTv.setBackground(rounded(0x330a0a0b, dp(a, 7), 0));
                     } else {
                         styleLiveBarRest.run();
                     }
@@ -561,14 +561,14 @@ public final class CinemaSubtitleAppearancePanel {
             timingBox.setOrientation(LinearLayout.VERTICAL);
             timingBox.setClipChildren(false);
             timingBox.setClipToPadding(false);
-            timingBox.setBackground(rounded(0xff1a1b20, dp(a, 10), 0x66E5A93B));
+            timingBox.setBackground(rounded(CinemaSettingsStyle.CARD, dp(a, 10), CinemaSettingsStyle.EDGE));
             timingBox.setPadding(dp(a, 10), dp(a, 8), dp(a, 10), dp(a, 8));
             LinearLayout.LayoutParams tBoxLp = new LinearLayout.LayoutParams(-1, -2);
             tBoxLp.bottomMargin = dp(a, 8);
             parent.addView(timingBox, tBoxLp);
 
             TextView timingHeaderTv = text(a, 12, true);
-            timingHeaderTv.setTextColor(CinemaTokens.GOLD);
+            timingHeaderTv.setTextColor(CinemaSettingsStyle.GOLD);
             timingHeaderTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             timingHeaderTv.setPaddingRelative(dp(a, 4), 0, dp(a, 4), dp(a, 6));
             timingBox.addView(timingHeaderTv);
@@ -730,12 +730,9 @@ public final class CinemaSubtitleAppearancePanel {
     }
 
     private static void styleTrackTarget(Activity a, TextView target, boolean secondary) {
-        int accent = secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
-        int mutedBorder = secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x4DE5A93B;
-        var background = new android.graphics.drawable.GradientDrawable();
-        background.setColor(secondary ? UnifiedSubtitleConfig.SECONDARY_BADGE_BACKGROUND : 0xFF392B15);
-        background.setCornerRadius(dp(a, 9));
-        background.setStroke(dp(a, target.hasFocus() ? 2 : 1), target.hasFocus() ? accent : mutedBorder);
+        int accent = secondary ? CinemaSettingsStyle.BRIGHT_SILVER : CinemaSettingsStyle.GLOW;
+        var background = rounded(secondary ? CinemaSettingsStyle.RAISED : CinemaSettingsStyle.GOLD_FILL, dp(a, 9), 0);
+        if (!target.hasFocus()) background.setStroke(dp(a, 1), CinemaSettingsStyle.EDGE);
         target.setBackground(background);
         target.setTextColor(accent);
     }
@@ -776,13 +773,13 @@ public final class CinemaSubtitleAppearancePanel {
         btn.setFocusable(true);
         btn.setClickable(true);
         btn.setPadding(dp(a, 6), dp(a, 8), dp(a, 6), dp(a, 8));
-        btn.setBackground(rounded(0xff202127, dp(a, 9), 0xff3b372c));
-        btn.setTextColor(CinemaTokens.TEXT);
+        btn.setBackground(rounded(CinemaSettingsStyle.CARD, dp(a, 9), CinemaSettingsStyle.EDGE));
+        btn.setTextColor(CinemaSettingsStyle.TITLE);
         btn.setOnFocusChangeListener((v, has) -> {
             if (has && onFocusedCallback != null) onFocusedCallback.run();
-            btn.setBackground(rounded(has ? CinemaTokens.FOCUS : 0xff202127, dp(a, 9),
-                    has ? CinemaTokens.FOCUS : 0xff3b372c));
-            btn.setTextColor(has ? 0xff141517 : CinemaTokens.TEXT);
+            btn.setBackground(rounded(has ? CinemaSettingsStyle.GLOW : CinemaSettingsStyle.CARD, dp(a, 9),
+                    has ? 0 : CinemaSettingsStyle.EDGE));
+            btn.setTextColor(has ? CinemaSettingsStyle.CANVAS : CinemaSettingsStyle.TITLE);
         });
         btn.setOnClickListener(v -> {
             if (click != null) click.run();
@@ -824,14 +821,14 @@ public final class CinemaSubtitleAppearancePanel {
 
     private static void styleStatefulChip(Activity a, TextView btn, boolean active, boolean focused) {
         if (focused) {
-            btn.setBackground(rounded(CinemaTokens.FOCUS, dp(a, 9), CinemaTokens.FOCUS));
-            btn.setTextColor(0xff141517);
+            btn.setBackground(rounded(CinemaSettingsStyle.GLOW, dp(a, 9), 0));
+            btn.setTextColor(CinemaSettingsStyle.CANVAS);
         } else if (active) {
-            btn.setBackground(rounded(0xff272318, dp(a, 9), 0xbbE5A93B));
-            btn.setTextColor(0xfff8e2a6);
+            btn.setBackground(rounded(CinemaSettingsStyle.GOLD_FILL, dp(a, 9), CinemaSettingsStyle.GOLD));
+            btn.setTextColor(CinemaSettingsStyle.GLINT);
         } else {
-            btn.setBackground(rounded(0xff202127, dp(a, 9), 0xff3b372c));
-            btn.setTextColor(CinemaTokens.TEXT);
+            btn.setBackground(rounded(CinemaSettingsStyle.CARD, dp(a, 9), CinemaSettingsStyle.EDGE));
+            btn.setTextColor(CinemaSettingsStyle.TITLE);
         }
     }
 
@@ -873,11 +870,11 @@ public final class CinemaSubtitleAppearancePanel {
 
     private static void styleColorPickerButton(Activity a, ColorPickerButtonRef ref, boolean focused) {
         if (focused) {
-            ref.root.setBackground(rounded(CinemaTokens.FOCUS, dp(a, 10), CinemaTokens.FOCUS));
-            ref.label.setTextColor(0xff141517);
+            ref.root.setBackground(rounded(CinemaSettingsStyle.GLOW, dp(a, 10), 0));
+            ref.label.setTextColor(CinemaSettingsStyle.CANVAS);
         } else {
-            ref.root.setBackground(rounded(0xff25221a, dp(a, 10), 0xaaE5A93B));
-            ref.label.setTextColor(0xfff8e2a6);
+            ref.root.setBackground(rounded(CinemaSettingsStyle.RAISED, dp(a, 10), CinemaSettingsStyle.GOLD));
+            ref.label.setTextColor(CinemaSettingsStyle.GLINT);
         }
     }
 }

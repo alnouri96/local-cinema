@@ -17,7 +17,7 @@ import java.util.ArrayList;
 import java.util.function.LongSupplier;
 
 @UnstableApi
-public final class CinemaSubtitleRenderersFactory extends DefaultRenderersFactory {
+public class CinemaSubtitleRenderersFactory extends DefaultRenderersFactory {
     static final String SIDE_LOADED_TRACK_ID = "cinema-side-loaded-subtitle";
     private final LongSupplier offsetMs;
 

@@ -1,83 +1,83 @@
 {
   "tv": {
-    "latestVersionCode": 23,
-    "latestVersionName": "1.0.3",
-    "versionCode": 23,
-    "versionName": "1.0.3",
+    "latestVersionCode": 24,
+    "latestVersionName": "1.0.4",
+    "versionCode": 24,
+    "versionName": "1.0.4",
     "releaseDate": "2026-12-03",
-    "fileName": "LocalCinema-TV-v1.0.3.apk",
-    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.3/LocalCinema-TV-v1.0.3.apk",
-    "sizeBytes": 51573096,
-    "sha256": "523e05e639a28649cc696ae7dfbd26782779d1e80dd0d663e36666315744c99a",
-    "changelog": "Embedded multichannel audio. Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓.\n\nUnified Subtitles Hub. The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles.\n\nPlayback after standby. AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode.\n\nLive TV navigation and favorites. Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels.",
-    "changelogAr": "الصوت المدمج متعدد القنوات. يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي.\n\nمركز الترجمة الموحّد. تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين.\n\nاستعادة التشغيل بعد السكون. يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI.\n\nالتنقّل والمفضلة في البث المباشر. يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار.",
-    "releaseNotes": "### English\n\n#### Local Cinema TV\n\n- **Embedded multichannel audio**. Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓.\n\n- **Unified Subtitles Hub**. The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles.\n\n- **Playback after standby**. AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode.\n\n- **Live TV navigation and favorites**. Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>\n\n- **الصوت المدمج متعدد القنوات**. يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي.\n\n- **مركز الترجمة الموحّد**. تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين.\n\n- **استعادة التشغيل بعد السكون**. يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI.\n\n- **التنقّل والمفضلة في البث المباشر**. يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار.\n\n</div>",
+    "fileName": "LocalCinema-TV-v1.0.4.apk",
+    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-TV-v1.0.4.apk",
+    "sizeBytes": 51734061,
+    "sha256": "a92ed3d4c48eb093e2dff51c326854b17c1bd67728ac510f5b053de1c7d11b65",
+    "changelog": "Gold focus and glass surfaces. Settings, Network & Library Sources, Add-ons, Live TV and player dialogs share dark translucent glass (#B80E0E12), gold headings and silver accents. A rotating 2 dp gold border appears in front of the focused icon or poster. Remote Back dismisses selection sheets.\n\nSubtitle Center. The center opens at 80% of the viewport width and 83% of its height, 14 dp from the top. Track setup runs after the first frame. Translucent cards include a single live timing shortcut. Each visible text line has its own rounded background, including wrapped captions.\n\nPlayback controls and remote navigation. Media3 and AVOS center six actions at the bottom. Overlapping subtitles rise to leave a 10 dp gap, then return to their saved position. Preferences offers independent 1–30 second timers for the controls and pause HUD, plus a “While paused” option. Holding the D-pad at the home row edge keeps focus on the row until a fresh press opens the rail.\n\nPlayback and network subtitles. Media3 uses a 192 MiB target buffer. Read-only SMB shares use a silent subtitle fallback and a per-share write cooldown. A gold loading ring has its status centered beneath it.",
+    "changelogAr": "إطار التركيز والزجاج الشفاف. تستخدم الإعدادات والشبكة ومصادر المكتبة والإضافات والبث المباشر وحوارات المشغّل زجاجاً داكناً شفافاً (#B80E0E12) بعناوين ذهبية ولمسات فضية. يدور إطار ذهبي بسماكة 2dp أمام الأيقونة أو الملصق المحدّد. يُغلق زر الرجوع في الريموت قوائم الاختيار.\n\nمركز الترجمة. يفتح المركز بعرض 80% وارتفاع 83% من مساحة العرض وعلى بُعد 14dp من الأعلى. يبدأ تجهيز المسارات بعد الإطار الأول. تتضمن البطاقات الشفافة اختصاراً موحّداً لضبط توقيت الترجمة أثناء المشاهدة. لكل سطر نصّي خلفية مستديرة مستقلة، حتى عند التفاف النص.\n\nشريط المشغّل والتنقّل بالريموت. تتمركز ستة أزرار أسفل المشغّل في Media3 وAVOS. ترتفع الترجمة المتداخلة لتترك مسافة 10dp فوق الشريط ثم تعود إلى موضعها المحفوظ. تضم «تفضيلات» مؤقّتَين مستقلّين من 1 إلى 30 ثانية لشريط التحكّم وشريط الإيقاف المؤقت، مع خيار «طوال فترة الإيقاف». عند حافة صفّ الرئيسية، تُفتح القائمة الجانبية بضغطة جديدة.\n\nالتشغيل والترجمة عبر الشبكة. يستخدم Media3 مخزناً مؤقتاً مستهدفاً بحجم 192 MiB. تنتقل ترجمة مشاركات SMB المخصّصة للقراءة فقط إلى الحفظ البديل بصمت، مع مهلة مستقلة لإعادة محاولة الكتابة لكل مشاركة. تتوسط رسالة التحميل أسفل الحلقة الذهبية.",
+    "releaseNotes": "### English\n\n#### Local Cinema TV\n\n- **Gold focus and glass surfaces**. Settings, Network & Library Sources, Add-ons, Live TV and player dialogs share dark translucent glass (#B80E0E12), gold headings and silver accents. A rotating 2 dp gold border appears in front of the focused icon or poster. Remote Back dismisses selection sheets.\n\n- **Subtitle Center**. The center opens at 80% of the viewport width and 83% of its height, 14 dp from the top. Track setup runs after the first frame. Translucent cards include a single live timing shortcut. Each visible text line has its own rounded background, including wrapped captions.\n\n- **Playback controls and remote navigation**. Media3 and AVOS center six actions at the bottom. Overlapping subtitles rise to leave a 10 dp gap, then return to their saved position. Preferences offers independent 1–30 second timers for the controls and pause HUD, plus a “While paused” option. Holding the D-pad at the home row edge keeps focus on the row until a fresh press opens the rail.\n\n- **Playback and network subtitles**. Media3 uses a 192 MiB target buffer. Read-only SMB shares use a silent subtitle fallback and a per-share write cooldown. A gold loading ring has its status centered beneath it.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق التلفاز <bdi>Local Cinema TV</bdi>\n\n- **إطار التركيز والزجاج الشفاف**. تستخدم الإعدادات والشبكة ومصادر المكتبة والإضافات والبث المباشر وحوارات المشغّل زجاجاً داكناً شفافاً (#B80E0E12) بعناوين ذهبية ولمسات فضية. يدور إطار ذهبي بسماكة 2dp أمام الأيقونة أو الملصق المحدّد. يُغلق زر الرجوع في الريموت قوائم الاختيار.\n\n- **مركز الترجمة**. يفتح المركز بعرض 80% وارتفاع 83% من مساحة العرض وعلى بُعد 14dp من الأعلى. يبدأ تجهيز المسارات بعد الإطار الأول. تتضمن البطاقات الشفافة اختصاراً موحّداً لضبط توقيت الترجمة أثناء المشاهدة. لكل سطر نصّي خلفية مستديرة مستقلة، حتى عند التفاف النص.\n\n- **شريط المشغّل والتنقّل بالريموت**. تتمركز ستة أزرار أسفل المشغّل في Media3 وAVOS. ترتفع الترجمة المتداخلة لتترك مسافة 10dp فوق الشريط ثم تعود إلى موضعها المحفوظ. تضم «تفضيلات» مؤقّتَين مستقلّين من 1 إلى 30 ثانية لشريط التحكّم وشريط الإيقاف المؤقت، مع خيار «طوال فترة الإيقاف». عند حافة صفّ الرئيسية، تُفتح القائمة الجانبية بضغطة جديدة.\n\n- **التشغيل والترجمة عبر الشبكة**. يستخدم Media3 مخزناً مؤقتاً مستهدفاً بحجم 192 MiB. تنتقل ترجمة مشاركات SMB المخصّصة للقراءة فقط إلى الحفظ البديل بصمت، مع مهلة مستقلة لإعادة محاولة الكتابة لكل مشاركة. تتوسط رسالة التحميل أسفل الحلقة الذهبية.\n\n</div>",
     "noteSections": {
       "tv": {
         "en": [
           {
-            "title": "Embedded multichannel audio",
-            "description": "Media3 uses FFmpeg audio decoding on Android 8 and later and mixes 7.1 PCM to 5.1 or stereo when the output requires it. If Media3 cannot decode or output an embedded track such as TrueHD, MLP, or E-AC-3 7.1, playback switches to AVOS at the same position. The player honors manual selection and marks the active track with ✓."
+            "title": "Gold focus and glass surfaces",
+            "description": "Settings, Network & Library Sources, Add-ons, Live TV and player dialogs share dark translucent glass (#B80E0E12), gold headings and silver accents. A rotating 2 dp gold border appears in front of the focused icon or poster. Remote Back dismisses selection sheets."
           },
           {
-            "title": "Unified Subtitles Hub",
-            "description": "The green Active badge, subtitle name, language and source path appear on the selected source row. The channel switch and enable controls show only their own labels. Settings save atomically, with millisecond timing and placement controls for dual subtitles."
+            "title": "Subtitle Center",
+            "description": "The center opens at 80% of the viewport width and 83% of its height, 14 dp from the top. Track setup runs after the first frame. Translucent cards include a single live timing shortcut. Each visible text line has its own rounded background, including wrapped captions."
           },
           {
-            "title": "Playback after standby",
-            "description": "AVOS reopens the source and rebuilds playback. Media3 reattaches the video surface and prepares network playback again. Both resume from the saved position and reapply the HDMI display mode."
+            "title": "Playback controls and remote navigation",
+            "description": "Media3 and AVOS center six actions at the bottom. Overlapping subtitles rise to leave a 10 dp gap, then return to their saved position. Preferences offers independent 1–30 second timers for the controls and pause HUD, plus a “While paused” option. Holding the D-pad at the home row edge keeps focus on the row until a fresh press opens the rail."
           },
           {
-            "title": "Live TV navigation and favorites",
-            "description": "Focus starts on the first channel or Settings, and opening search brings up the keyboard immediately. Country dialogs show one focus ring. Favorites store ISO country codes and support selecting or clearing all. Reload bypasses the cache and shows the number of unique channels."
+            "title": "Playback and network subtitles",
+            "description": "Media3 uses a 192 MiB target buffer. Read-only SMB shares use a silent subtitle fallback and a per-share write cooldown. A gold loading ring has its status centered beneath it."
           }
         ],
         "ar": [
           {
-            "title": "الصوت المدمج متعدد القنوات",
-            "description": "يفكّ Media3 الصوت باستخدام FFmpeg على Android 8 فأحدث، ويمزج PCM من 7.1 إلى 5.1 أو ستيريو بحسب قدرة المخرج. إذا تعذّر فكّ ترميز مسار مثل TrueHD أو MLP أو E-AC-3 7.1 أو إخراجه، ينتقل التشغيل إلى AVOS عند الموضع نفسه. يحترم المشغّل الاختيار اليدوي ويضع علامة ✓ بجانب المسار الفعلي."
+            "title": "إطار التركيز والزجاج الشفاف",
+            "description": "تستخدم الإعدادات والشبكة ومصادر المكتبة والإضافات والبث المباشر وحوارات المشغّل زجاجاً داكناً شفافاً (#B80E0E12) بعناوين ذهبية ولمسات فضية. يدور إطار ذهبي بسماكة 2dp أمام الأيقونة أو الملصق المحدّد. يُغلق زر الرجوع في الريموت قوائم الاختيار."
           },
           {
-            "title": "مركز الترجمة الموحّد",
-            "description": "تظهر شارة «شغّال» الخضراء واسم الترجمة ولغتها ومسارها في صف المصدر المختار فقط. يعرض زر تبديل القناة وصف التفعيل وظيفة كل منهما. تُحفَظ الإعدادات ذرياً، مع ضبط التوقيت بالملي ثانية وموضع الترجمتين."
+            "title": "مركز الترجمة",
+            "description": "يفتح المركز بعرض 80% وارتفاع 83% من مساحة العرض وعلى بُعد 14dp من الأعلى. يبدأ تجهيز المسارات بعد الإطار الأول. تتضمن البطاقات الشفافة اختصاراً موحّداً لضبط توقيت الترجمة أثناء المشاهدة. لكل سطر نصّي خلفية مستديرة مستقلة، حتى عند التفاف النص."
           },
           {
-            "title": "استعادة التشغيل بعد السكون",
-            "description": "يعيد AVOS فتح المصدر وتهيئة التشغيل. يعيد Media3 ربط سطح الفيديو وتهيئة تشغيل الشبكة. يستأنف المحرّكان من الموضع المحفوظ ويعيدان تطبيق وضع شاشة HDMI."
+            "title": "شريط المشغّل والتنقّل بالريموت",
+            "description": "تتمركز ستة أزرار أسفل المشغّل في Media3 وAVOS. ترتفع الترجمة المتداخلة لتترك مسافة 10dp فوق الشريط ثم تعود إلى موضعها المحفوظ. تضم «تفضيلات» مؤقّتَين مستقلّين من 1 إلى 30 ثانية لشريط التحكّم وشريط الإيقاف المؤقت، مع خيار «طوال فترة الإيقاف». عند حافة صفّ الرئيسية، تُفتح القائمة الجانبية بضغطة جديدة."
           },
           {
-            "title": "التنقّل والمفضلة في البث المباشر",
-            "description": "يبدأ التركيز على أول قناة أو الإعدادات، وتفتح لوحة المفاتيح فور فتح البحث. تعرض قوائم الدول إطار تركيز واحداً. تُحفَظ الدول المفضلة برموز ISO، مع خيارَي تحديد الكل ومسح الكل. يتجاوز التحديث ذاكرة التخزين المؤقت ويعرض عدد القنوات بعد إزالة التكرار."
+            "title": "التشغيل والترجمة عبر الشبكة",
+            "description": "يستخدم Media3 مخزناً مؤقتاً مستهدفاً بحجم 192 MiB. تنتقل ترجمة مشاركات SMB المخصّصة للقراءة فقط إلى الحفظ البديل بصمت، مع مهلة مستقلة لإعادة محاولة الكتابة لكل مشاركة. تتوسط رسالة التحميل أسفل الحلقة الذهبية."
           }
         ]
       }
     }
   },
   "phone": {
-    "latestVersionCode": 23,
-    "latestVersionName": "1.0.3",
-    "versionCode": 23,
-    "versionName": "1.0.3",
+    "latestVersionCode": 24,
+    "latestVersionName": "1.0.4",
+    "versionCode": 24,
+    "versionName": "1.0.4",
     "releaseDate": "2026-12-03",
-    "fileName": "LocalCinema-Manager-Phone-v1.0.3.apk",
-    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.3/LocalCinema-Manager-Phone-v1.0.3.apk",
-    "sizeBytes": 111620610,
-    "sha256": "8e0ba367f974fe3d440ed5de7945d95d396deb684f451a32695cd268d3447a43",
-    "changelog": "Browser scrolling and direct links. The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need.",
-    "changelogAr": "تمرير المتصفح والروابط المباشرة. أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها.",
-    "releaseNotes": "### English\n\n#### Local Cinema Manager\n\n- **Browser scrolling and direct links**. The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق الهاتف <bdi>Local Cinema Manager</bdi>\n\n- **تمرير المتصفح والروابط المباشرة**. أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها.\n\n</div>",
+    "fileName": "LocalCinema-Manager-Phone-v1.0.4.apk",
+    "apkUrl": "https://github.com/alnouri96/local-cinema/releases/download/v1.0.4/LocalCinema-Manager-Phone-v1.0.4.apk",
+    "sizeBytes": 111620606,
+    "sha256": "532dde2acfdf39db04a68ae3bf177ceb9b1d4f7fd079fc2f92304b3f95fdcfbd",
+    "changelog": "Coordinated release. Local Cinema Manager moves to 1.0.4 (24) alongside the TV release. The only change to the phone app is its version.",
+    "changelogAr": "توحيد رقم الإصدار. يحمل مدير Local Cinema الإصدار 1.0.4 (24) بالتزامن مع تطبيق التلفاز. يقتصر التغيير في تطبيق الهاتف على رقم الإصدار.",
+    "releaseNotes": "### English\n\n#### Local Cinema Manager\n\n- **Coordinated release**. Local Cinema Manager moves to 1.0.4 (24) alongside the TV release. The only change to the phone app is its version.\n\n<div dir=\"rtl\" align=\"right\">\n\n### العربية\n\n#### تطبيق المدير <bdi>Local Cinema Manager</bdi>\n\n- **توحيد رقم الإصدار**. يحمل مدير Local Cinema الإصدار 1.0.4 (24) بالتزامن مع تطبيق التلفاز. يقتصر التغيير في تطبيق الهاتف على رقم الإصدار.\n\n</div>",
     "noteSections": {
       "phone": {
         "en": [
           {
-            "title": "Browser scrolling and direct links",
-            "description": "The Qualities and Downloads sheets scroll smoothly with momentum. Direct media links retain the session headers they need."
+            "title": "Coordinated release",
+            "description": "Local Cinema Manager moves to 1.0.4 (24) alongside the TV release. The only change to the phone app is its version."
           }
         ],
         "ar": [
           {
-            "title": "تمرير المتصفح والروابط المباشرة",
-            "description": "أصبح التمرير بالقصور الذاتي أكثر سلاسة في نافذتَي الجودات والتحميلات. تحتفظ روابط الوسائط المباشرة بترويسات الجلسة اللازمة لها."
+            "title": "توحيد رقم الإصدار",
+            "description": "يحمل مدير Local Cinema الإصدار 1.0.4 (24) بالتزامن مع تطبيق التلفاز. يقتصر التغيير في تطبيق الهاتف على رقم الإصدار."
           }
         ]
       }

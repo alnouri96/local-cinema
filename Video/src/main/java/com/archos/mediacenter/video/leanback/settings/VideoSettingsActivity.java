@@ -5,6 +5,7 @@ import android.os.Bundle;
 
 import com.archos.mediacenter.video.R;
 import com.archos.mediacenter.video.leanback.LeanbackActivity;
+import com.archos.mediacenter.video.leanback.cinema.CinemaPlayerGlass;
 import com.archos.mediacenter.video.utils.ThemeManager;
 
 public class VideoSettingsActivity extends LeanbackActivity {
@@ -12,10 +13,15 @@ public class VideoSettingsActivity extends LeanbackActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Apply black theme variant for leanback preferences when in black theme
-        if (ThemeManager.getInstance(this).isBlackTheme()) {
+        boolean playback = getIntent().getBooleanExtra(CinemaPlayerGlass.EXTRA_PLAYER_SIDEBAR, false);
+        if (playback) {
+            setTheme(R.style.CinemaPlayerSidebarTheme);
+        } else if (ThemeManager.getInstance(this).isBlackTheme()) {
             setTheme(R.style.MyLeanbackTheme_Preferences_Black);
         }
         super.onCreate(savedInstanceState);
+        if (com.archos.mediacenter.video.leanback.cinema.CinemaPlayerPreferences.forwardUnscoped(this)) return;
+        if (playback) getWindow().getDecorView().setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LOCALE);
         setContentView(R.layout.activity_video_settings);
         overridePendingTransition(R.anim.slide_in_from_right, 0);
     }

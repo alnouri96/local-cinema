@@ -1496,7 +1496,8 @@
     <string name="cinema_sub_loc_added_source">Downloaded to Source</string>
     <string name="cinema_sub_loc_added_source_provider">Added to Source (%1$s)</string>
     <string name="cinema_sub_loc_from_phone">From Phone</string>
-    <string name="cinema_sub_hub_short">Unified Subtitle Hub</string>
+    <string name="cinema_toolbar_rotate">Rotate</string>
+    <string name="cinema_sub_hub_short">Subtitle Center</string>
     <string name="cinema_sub_active_primary">Active</string>
     <string name="cinema_sub_active_secondary">Secondary</string>
     <string name="cinema_sub_secondary_active_title">Secondary · %1$s</string>
@@ -1510,8 +1511,9 @@
     <string name="cinema_sub_bg_trans_on">Transparent BG ✓</string>
     <string name="cinema_sub_sources_dropdown_title">Built-in &amp; Open Subtitle Sources · %1$d Active</string>
     <string name="cinema_sub_sources_dropdown_hint">Manage open-source providers, Stremio add-ons (%1$d), live tests &amp; API keys</string>
-    <string name="cinema_osd_play">▶ Play</string>
-    <string name="cinema_osd_pause">⏸ Pause</string>
+    <string name="cinema_player_aspect">Aspect ratio</string>
+    <string name="cinema_osd_play">Play</string>
+    <string name="cinema_osd_pause">Pause</string>
     <string name="cinema_audio_delay_ms_unit">%1$s ms</string>
     <string name="cinema_audio_delay_label">Audio delay: %1$s</string>
 
@@ -1548,4 +1550,28 @@
     <string name="cinema_sub_fallback_other_langs">No ready Arabic subtitle found — showing other languages you can translate to Arabic in one click:</string>
     <string name="cinema_sub_chip_source_title">Original: %1$s</string>
     <string name="cinema_sub_chip_manual_paste">Edit / Phone Paste</string>
+    <string name="player_buffering_video">Buffering…</string>
+    <string name="perf_title">Player Performance HUD</string>
+    <string name="perf_position">Performance HUD position</string>
+    <string name="perf_top_right">Top right</string>
+    <string name="perf_top_left">Top left</string>
+    <string name="perf_bottom_right">Bottom right</string>
+    <string name="perf_bottom_left">Bottom left</string>
+    <string name="perf_local">Local</string>
+    <string name="perf_waiting">Waiting for playback…</string>
+    <string name="perf_decimal">%1$.2f</string>
+    <string name="perf_video">%1$s · %2$s · Source FPS %3$s</string>
+    <string name="perf_transfer_estimate">Est. transfer %1$s Mb/s</string>
+    <string name="perf_bitrate">%1$s Mb/s</string>
+    <string name="perf_fps">Displayed FPS %1$s</string>
+    <string name="perf_estimated_fps">Estimated FPS %1$s</string>
+    <string name="perf_rendered">Rendered %1$s</string>
+    <string name="perf_audio">Audio %1$s · Channels %2$s</string>
+    <string name="perf_buffer">Buffered ahead %1$s s</string>
+    <string name="perf_native_buffer">Source %1$s · Buffer %2$s</string>
+    <string name="perf_dropped">Dropped %1$s · Total %2$s</string>
+    <string name="loading_search">Searching</string>
+    <string name="loading_items">Loading items</string>
+    <string name="loading_action">Action in progress</string>
+    <string name="loading_complete">Completed</string>
 </resources>

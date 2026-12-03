@@ -137,7 +137,15 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     public static final int SEEK_PROGRESS_THRESHOLD = 4;
     public static final int SEEK_PROGRESS_TIME_THRESHOLD = 10; //ms
 
-    protected static final int SHOW_TIMEOUT = 3500;
+    private int mainTimeout() {
+        if (quickToolbar == null) return 3500;
+        return com.archos.mediacenter.video.leanback.cinema.CinemaHudTimeout.MAIN.milliseconds(mContext);
+    }
+
+    View quickControls() {
+        return quickToolbar;
+    }
+
     public static final int SUBTITLE_HIDE_TIMEOUT = 3500;
     protected static final float SIDE_SIZE_RATIO = (float) 0.25;
 
@@ -347,6 +355,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         mLastCrop.bottom = mLastCrop.left = mLastCrop.right = mLastCrop.top = -1;
         mActionBarShowing = mControlBarShowing = mVolumeBarShowing = mSystemBarGone = false;
         mSystemBarShowing = true;
+        if (quickToolbar != null) quickToolbar.show(false);
         mSeekKeyDirection = 0;
         pendingTvSeek = runningTvSeek = -1;
         mLastProgressTime = mLastProgress = 0;
@@ -425,6 +434,8 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
      * for split view, like side by side
      * 
      */
+
+    private NativePlayerToolbar quickToolbar;
 
     private void initControllerView(View v, boolean isMainView) {
         // next TV menu
@@ -682,6 +693,13 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         }
 
         initControllerView(mControllerViewLeft, true);
+        if (mContext instanceof PlayerActivity activity && com.archos.environment.ArchosFeatures.isAndroidTV(activity)
+                && mControllerViewLeft instanceof RelativeLayout layout) {
+            quickToolbar = new NativePlayerToolbar(activity, layout, this::doPauseResume,
+                    mSurfaceController::rotatePicture, () -> sendFadeOut(mainTimeout()));
+            mControlBar.setVisibility(View.GONE);
+            quickToolbar.show(mControlBarShowing);
+        }
         if (mControllerViewLeft != null) {
             mControllerViewLeft.setOnKeyListener(new View.OnKeyListener() {
 
@@ -892,16 +910,17 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         if (log.isDebugEnabled()) log.debug("showControlBar {}", show);
         if (mControlBar != null && mControlBarShowing != show) {
             if (log.isDebugEnabled()) log.debug("showControlBar {}", String.valueOf(show));
-            setVisibility(mControlBar, show, true);
+            setVisibility(mControlBar, show && quickToolbar == null, true);
+            if (quickToolbar != null) quickToolbar.show(show);
             if(mPlayPauseTouchZone!=null){
                 setVisibility(mPlayPauseTouchZone, show, false);
             }
             if (mControlBar2 != null && splitView ) {
-                setVisibility(mControlBar2, show, true);
+                setVisibility(mControlBar2, show && quickToolbar == null, true);
             }
 
             if (mClock!=null) {
-                setVisibility(mClock, show && !splitView, true);
+                setVisibility(mClock, show && !splitView && quickToolbar == null, true);
             }
 
             if (show) {
@@ -934,7 +953,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
      * automatically after 3 seconds of inactivity.
      */
     public void show() {
-        show(FLAG_SIDE_ALL_EXCEPT_UNLOCK_INSTRUCTIONS, SHOW_TIMEOUT);
+        show(FLAG_SIDE_ALL_EXCEPT_UNLOCK_INSTRUCTIONS, mainTimeout());
     }
 
     private void setOSDVisibility(boolean visible, int flags) {
@@ -984,7 +1003,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         }
         setOSDVisibility(true, flags);
 
-        if ((timeout == 5000) || (timeout == SUBTITLE_HIDE_TIMEOUT)
+        if ((quickToolbar != null && mControlBarShowing) || (timeout == 5000) || (timeout == SUBTITLE_HIDE_TIMEOUT)
                 || (timeout != 0 && Player.sPlayer != null && Player.sPlayer.isPlaying())) {
             sendFadeOut(timeout);
         }
@@ -997,7 +1016,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
             return;
         }
         if (isShowing() || (mClock != null && mClock.getVisibility() == View.VISIBLE)) {
-            mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_FADE_OUT), Math.max(500, delayMs));
+            sendFadeOut(Math.max(500, delayMs));
         }
     }
 
@@ -1056,7 +1075,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         if (isTVMenuDisplayed || (tvCardDialog != null && tvCardDialog.getVisibility() == View.VISIBLE)) {
             return;
         }
-        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_FADE_OUT), timeout);
+        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_FADE_OUT), quickToolbar != null && mControlBarShowing ? mainTimeout() : timeout);
     }
     private void sendOverlayFadeOut(int timeout) {
         mHandler.removeMessages(MSG_FADE_OUT);
@@ -1246,7 +1265,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                     }
                     updatePausePlay();
                     updateButtons();
-                    show(FLAG_SIDE_CONTROL_BAR, SHOW_TIMEOUT);
+                    show(FLAG_SIDE_CONTROL_BAR, mainTimeout());
                     break;
                 case MSG_SWITCH_FULLSCREEN_WITH_CUTOUT:
                     if (!mSurfaceController.mFullScreenWithCutout && mSurfaceController.mCutBothSidesX) {
@@ -1403,6 +1422,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     }
 
     private void updatePausePlay() {
+        if (quickToolbar != null) quickToolbar.playing(mSeekWasPlaying || Player.sPlayer.isPlaying());
         if (mPauseButton == null)
             return;
 
@@ -1484,7 +1504,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                 Player.sPlayer.pause(PlayerController.STATE_NORMAL);
             } else {
                 Player.sPlayer.start(PlayerController.STATE_NORMAL);
-                show(FLAG_SIDE_CONTROL_BAR, SHOW_TIMEOUT);
+                show(FLAG_SIDE_CONTROL_BAR, mainTimeout());
             }
            // setVisibility(mAdView, !Player.sPlayer.isPlaying(), true);
         }
@@ -1500,7 +1520,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
 
     public void setVideoTitleEnabled(boolean enable) {
         if (mVideoTitle != null) {
-            if (enable) {
+            if (enable && !com.archos.environment.ArchosFeatures.isAndroidTV(mContext)) {
                 mVideoTitle.setVisibility(View.VISIBLE);
 
             } else {
@@ -1811,7 +1831,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     private View.OnClickListener mFormatListener = new View.OnClickListener() {
         public void onClick(View v) {
             if (!mIsStopped) {
-                sendFadeOut(SHOW_TIMEOUT);
+                sendFadeOut(mainTimeout());
                 /* video format change can take long time: exec asynchronously */
                 mHandler.removeMessages(MSG_SWITCH_VIDEO_FORMAT);
                 mHandler.sendMessage(mHandler.obtainMessage(MSG_SWITCH_VIDEO_FORMAT));
@@ -1822,7 +1842,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     private View.OnClickListener fullscreenWithCutoutListener = new View.OnClickListener() {
         public void onClick(View v) {
             if (!mIsStopped) {
-                sendFadeOut(SHOW_TIMEOUT);
+                sendFadeOut(mainTimeout());
                 /* video format change can take long time: exec asynchronously */
                 mHandler.removeMessages(MSG_SWITCH_FULLSCREEN_WITH_CUTOUT);
                 mHandler.sendMessage(mHandler.obtainMessage(MSG_SWITCH_FULLSCREEN_WITH_CUTOUT));
@@ -1855,7 +1875,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         if(mVolumeLevel2!=null)
             mVolumeLevel2.setProgress(mVolumeLevel.getProgress());
         setMusicVolume(mVolumeLevel.getProgress());
-        show(FLAG_SIDE_VOLUME_BAR, Player.sPlayer.isPlaying() ? SHOW_TIMEOUT : 0);
+        show(FLAG_SIDE_VOLUME_BAR, Player.sPlayer.isPlaying() ? mainTimeout() : 0);
     }
 
     private void updateVolumeBar() {
@@ -1884,7 +1904,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         }
 
         public void onStopTrackingTouch(SeekBar seekBar) {
-            show(FLAG_SIDE_VOLUME_BAR, SHOW_TIMEOUT);
+            show(FLAG_SIDE_VOLUME_BAR, mainTimeout());
         }
     };
 
@@ -1922,14 +1942,14 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                 ((flags & FLAG_SIDE_SYSTEM_BAR) != 0 && !mSystemBarShowing) ||
                 ((flags & FLAG_SIDE_ACTION_BAR) != 0 && !mActionBarShowing) ||
                 ((flags & FLAG_SIDE_VOLUME_BAR) != 0 && !mVolumeBarShowing)) {
-            show(flags, SHOW_TIMEOUT);
+            show(flags, mainTimeout());
         } else {
             hide(FLAG_SIDE_ALL_EXCEPT_UNLOCK_INSTRUCTIONS);
         }
     }
     
     public void showControlBar() {
-        show(FLAG_SIDE_CONTROL_BAR|FLAG_SIDE_ACTION_BAR|FLAG_SIDE_SYSTEM_BAR, SHOW_TIMEOUT);
+        show(FLAG_SIDE_CONTROL_BAR|FLAG_SIDE_ACTION_BAR|FLAG_SIDE_SYSTEM_BAR, mainTimeout());
     }
     //this will be sent by activity
     public boolean onTouch(MotionEvent event){
@@ -2307,6 +2327,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     }
 
     boolean handleTvDpadSeek(KeyEvent event) {
+        if (quickToolbar != null && quickToolbar.hasFocus()) return false;
         if (mIsLocked || mIsStopped || isTVMenuDisplayed || mDragging || isSeekPressed()
                 || (mControlBarShowing && ((mPrevEpisodeButton != null && mPrevEpisodeButton.isFocused())
                 || (mNextEpisodeButton != null && mNextEpisodeButton.isFocused())))) return false;
@@ -2328,7 +2349,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
             if (mSeekComplete) applyTvSeek();
         }
         switchMode(true);
-        show(FLAG_SIDE_CONTROL_BAR, SHOW_TIMEOUT);
+        show(FLAG_SIDE_CONTROL_BAR, mainTimeout());
         setProgress();
         return true;
     }
@@ -2351,6 +2372,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
         }
         switchMode(true);
         
+        if (quickToolbar != null && quickToolbar.hasFocus() && CinemaDpadSeek.isHorizontal(keyCode)) return true;
         if (isTVMenuDisplayed) {
             if (tvCardDialog != null && tvCardDialog.getVisibility() == View.VISIBLE) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -2459,7 +2481,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             setMusicVolume(0);
                             // Show volume slider
-                            show(FLAG_SIDE_VOLUME_BAR, Player.sPlayer.isPlaying() ? SHOW_TIMEOUT : 0);
+                            show(FLAG_SIDE_VOLUME_BAR, Player.sPlayer.isPlaying() ? mainTimeout() : 0);
                             return true;
                         }
                         return true;
@@ -2488,7 +2510,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                             // Don't want to start music if the VideoPlayer is running
                             return true;
                         case KeyEvent.KEYCODE_DPAD_DOWN:
-                            if (mControlBarShowing && mIsSeriesEpisode && (mHasNextEpisode || mHasPrevEpisode)) {
+                            if (quickToolbar == null && mControlBarShowing && mIsSeriesEpisode && (mHasNextEpisode || mHasPrevEpisode)) {
                                 View targetBtn = (mHasNextEpisode && mNextEpisodeButton != null)
                                         ? mNextEpisodeButton
                                         : ((mHasPrevEpisode && mPrevEpisodeButton != null) ? mPrevEpisodeButton : null);
@@ -2499,6 +2521,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                                 }
                             }
                             showControlBar();
+                            if (quickToolbar != null) quickToolbar.getChildAt(0).requestFocus();
                             if (log.isDebugEnabled()) log.debug("onKey: dpad down");
                             return true;
                         case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
@@ -2887,7 +2910,6 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
 
     public void showTVMenu(boolean show){
         if (mTVMenuView != null) {
-            if (show) refreshCinemaPlaybackOptions();
             mTVMenuView.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show && !isTVMenuDisplayed) {
                 isTVMenuDisplayed = show;
@@ -2901,7 +2923,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
                 mTVMenuAdapter.refocus();
             }
             if (mClock!=null) {
-                setVisibility(mClock, show && !splitView, true);
+                setVisibility(mClock, show && !splitView && quickToolbar == null, true);
             }
         }
         if(mTVMenuView2!=null){  
@@ -2927,38 +2949,6 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
     public TVMenuAdapter getTVMenuAdapter(){
         return mTVMenuAdapter;
     }
-
-    private final java.util.Map<com.archos.mediacenter.video.leanback.cinema.CinemaPlaybackOption, TVCardView> cinemaPlaybackOptions =
-            new java.util.EnumMap<>(com.archos.mediacenter.video.leanback.cinema.CinemaPlaybackOption.class);
-
-    void refreshCinemaPlaybackOptions() {
-        cinemaPlaybackOptions.forEach((option, card) -> {
-            var ctx = card.getContext();
-            card.setText(ctx.getString(option.title) + "\n" + option.state(ctx));
-            card.setAlpha(option.available() ? 1f : 0.48f);
-        });
-    }
-
-    void addCinemaPlaybackOptions() {
-        var context = mTVMenuView.getContext();
-        cinemaPlaybackOptions.clear();
-        for (var option : com.archos.mediacenter.video.leanback.cinema.CinemaPlaybackOption.values()) {
-            TVCardView card = mTVMenuAdapter.createAndAddView(null,
-                    androidx.core.content.ContextCompat.getDrawable(context, option.icon), context.getString(option.title));
-            card.setText(context.getString(option.title) + "\n" + option.state(context));
-            card.setAlpha(option.available() ? 1f : 0.48f);
-            if (option.available()) card.setOnSwitchClickListener(v -> {
-                option.toggle(context);
-                String updated = context.getString(option.title) + "\n" + option.state(context);
-                card.setText(updated);
-                android.widget.Toast.makeText(context,
-                        context.getString(option.title) + ": " + option.state(context),
-                        android.widget.Toast.LENGTH_SHORT).show();
-            });
-            cinemaPlaybackOptions.put(option, card);
-        }
-    }
-
 
     public void updateClock() {
         if (mClock!=null) {
@@ -2998,7 +2988,7 @@ public class PlayerController implements View.OnTouchListener, OnGenericMotionLi
             if (mUnlockInstructions != null) {
                 mUnlockInstructions.setVisibility(View.VISIBLE);
                 mUnlockInstructions.findViewById(R.id.unlock_button).setOnLongClickListener(listener);
-                sendFadeOut(SHOW_TIMEOUT);
+                sendFadeOut(mainTimeout());
             }
 
             if(mUnlockInstructions2!=null){

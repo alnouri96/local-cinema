@@ -251,6 +251,10 @@ public class SubtitleGfxView extends View {
         postInvalidate();
     }
 
+    Rect drawnBounds() {
+        return mBitmap == null ? null : mScaledSubtitlesBounds;
+    }
+
     /* Must be called in UI thread */
     public void remove() {
         if (log.isDebugEnabled()) log.debug("remove");

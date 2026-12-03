@@ -22,7 +22,6 @@ import android.os.Message;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.CheckBox;
 
 import androidx.appcompat.app.AlertDialog;
@@ -54,11 +53,10 @@ public class AudioDelayPickerDialog extends AlertDialog implements OnClickListen
     private final CheckBox mSaveSettingCB;
 
     public AudioDelayPickerDialog(Context context, OnAudioDelayChangeListener callBack, int delay) {
-        super(context);
+        super(context, R.style.CinemaSubtitleHubTheme);
         log.error("AudioDelayPickerDialog: delay={}", delay);
 
         getWindow().setGravity(Gravity.TOP);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 
         mCallBack = callBack;
 

@@ -18,7 +18,7 @@ import com.meedx.providers.UnifiedSubtitleConfig;
 import java.util.function.IntConsumer;
 
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.arabic;
-import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.dialog;
+import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.subtitleDialog;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.dp;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.label;
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.rounded;
@@ -100,8 +100,8 @@ public final class CinemaSubtitleColorPickerDialog {
 
         ScrollView scroll = new ScrollView(a);
         scroll.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
 
         LinearLayout grid = new LinearLayout(a);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -152,7 +152,7 @@ public final class CinemaSubtitleColorPickerDialog {
             }
         }
 
-        AlertDialog dlg = dialog(a)
+        AlertDialog dlg = subtitleDialog(a)
                 .setTitle(title)
                 .setView(scroll)
                 .setNegativeButton(R.string.addon_back, null)
@@ -204,16 +204,16 @@ public final class CinemaSubtitleColorPickerDialog {
         cell.addView(labelTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
         Runnable styleRest = () -> {
-            cell.setBackground(rounded(selected ? 0xff292418 : 0xff202127, dp(a, 10),
-                    selected ? CinemaTokens.GOLD : 0xff3b372c));
-            labelTv.setTextColor(selected ? 0xfff8e2a6 : CinemaTokens.TEXT);
+            cell.setBackground(rounded(selected ? CinemaSettingsStyle.GOLD_FILL : CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 10),
+                    selected ? CinemaSettingsStyle.GOLD : CinemaSettingsStyle.EDGE));
+            labelTv.setTextColor(selected ? CinemaSettingsStyle.GLINT : CinemaSettingsStyle.TITLE);
         };
         styleRest.run();
 
         cell.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) {
-                cell.setBackground(rounded(CinemaTokens.FOCUS, dp(a, 10), CinemaTokens.FOCUS));
-                labelTv.setTextColor(0xff141517);
+                cell.setBackground(rounded(0xd9fbbf24, dp(a, 10), 0));
+                labelTv.setTextColor(CinemaSettingsStyle.CANVAS);
             } else {
                 styleRest.run();
             }

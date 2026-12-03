@@ -93,6 +93,12 @@ public class SurfaceController {
     }
 
     private View mView;
+    private int pictureRotation;
+
+    void rotatePicture() {
+        pictureRotation = (pictureRotation + 90) % 360;
+        updateSurface();
+    }
     private SurfaceView mSurfaceView = null;
     private TextureView mEffectView = null;
     private IMediaPlayer mMediaPlayer = null;
@@ -462,6 +468,16 @@ public class SurfaceController {
         mMarginLeft = mHdmiPlugged || mFullScreenWithCutout ? 0 : (int)((cutoutLeft - cutoutRight)/ 2.0f);
         mMarginTop = mHdmiPlugged || mFullScreenWithCutout ? 0 : (int)((cutoutTop - cutoutBottom)/ 2.0f);
 
+        mView.setRotation(pictureRotation);
+        if (pictureRotation % 180 != 0 && dcw > 0 && dch > 0) {
+            int w = mHdmiPlugged ? mHdmiWidth : mLcdWidth;
+            int h = mHdmiPlugged ? mHdmiHeight : mLcdHeight;
+            float fit = Math.min(w / (float)dch, h / (float)dcw);
+            if (fit > 0) {
+                dcw = Math.round(dcw * fit);
+                dch = Math.round(dch * fit);
+            }
+        }
         ViewGroup.LayoutParams lp = mView.getLayoutParams();
         if (lp instanceof ViewGroup.MarginLayoutParams marginParams) {
             if (log.isDebugEnabled()) log.debug("MARC works with MarginLayoutParams"); // TODO MARC it works!!!

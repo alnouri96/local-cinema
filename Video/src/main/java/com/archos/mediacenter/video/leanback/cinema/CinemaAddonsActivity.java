@@ -11,6 +11,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import com.archos.mediacenter.video.ui.loading.SkeletonShimmerDrawable;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
@@ -42,7 +43,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 public final class CinemaAddonsActivity extends FragmentActivity {
-    private static final int GOLD = 0xffe5a93b;
+    private static final int GOLD = CinemaSettingsStyle.GLOW;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(2);
     private LinearLayout root;
@@ -62,6 +63,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
     private boolean pendingGridRestore;
     private EditText search;
     private RecyclerView grid;
+    private View catalogPlaceholders;
     private int genreIndex, yearIndex, ratingIndex;
     private static final String[] GENRES = {"", "", "", "Action", "Adventure", "Animation", "Comedy", "Crime",
             "Drama", "Family", "Fantasy", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller"};
@@ -130,16 +132,12 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         layers.setLayoutDirection(CinemaUi.arabic(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         layers.setClipChildren(false);
         layers.setClipToPadding(false);
-        layers.setBackgroundColor(0xff171717);
         backdrop = new ImageView(this);
         backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
         backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         layers.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         var shade = new View(this);
-        shade.setBackground(new GradientDrawable(
-                getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
-                        ? GradientDrawable.Orientation.RIGHT_LEFT : GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xff171717, 0xf0171717, 0x99171717}));
+        shade.setBackgroundColor(CinemaSettingsStyle.GLASS);
         layers.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -147,6 +145,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         root.setClipToPadding(false);
         root.setPadding(dp(36), dp(24), dp(36), dp(24));
         layers.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        FocusGlowHelper.watch(layers);
         setContentView(layers);
         var header = new LinearLayout(this);
         headerBar = header;
@@ -166,8 +165,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         var gear = new android.widget.ImageButton(this);
         gear.setImageResource(R.drawable.cinema_addon_settings);
         gear.setContentDescription(getString(R.string.addon_manage));
-        gear.setBackground(CinemaUi.rounded(0xff25211c, dp(16), 0xff524332));
-        gear.setOnFocusChangeListener((v, focused) -> v.setForeground(focused ? CinemaUi.posterFocusRing(this, 2f) : null));
+        gear.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(16), CinemaSettingsStyle.EDGE));
         gear.setOnClickListener(v -> showAddonSettings());
         filters.addView(gear, new LinearLayout.LayoutParams(dp(44), dp(42)));
     }
@@ -257,7 +255,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
                 selectedCatalogType = types.get(index);
                 streamOnlyBrowse = false;
                 showGrid();
-            }).setNegativeButton(R.string.addon_back, null).show();
+            }).show();
         });
     }
 
@@ -390,9 +388,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         search.setPaddingRelative(dp(16), 0, dp(16), 0);
         search.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0);
         search.setCompoundDrawablePadding(dp(9));
-        search.setBackground(CinemaUi.rounded(0xe824211d, dp(12), 0xff584a36));
-        search.setOnFocusChangeListener((v, focus) ->
-                v.setBackground(CinemaUi.rounded(0xe824211d, dp(12), focus ? GOLD : 0xff584a36)));
+        search.setBackground(TvSettingsRow.focusBackground(this, 12));
         var filters = new LinearLayout(this);
         filters.setGravity(Gravity.CENTER_VERTICAL);
         var filterSize = new LinearLayout.LayoutParams(-1, dp(48));
@@ -442,6 +438,10 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         viewport.setClipChildren(true);
         viewport.setClipToPadding(true);
         viewport.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+        catalogPlaceholders = SkeletonShimmerDrawable.grid(this, columns::getSpanCount, 0, 2f / 3f, 20, 60);
+        catalogPlaceholders.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(), grid.getPaddingRight(), grid.getPaddingBottom());
+        catalogPlaceholders.setVisibility(View.GONE);
+        viewport.addView(catalogPlaceholders, new FrameLayout.LayoutParams(-1, -1));
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         moreStatus = CinemaUi.text(this, 14, true);
         moreStatus.setGravity(Gravity.CENTER);
@@ -449,8 +449,6 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         moreStatus.setVisibility(View.GONE);
         moreStatus.setId(View.generateViewId());
         moreStatus.setOnClickListener(v -> requestPage(true));
-        moreStatus.setOnFocusChangeListener((view, focused) ->
-                view.setBackground(focused ? CinemaUi.posterFocusRing(this, 2f) : null));
         root.addView(moreStatus, new LinearLayout.LayoutParams(-1, dp(36)));
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(RecyclerView view, int dx, int dy) {
@@ -484,8 +482,8 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         button.setGravity(Gravity.CENTER);
         button.setPaddingRelative(dp(12), 0, dp(12), 0);
         button.setFocusable(true);
-        Runnable paint = () -> button.setBackground(CinemaUi.rounded(0xff25211c, dp(18),
-                button.hasFocus() || selected[0] != 0 ? GOLD : 0xff584a36));
+        Runnable paint = () -> button.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(18),
+                button.hasFocus() ? 0 : selected[0] != 0 ? GOLD : CinemaSettingsStyle.EDGE));
         paint.run();
         button.setOnFocusChangeListener((v, focused) -> paint.run());
         button.setOnClickListener(v -> {
@@ -493,7 +491,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             popup.setAnchorView(button);
             popup.setModal(true);
             popup.setWidth(dp(225));
-            popup.setBackgroundDrawable(CinemaUi.rounded(0xff171717, dp(12), GOLD));
+            popup.setBackgroundDrawable(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(12), GOLD));
             popup.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
                 @Override public View getView(int position, View recycled, ViewGroup parent) {
                     var row = CinemaUi.text(CinemaAddonsActivity.this, 15, true);
@@ -514,7 +512,8 @@ public final class CinemaAddonsActivity extends FragmentActivity {
                 loadCatalog();
             });
             popup.show();
-            popup.getListView().setSelector(CinemaUi.posterFocusRing(this, 2f));
+            popup.getListView().setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            FocusGlowHelper.watch(popup.getListView());
             popup.setSelection(selected[0]);
         });
         var size = new LinearLayout.LayoutParams(-2, dp(42));
@@ -572,6 +571,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         pageNeedsRetry = false;
         boolean first = posterAdapter.getItemCount() == 0;
         if (first) {
+            catalogPlaceholders.setVisibility(View.VISIBLE);
             status.setVisibility(View.VISIBLE);
             status.setText(R.string.addon_loading);
             moreStatus.setVisibility(View.GONE);
@@ -599,6 +599,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             handler.post(() -> {
                 if (!browsing || isFinishing() || isDestroyed() || generation != request) return;
                 loadingPage = false;
+                catalogPlaceholders.setVisibility(View.GONE);
                 pager = current;
                 hasMore = page.hasMore();
                 pageNeedsRetry = page.retry() || (page.posters().isEmpty() && hasMore);
@@ -655,7 +656,6 @@ public final class CinemaAddonsActivity extends FragmentActivity {
 
     private void applyPosterFocus(View tile, boolean focused) {
         tile.animate().cancel();
-        tile.setForeground(focused ? CinemaUi.posterFocusRing(this, 3f) : null);
         tile.setElevation(focused ? dp(4) : 0f);
         tile.setTranslationZ(focused ? dp(2) : 0f);
         tile.setScaleX(focused ? 1.035f : 1f);
@@ -819,11 +819,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         list.setPaddingRelative(dp(10), dp(6), dp(10), dp(6));
         list.setClipChildren(true);
         list.setClipToPadding(true);
-        var listSelector = new android.graphics.drawable.StateListDrawable();
-        listSelector.addState(new int[]{android.R.attr.state_focused}, CinemaUi.posterFocusRing(this, 2.5f));
-        listSelector.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        list.setSelector(listSelector);
-        list.setDrawSelectorOnTop(true);
+        list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setItemsCanFocus(false);
         // Hold focus off the episode list until the active season tab acquires initial focus.
         list.setFocusable(false);
@@ -839,8 +835,8 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         var scroll = new HorizontalScrollView(this);
         scroll.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
         scroll.setSmoothScrollingEnabled(true);
         scroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
         var scrollLp = new LinearLayout.LayoutParams(-1, dp(62));
@@ -863,7 +859,6 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             var epList = seasons.get(curSeason);
             int firstEp = (epList != null && !epList.isEmpty()) ? epList.get(0).episode() : 1;
             CinemaSubtitleHubDialog.create(this)
-                    .title(poster.title())
                     .onSearchOnline(() -> {
                         Intent search = new Intent(this, SubsourceSearchActivity.class);
                         search.putExtra("title", poster.title());
@@ -886,7 +881,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             boolean selected = (num == activeSeasonRef[0]);
             button.setSelected(selected);
             if (focused) {
-                button.setTextColor(0xff141517);
+                button.setTextColor(CinemaSettingsStyle.GLOW);
             } else if (selected) {
                 button.setTextColor(GOLD);
             } else {
@@ -906,7 +901,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
                     label.setMinHeight(dp(46));
                     label.setMaxLines(2);
                     label.setEllipsize(TextUtils.TruncateAt.END);
-                    label.setBackground(CinemaUi.rounded(0xff22201d, dp(10), 0xff43392b));
+                    label.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(10), CinemaSettingsStyle.EDGE));
                     label.setText(getItem(position));
                     return label;
                 }
@@ -943,13 +938,12 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             tab.setNextFocusDownId(list.getId());
 
             var states = new android.graphics.drawable.StateListDrawable();
-            var focusedBg = CinemaUi.rounded(GOLD, dp(10), 0xffffd875);
-            focusedBg.setStroke(dp(2), 0xffffe394);
+            var focusedBg = CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(10), 0);
             var selectedBg = CinemaUi.rounded(0xff352915, dp(10), GOLD);
             selectedBg.setStroke(dp(2), GOLD);
             states.addState(new int[]{android.R.attr.state_focused}, focusedBg);
             states.addState(new int[]{android.R.attr.state_selected}, selectedBg);
-            states.addState(new int[]{}, CinemaUi.rounded(0xff24211c, dp(10), 0xff43392b));
+            states.addState(new int[]{}, CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(10), CinemaSettingsStyle.EDGE));
             tab.setBackground(states);
 
             tab.setOnClickListener(v -> selectSeason.accept(number));
@@ -1036,10 +1030,9 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             pill.setCompoundDrawablePadding(dp(6));
         }
         var states = new android.graphics.drawable.StateListDrawable();
-        var focusedBg = CinemaUi.rounded(0xff3d2e14, dp(12), GOLD);
-        focusedBg.setStroke(dp(2), GOLD);
+        var focusedBg = CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(10), 0);
         states.addState(new int[]{android.R.attr.state_focused}, focusedBg);
-        states.addState(new int[]{}, CinemaUi.rounded(0xff25211c, dp(12), 0xff5a4a33));
+        states.addState(new int[]{}, CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(12), CinemaSettingsStyle.EDGE));
         pill.setBackground(states);
         pill.setOnFocusChangeListener((v, focused) -> {
             pill.setTextColor(focused ? GOLD : Color.WHITE);
@@ -1163,7 +1156,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             tile = new LinearLayout(CinemaAddonsActivity.this);
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setFocusable(true);
-            tile.setBackground(CinemaUi.rounded(0xff23211e, dp(CinemaTokens.POSTER_RADIUS), 0xff42392a));
+            tile.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp(CinemaTokens.POSTER_RADIUS), CinemaSettingsStyle.EDGE));
             tile.setClipToOutline(true);
             cell.addView(tile, new FrameLayout.LayoutParams(-1, -2));
 
@@ -1176,7 +1169,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
             };
             if (squareChannel) {
                 image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                image.setBackgroundColor(0xff1b1b1f);
+                image.setBackgroundColor(CinemaSettingsStyle.GLASS);
                 int pad = dp(14);
                 image.setPadding(pad, pad, pad, pad);
             } else {

@@ -37,17 +37,25 @@ public final class CinemaPlaybackRouter {
         return bookmarkOrResume == BOOKMARK_COMPLETED;
     }
 
+    public static boolean isResumePlaybackEnabled(Context context) {
+        if (context == null) return true;
+        return androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                .getBoolean("display_resume_box", true);
+    }
+
     /** Launches local, SMB, USB, or UPnP movie/video playback through the active engine. */
     public static void playVideo(Context context, Video video, boolean fromBeginning, long knownResumeMs) {
         if (context == null || video == null) return;
+        boolean startFromZero = fromBeginning || !isResumePlaybackEnabled(context);
+        long effectiveResumeMs = startFromZero ? 0L : knownResumeMs;
         if (CinemaLibraryPlayback.handles(context, video)) {
-            CinemaLibraryPlayback.launch(context, video, null, fromBeginning, knownResumeMs, -1);
+            CinemaLibraryPlayback.launch(context, video, null, startFromZero, effectiveResumeMs, -1);
             return;
         }
-        int resumeMode = (fromBeginning || knownResumeMs <= 0L)
+        int resumeMode = (startFromZero || effectiveResumeMs <= 0L)
                 ? PlayerActivity.RESUME_NO
                 : PlayerActivity.RESUME_FROM_LAST_POS;
-        int resumePos = fromBeginning ? 0 : (int) Math.max(0L, knownResumeMs);
+        int resumePos = startFromZero ? 0 : (int) Math.max(0L, effectiveResumeMs);
         PlayUtils.startVideo(context, video, resumeMode, false, resumePos, null, -1L);
     }
 
@@ -63,20 +71,22 @@ public final class CinemaPlaybackRouter {
             long knownResumeMs,
             int requestCode) {
         if (context == null || episode == null) return;
+        boolean startFromZero = fromBeginning || !isResumePlaybackEnabled(context);
+        long effectiveResumeMs = startFromZero ? 0L : knownResumeMs;
         if (CinemaLibraryPlayback.handles(context, episode)) {
             Bundle queue = PlayUtils.buildEpisodeContextExtras(episode,
                     seasonEpisodes == null || seasonEpisodes.isEmpty() ? List.of(episode) : seasonEpisodes, showTitle);
             queue.putString(PlayUtils.EXTRA_EPISODE_SHOW_IMDB, showImdb);
             queue.putBoolean(PlayUtils.EXTRA_EPISODE_RESULT, requestCode >= 0);
             queue.putBoolean("cinema_binge", bingeMode);
-            CinemaLibraryPlayback.launch(context, episode, queue, fromBeginning, knownResumeMs, requestCode);
+            CinemaLibraryPlayback.launch(context, episode, queue, startFromZero, effectiveResumeMs, requestCode);
             return;
         }
         PlayerService.requestBingePlayMode(bingeMode);
-        int resumeMode = (fromBeginning || knownResumeMs <= 0L)
+        int resumeMode = (startFromZero || effectiveResumeMs <= 0L)
                 ? PlayerActivity.RESUME_NO
                 : PlayerActivity.RESUME_FROM_LAST_POS;
-        int resumePos = fromBeginning ? 0 : (int) Math.max(0L, knownResumeMs);
+        int resumePos = startFromZero ? 0 : (int) Math.max(0L, effectiveResumeMs);
         PlayUtils.startEpisodeForResult(
                 context,
                 episode,
@@ -156,7 +166,7 @@ public final class CinemaPlaybackRouter {
         if (req.tmdbId() > 0L) play.putExtra("tmdb_id", req.tmdbId());
         if (req.season() > 0) play.putExtra("season", req.season());
         if (req.episode() > 0) play.putExtra("episode", req.episode());
-        play.putExtra("resume_ms", Math.max(0L, req.resumeMs()));
+        play.putExtra("resume_ms", isResumePlaybackEnabled(context) ? Math.max(0L, req.resumeMs()) : 0L);
         if (req.torrentFileIndex() >= 0) play.putExtra("torrent_file_index", req.torrentFileIndex());
         if (req.subtitleIso2() != null && !req.subtitleIso2().isBlank()) {
             play.putExtra("subtitle_language", req.subtitleIso2());

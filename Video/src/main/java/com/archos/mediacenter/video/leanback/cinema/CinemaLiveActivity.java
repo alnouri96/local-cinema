@@ -10,6 +10,9 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import com.archos.mediacenter.video.ui.loading.ButtonLoadingController;
+import com.archos.mediacenter.video.ui.loading.SignalReturnView;
+import com.archos.mediacenter.video.ui.loading.SkeletonShimmerDrawable;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -40,7 +43,7 @@ import java.util.concurrent.Future;
 
 public final class CinemaLiveActivity extends FragmentActivity {
     static final String CUSTOM = "custom";
-    private static final int GOLD = 0xffe5a93b;
+    private static final int GOLD = CinemaSettingsStyle.GLOW;
     private static final String FAVORITE_COUNTRIES = LiveTvPreferences.FAVORITE_COUNTRIES_FIELD;
 
     private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(4);
@@ -91,6 +94,8 @@ public final class CinemaLiveActivity extends FragmentActivity {
     private final java.util.Set<String> scheduledLogos = new java.util.HashSet<>();
     private EditText search;
     private TextView status;
+    private SignalReturnView channelSignal;
+    private View channelPlaceholders;
     private RecyclerView grid;
 
     @Override protected void onCreate(Bundle savedState) {
@@ -106,10 +111,11 @@ public final class CinemaLiveActivity extends FragmentActivity {
         }
         var root = panel();
         root.setLayoutDirection(CinemaUi.arabic(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        root.setBackgroundColor(0xff171717);
+        root.setBackgroundColor(CinemaSettingsStyle.GLASS);
         root.setPaddingRelative(dp(36), dp(24), dp(36), dp(24));
         root.setClipChildren(false);
         root.setClipToPadding(false);
+        FocusGlowHelper.watch(root);
         setContentView(root);
 
         var heading = new LinearLayout(this);
@@ -124,8 +130,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         settings.setImageResource(R.drawable.cinema_addon_settings);
         settings.setContentDescription(getString(R.string.addon_live_sources));
         settings.setId(View.generateViewId());
-        settings.setBackground(CinemaUi.rounded(0xff29241d, dp(14), 0xff594831));
-        settings.setOnFocusChangeListener((view, focused) -> focusRing(view, focused));
+        settings.setBackground(TvSettingsRow.focusBackground(this, 14));
         settings.setOnClickListener(v -> showSources());
 
         var toolbar = new LinearLayout(this);
@@ -170,7 +175,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         status.setTextColor(0xffddceae);
         status.setPaddingRelative(0, dp(10), 0, dp(4));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        root.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        channelSignal = SignalReturnView.beside(root, status);
 
         grid = new RecyclerView(this);
         grid.setClipToPadding(false);
@@ -193,11 +198,16 @@ public final class CinemaLiveActivity extends FragmentActivity {
         viewport.setClipChildren(true);
         viewport.setClipToPadding(true);
         viewport.addView(grid, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        channelPlaceholders = SkeletonShimmerDrawable.grid(this, layout::getSpanCount, 130, 0f, 10, 0);
+        channelPlaceholders.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(), grid.getPaddingRight(), grid.getPaddingBottom());
+        channelPlaceholders.setVisibility(View.GONE);
+        viewport.addView(channelPlaceholders, new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1f));
         grid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LiveTvPreferences.store(this).registerOnSharedPreferenceChangeListener(liveSettingsChanged);
         settings.requestFocus();
         loadChannels();
+        if (savedState == null && getIntent().getBooleanExtra(CinemaSettingsActivity.OPEN_SETTINGS, false)) root.post(this::showSources);
     }
 
     private List<String> activeCountryCodes() {
@@ -285,6 +295,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
             if (age >= 0 && age < CinemaLivePlaylists.IRAQ_REFRESH_INTERVAL) return;
         }
         refreshingIraq = true;
+        if (showIraqSource()) filter();
         if (updateIraqSourceControls != null) updateIraqSourceControls.run();
         io.execute(() -> {
             var snapshot = CinemaLivePlaylists.refreshIraq(this, force);
@@ -347,6 +358,8 @@ public final class CinemaLiveActivity extends FragmentActivity {
                 || currentFocus == countryButton || currentFocus == settings;
         boolean needFirstFocus = currentFocus != search
                 && (focusOpeningChannel || (!toolbarFocused && (currentFocus == null || currentFocus.getParent() == grid)));
+        channelSignal.setVisibility(loading ? View.VISIBLE : View.GONE);
+        channelPlaceholders.setVisibility(loading && available.isEmpty() ? View.VISIBLE : View.GONE);
         adapter.items = results;
         adapter.notifyDataSetChanged();
         if (!results.isEmpty() && needFirstFocus) {
@@ -425,7 +438,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
             keys.add(CinemaLiveCategories.UNDEFINED);
         }
         int checked = Math.max(0, keys.indexOf(group));
-        CinemaUi.dialog(this).setTitle(R.string.addon_channel_categories)
+        CinemaUi.settingsDialog(this).setTitle(R.string.addon_channel_categories)
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, choice) -> {
                     group = keys.get(choice);
                     CinemaLiveCategories.saveCategory(this, custom, group);
@@ -433,7 +446,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
                     focusOpeningChannel = true;
                     dialog.dismiss();
                     filter();
-                }).setNegativeButton(R.string.addon_back, null).show();
+                }).show();
     }
 
     private record CountryChoice(String code, String label, List<String> searchNames) {
@@ -500,10 +513,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         list.setChoiceMode(android.widget.ListView.CHOICE_MODE_NONE);
         list.setDivider(null);
         list.setDividerHeight(dp(4));
-        var focusSelector = CinemaUi.rounded(0xff35281b, dp(12), GOLD);
-        var clearSelector = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
-        list.setSelector(clearSelector);
-        list.setOnFocusChangeListener((view, focused) -> list.setSelector(focused ? focusSelector : clearSelector));
+        list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setNextFocusUpId(countrySearch.getId());
         countrySearch.setNextFocusDownId(list.getId());
         var filteredChoices = new ArrayList<CountryChoice>();
@@ -611,9 +621,9 @@ public final class CinemaLiveActivity extends FragmentActivity {
             }
             return true;
         });
-        var builder = CinemaUi.dialog(this)
+        var builder = CinemaUi.settingsDialog(this)
                 .setTitle(editFavorites ? R.string.addon_live_favorite_countries : R.string.addon_channel_countries)
-                .setView(content).setNegativeButton(R.string.addon_back, null);
+                .setView(content);
         if (editFavorites) {
             builder.setPositiveButton(R.string.addon_save_apply, (dialog, button) -> {
                 LiveTvPreferences.saveFavoriteCountries(this, favoriteCountries);
@@ -671,20 +681,20 @@ public final class CinemaLiveActivity extends FragmentActivity {
     private void showSources() {
         List<CinemaLivePlaylists.Source> sources = new ArrayList<>(CinemaLivePlaylists.sources(this, custom));
         var controls = panel();
-        var dialog = CinemaUi.dialog(this).setTitle(R.string.addon_live_sources)
-                .setView(scroll(controls)).setNegativeButton(R.string.addon_back, null).create();
+        var dialog = CinemaUi.settingsDialog(this).setTitle(R.string.addon_live_sources)
+                .setView(scroll(controls)).create();
         if (!custom) {
-            addControl(controls, getString(R.string.addon_live_favorite_countries), () -> {
+            addControl(controls, R.drawable.ic_ui_map_pin, getString(R.string.addon_live_favorite_countries), () -> {
                 dialog.dismiss();
                 showCountryPicker(countryButton, true);
             });
-            addControl(controls, getString(R.string.addon_live_iraq_source), this::showIraqSourceSettings);
+            addControl(controls, R.drawable.ic_ui_radio_tower, getString(R.string.addon_live_iraq_source), this::showIraqSourceSettings);
         }
         if (custom) {
-            addControl(controls, getString(R.string.addon_add_playlist), () -> { dialog.dismiss(); editSource(false); });
-            addControl(controls, getString(R.string.addon_add_xtream), () -> { dialog.dismiss(); editSource(true); });
+            addControl(controls, R.drawable.ic_ui_list_plus, getString(R.string.addon_add_playlist), () -> { dialog.dismiss(); editSource(false); });
+            addControl(controls, R.drawable.ic_ui_server, getString(R.string.addon_add_xtream), () -> { dialog.dismiss(); editSource(true); });
         }
-        addControl(controls, getString(R.string.addon_reload_channels), () -> {
+        addControl(controls, R.drawable.ic_ui_refresh_ccw, getString(R.string.addon_reload_channels), () -> {
             dialog.dismiss();
             focusOpeningChannel = true;
             loadChannels(true);
@@ -692,15 +702,14 @@ public final class CinemaLiveActivity extends FragmentActivity {
         for (int i = 0; i < sources.size(); i++) {
             var source = sources.get(i);
             int index = i;
-            addControl(controls, getString(source.enabled() ? R.string.addon_live_source_on
-                    : R.string.addon_live_source_off, source.name()), () -> {
-                var settingsDialog = CinemaUi.dialog(this).setTitle(source.name())
+            TvSettingsRow.add(this, controls, R.drawable.ic_ui_radio_receiver, source.name(), null, source.enabled(), null, () -> {
+                var settingsDialog = CinemaUi.settingsDialog(this).setTitle(source.name())
                         .setPositiveButton(source.enabled() ? R.string.addon_live_disable : R.string.addon_live_enable,
                                 (d, which) -> {
                                     sources.set(index, new CinemaLivePlaylists.Source(source.name(), source.url(),
                                             !source.enabled(), source.countryCode()));
                                     applySources(sources, dialog);
-                                }).setNegativeButton(R.string.addon_back, null);
+                                });
                 if (custom && !CinemaLivePlaylists.builtIn(this, source.url())) {
                     settingsDialog.setNeutralButton(R.string.addon_live_remove, (d, which) -> {
                         sources.remove(index);
@@ -719,26 +728,22 @@ public final class CinemaLiveActivity extends FragmentActivity {
         var statusView = CinemaUi.text(this, 15, false);
         statusView.setPaddingRelative(dp(8), dp(6), dp(8), dp(12));
         controls.addView(statusView);
-        addControl(controls, "", () -> {
+        var sourceSwitch = TvSettingsRow.add(this, controls, R.drawable.ic_ui_radio_tower, getString(R.string.addon_live_iraq_source), null, false, null, () -> {
             CinemaLivePlaylists.setIraqEnabled(this, !CinemaLivePlaylists.iraqEnabled(this));
             refreshIraqSource(false);
             loadChannels();
             updateIraqSourceControls.run();
         });
-        addControl(controls, "", () -> {
+        var autoSwitch = TvSettingsRow.add(this, controls, R.drawable.ic_ui_calendar_clock, CinemaUi.label(this, "التحديث التلقائي", "Automatic refresh"), null, false, null, () -> {
             CinemaLivePlaylists.setIraqAutoRefresh(this, !CinemaLivePlaylists.iraqAutoRefresh(this));
             refreshIraqSource(false);
             updateIraqSourceControls.run();
         });
-        addControl(controls, getString(R.string.addon_live_iraq_refresh_now), () -> refreshIraqSource(true));
-        var sourceSwitch = (TextView) controls.getChildAt(1);
-        var autoSwitch = (TextView) controls.getChildAt(2);
-        var refresh = controls.getChildAt(3);
+        var refresh = addControl(controls, R.drawable.ic_ui_refresh_cw, getString(R.string.addon_live_iraq_refresh_now), () -> refreshIraqSource(true));
+        var spinner = new ButtonLoadingController(refresh);
         updateIraqSourceControls = () -> {
-            sourceSwitch.setText(CinemaLivePlaylists.iraqEnabled(this)
-                    ? R.string.addon_live_iraq_source_on : R.string.addon_live_iraq_source_off);
-            autoSwitch.setText(CinemaLivePlaylists.iraqAutoRefresh(this)
-                    ? R.string.addon_live_iraq_auto_on : R.string.addon_live_iraq_auto_off);
+            TvSettingsRow.toggle(sourceSwitch).setChecked(CinemaLivePlaylists.iraqEnabled(this));
+            TvSettingsRow.toggle(autoSwitch).setChecked(CinemaLivePlaylists.iraqAutoRefresh(this));
             int statusText = refreshingIraq ? R.string.addon_live_iraq_refreshing
                     : iraqSnapshot.failed() ? R.string.addon_live_iraq_refresh_failed
                     : iraqSnapshot.updatedAt() > 0 ? R.string.addon_live_iraq_refresh_ready : R.string.addon_live_iraq_never;
@@ -751,10 +756,11 @@ public final class CinemaLiveActivity extends FragmentActivity {
                 statusView.setText(statusText);
             }
             refresh.setAlpha(refreshingIraq ? 0.65f : 1f);
+            if (refreshingIraq) spinner.start();
+            else spinner.finish(!iraqSnapshot.failed());
         };
         updateIraqSourceControls.run();
-        var dialog = CinemaUi.dialog(this).setTitle(R.string.addon_live_iraq_source).setView(scroll(controls))
-                .setNegativeButton(R.string.addon_back, null).show();
+        var dialog = CinemaUi.settingsDialog(this).setTitle(R.string.addon_live_iraq_source).setView(scroll(controls)).show();
         dialog.setOnDismissListener(ignored -> updateIraqSourceControls = null);
         CinemaUi.focusDialogControl(dialog, sourceSwitch);
     }
@@ -781,9 +787,8 @@ public final class CinemaLiveActivity extends FragmentActivity {
             fields.addView(username);
             fields.addView(password);
         }
-        var dialog = CinemaUi.dialog(this).setTitle(xtream ? R.string.addon_add_xtream : R.string.addon_add_playlist)
-                .setView(scroll(fields)).setPositiveButton(R.string.addon_save_apply, null)
-                .setNegativeButton(R.string.addon_back, null).show();
+        var dialog = CinemaUi.settingsDialog(this).setTitle(xtream ? R.string.addon_add_xtream : R.string.addon_add_playlist)
+                .setView(scroll(fields)).setPositiveButton(R.string.addon_save_apply, null).show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String sourceUrl = xtream ? CinemaLivePlaylists.xtreamUrl(url.getText().toString().trim(),
                     username.getText().toString(), password.getText().toString())
@@ -808,15 +813,14 @@ public final class CinemaLiveActivity extends FragmentActivity {
 
     private boolean showFavoriteAction(CinemaLivePlaylists.Channel channel) {
         boolean favorite = adapter.favorites.containsKey(channel.favoriteKey());
-        CinemaUi.showDialogWithButtonFocus(CinemaUi.dialog(this)
+        CinemaUi.showDialogWithButtonFocus(CinemaUi.settingsDialog(this)
                 .setTitle(channel.title())
                 .setPositiveButton(favorite ? R.string.addon_favorite_remove : R.string.addon_favorite_add,
                         (dialog, which) -> {
                             LiveChannelFavorites.set(this, channel.favoriteKey(), !favorite);
                             CinemaLinkServer.broadcastFavoriteChannels(this);
                             focusChannel(channel.url());
-                        })
-                .setNegativeButton(R.string.addon_back, null), android.content.DialogInterface.BUTTON_POSITIVE);
+                        }), android.content.DialogInterface.BUTTON_POSITIVE);
         return true;
     }
 
@@ -872,35 +876,32 @@ public final class CinemaLiveActivity extends FragmentActivity {
         }
     }
 
-    private void focusRing(View view, boolean focused) {
-        view.setForeground(focused ? CinemaUi.posterFocusRing(this, 3f) : null);
-    }
-
-    private void channelCardFocus(View view, boolean focused) {
-        view.setForeground(focused ? CinemaUi.posterFocusRing(this, 3f) : null);
-        view.setBackground(CinemaUi.rounded(focused ? 0xff362a19 : 0xff25211c, dp(12), focused ? GOLD : 0xff51422e));
-        view.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f)
-                .setDuration(CinemaUi.motion(this) ? 110 : 0).start();
-    }
-
     private TextView control(String label, Runnable click) {
         var view = CinemaUi.text(this, 15, true);
         view.setId(View.generateViewId());
         view.setGravity(Gravity.CENTER);
-        view.setBackground(CinemaUi.rounded(0xff29241d, dp(14), 0xff594831));
+        view.setBackground(TvSettingsRow.focusBackground(this, 14));
         view.setTextColor(Color.WHITE);
         view.setText(label);
         view.setPaddingRelative(dp(14), 0, dp(14), 0);
         view.setFocusable(true);
-        view.setOnFocusChangeListener(this::focusRing);
         view.setOnClickListener(v -> click.run());
         return view;
     }
 
-    private void addControl(LinearLayout panel, String label, Runnable click) {
+    private TextView addControl(LinearLayout panel, int icon, String label, Runnable click) {
         var size = new LinearLayout.LayoutParams(-1, dp(48));
         size.bottomMargin = dp(5);
-        panel.addView(control(label, click), size);
+        TextView button = CinemaUi.text(this, 16, true);
+        button.setText(label);
+        button.setFocusable(true);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        button.setPaddingRelative(dp(14), 0, dp(14), 0);
+        CinemaSettingsStyle.badge(button, icon, CinemaSettingsStyle.accent(icon));
+        button.setBackground(TvSettingsRow.focusBackground(this));
+        button.setOnClickListener(v -> click.run());
+        panel.addView(button, size);
+        return button;
     }
 
     private LinearLayout.LayoutParams toolbarItem() {
@@ -934,8 +935,7 @@ public final class CinemaLiveActivity extends FragmentActivity {
         field.setInputType(type);
         field.setSingleLine();
         field.setPaddingRelative(dp(12), dp(8), dp(12), dp(8));
-        field.setBackground(CinemaUi.rounded(0xff28231d, dp(12), 0xff665535));
-        field.setOnFocusChangeListener(this::focusRing);
+        field.setBackground(TvSettingsRow.focusBackground(this, 12));
         return field;
     }
 
@@ -980,14 +980,13 @@ public final class CinemaLiveActivity extends FragmentActivity {
 
         @Override public ChannelHolder onCreateViewHolder(ViewGroup parent, int type) {
             var tile = panel();
-            tile.setBackground(CinemaUi.rounded(0xff25211c, dp(12), 0xff51422e));
+            tile.setBackground(TvSettingsRow.focusBackground(CinemaLiveActivity.this, 12));
             tile.setGravity(Gravity.CENTER);
             tile.setFocusable(true);
-            tile.setOnFocusChangeListener(CinemaLiveActivity.this::channelCardFocus);
             tile.setOnKeyListener((v, key, event) -> CinemaUi.moveVerticalGridFocus(grid, v, event, null));
             tile.setPaddingRelative(dp(7), dp(5), dp(7), dp(5));
             var params = new RecyclerView.LayoutParams(-1, dp(130));
-            params.setMargins(dp(5), dp(5), dp(5), dp(5));
+            params.setMargins(dp(10), dp(10), dp(10), dp(10));
             tile.setLayoutParams(params);
             var logo = new ImageView(CinemaLiveActivity.this);
             logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1040,7 +1039,6 @@ public final class CinemaLiveActivity extends FragmentActivity {
             }
             holder.itemView.setOnClickListener(v -> play(channel));
             holder.itemView.setOnLongClickListener(v -> showFavoriteAction(channel));
-            channelCardFocus(holder.itemView, holder.itemView.hasFocus());
         }
 
         @Override public void onViewAttachedToWindow(ChannelHolder holder) {

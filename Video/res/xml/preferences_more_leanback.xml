@@ -1,19 +1,13 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:title="More TV User Interface">
+    android:title="@string/cinema_settings">
 
-    <CheckBoxPreference
-            android:defaultValue="false"
-            android:key="make_time_negative"
-            android:title="Make remaining time negative in player"/>
+    <Preference
+        android:key="open_playback_settings"
+        android:icon="@drawable/ic_ui_monitor_play"
+        android:title="@string/cinema_playback_section" />
 
-    <CheckBoxPreference
-            android:defaultValue="false"
-            android:key="hide_trailer_row"
-            android:title="Hide trailer row in movies"/>
-
-    <CheckBoxPreference
-            android:defaultValue="false"
-            android:key="show_by_rating"
-            android:title="Show movies/tv shows by rating"/>
+    <Preference
+        android:key="open_library_settings"
+        android:icon="@drawable/ic_ui_library"
+        android:title="@string/cinema_library_section" />
 </PreferenceScreen>

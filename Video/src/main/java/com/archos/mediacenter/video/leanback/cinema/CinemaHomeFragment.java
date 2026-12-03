@@ -393,6 +393,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             if(!inRail&&newFocus!=root) lastContentFocus=newFocus;
             expand(inRail);
         });
+        FocusGlowHelper.watchHome(root);
         return root;
     }
     private boolean isInRail(View v) {
@@ -2395,7 +2396,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             card.setTag(location);
             card.setOnClickListener(v->openDiscoverTrailer(entry,location));
             card.setOnFocusChangeListener((v,focus)->{
-                setPosterFocus(card,focus);
+                animatePosterFocus(card,focus);
                 column.setTranslationZ(focus?dp(c,4):0f);
                 card.setTranslationZ(focus?dp(c,4):0f);
                 if(focus){setPosterRowsShown(true);lastContentFocus=v;selectedRow=5;selectedDiscover=location;showDiscoverHero(entry,arabic);
@@ -2409,7 +2410,10 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                 key=logicalKey(v,key);
                 if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
                 switch(key){
-                    case KeyEvent.KEYCODE_DPAD_LEFT:if(index==0){if(rail.getChildCount()>0)rail.getChildAt(0).requestFocus();}else ((ViewGroup)strip.getChildAt(index-1)).getChildAt(0).requestFocus();return true;
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        if (index > 0) ((ViewGroup) strip.getChildAt(index - 1)).getChildAt(0).requestFocus();
+                        else if (event.getRepeatCount() == 0 && rail.getChildCount() > 0) rail.getChildAt(0).requestFocus();
+                        return true;
                     case KeyEvent.KEYCODE_DPAD_RIGHT:if(index<strip.getChildCount()-1)((ViewGroup)strip.getChildAt(index+1)).getChildAt(0).requestFocus();return true;
                     case KeyEvent.KEYCODE_DPAD_UP:
                         return focusAdjacentSection(HomePreferences.trailerSectionKey(s), -1, index);
@@ -2694,7 +2698,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                     return focusLastVisibleSection(item);
                 }
                 if (key == KeyEvent.KEYCODE_DPAD_LEFT && item == 0) {
-                    rail.getChildAt(0).requestFocus();
+                    if (event.getRepeatCount() == 0) rail.getChildAt(0).requestFocus();
                     return true;
                 }
                 if (key == KeyEvent.KEYCODE_DPAD_LEFT && item > 0)
@@ -4136,7 +4140,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
             boolean favorite = isItemFavorite(item);
             h.badges.bind(watched, favorite);
             h.itemView.setOnFocusChangeListener((v,focused)->{
-                setPosterFocus(v,focused);
+                animatePosterFocus(v,focused);
                 if(focused){setPosterRowsShown(true);lastContentFocus=v;selectedRow=rowId;selectedKey=itemKey(item);int fPos=h.getBindingAdapterPosition();if(fPos>=0)selectedPosition=fPos;select(item);
                     RecyclerView list=lists.get(rowId);if(list!=null)list.post(()->{if(root!=null&&contentScroll!=null){if(!v.hasFocus()||v.getParent()!=list)return;
                         int inset=Math.round(v.getWidth()*0.03f)+dp(requireContext(),4);
@@ -4147,7 +4151,7 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                         int y=((View)list.getParent()).getTop();if(motion(requireContext()))contentScroll.smoothScrollTo(0,y);else contentScroll.scrollTo(0,y);}});
                 }
             });
-            setPosterFocus(h.itemView,h.itemView.hasFocus());
+            animatePosterFocus(h.itemView,h.itemView.hasFocus());
             h.itemView.setOnClickListener(v->{
                 int current=h.getBindingAdapterPosition();
                 if(current==RecyclerView.NO_POSITION)return;
@@ -4193,7 +4197,11 @@ public class CinemaHomeFragment extends Fragment implements LoaderManager.Loader
                 if((k==KeyEvent.KEYCODE_DPAD_LEFT||k==KeyEvent.KEYCODE_DPAD_RIGHT)&&e.getAction()==KeyEvent.ACTION_DOWN&&v.getParent() instanceof RecyclerView strip){
                     int pos=strip.getChildAdapterPosition(v);if(pos<0)pos=h.getBindingAdapterPosition();
                     if(pos>=0){
-                        if(k==KeyEvent.KEYCODE_DPAD_LEFT){if(pos==0){if(rail.getChildCount()>0)rail.getChildAt(0).requestFocus();return true;}return focusNeighbour(strip,pos-1);}
+                        if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                            if (pos > 0) return focusNeighbour(strip, pos - 1);
+                            if (e.getRepeatCount() == 0 && rail.getChildCount() > 0) rail.getChildAt(0).requestFocus();
+                            return true;
+                        }
                         if(pos>=strip.getAdapter().getItemCount()-1)return true;
                         return focusNeighbour(strip,pos+1);
                     }

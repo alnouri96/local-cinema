@@ -1,5 +1,6 @@
 package com.archos.mediacenter.video.leanback.settings;
 
+import com.archos.mediacenter.video.leanback.cinema.CinemaPreferenceCards;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
@@ -42,6 +43,7 @@ public class VideoSettingsLicencesFragment extends LeanbackSettingsFragmentCompa
     @Override
     public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        CinemaPreferenceCards.watchFocus(view);
 
         // Note: Don't apply window theme for leanback preferences
         // The activity uses MyLeanbackTheme.Preferences which has translucent window
@@ -70,19 +72,19 @@ public class VideoSettingsLicencesFragment extends LeanbackSettingsFragmentCompa
     public static class PrefsFragment extends LeanbackPreferenceFragmentCompat {
 
         @Override
-        public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-            addPreferencesFromResource(R.xml.preferences_licences);
+        public void onViewCreated(android.view.View view, Bundle state) {
+            super.onViewCreated(view, state);
+            CinemaPreferenceCards.styleScreen(view, getListView());
         }
 
         @Override
-        public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
-            super.onViewCreated(view, savedInstanceState);
-            // Apply theme background color to the preference list (RecyclerView)
-            // This colors only the right-side content area, not the entire window
-            if (getListView() != null) {
-                getListView().setBackgroundColor(ThemeManager.getInstance(requireContext()).getLeanbackBackgroundColor());
-            }
-            // Note: Header color is now handled by the theme (MyLeanbackTheme.Preferences.Black)
+        protected androidx.recyclerview.widget.RecyclerView.Adapter onCreateAdapter(androidx.preference.PreferenceScreen screen) {
+            return new CinemaPreferenceCards(screen);
+        }
+
+        @Override
+        public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+            addPreferencesFromResource(R.xml.preferences_licences);
         }
 
         public boolean onPreferenceTreeClick(PreferenceScreen preferenceScreen, Preference preference) {
@@ -94,7 +96,7 @@ public class VideoSettingsLicencesFragment extends LeanbackSettingsFragmentCompa
                 }
             }
             catch (NullPointerException npe) {}
-    
+
             return super.onPreferenceTreeClick(preference);
         }
     }

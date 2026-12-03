@@ -65,7 +65,6 @@ import com.archos.mediacenter.video.leanback.animes.AnimesSortOrderEntry;
 import com.archos.mediacenter.video.leanback.movies.AllMoviesGridFragment;
 import com.archos.mediacenter.video.leanback.movies.MoviesSortOrderEntry;
 import com.archos.mediacenter.video.leanback.settings.VideoSettingsLicencesActivity;
-import com.archos.mediacenter.video.leanback.settings.VideoSettingsMoreLeanbackActivity;
 import com.archos.mediacenter.video.leanback.tvshow.AllTvshowsGridFragment;
 import com.archos.mediacenter.video.leanback.tvshow.TvshowsSortOrderEntry;
 import com.archos.mediacenter.video.tvshow.AnimeShowSortOrderEntries;
@@ -133,11 +132,9 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
     public static final int DEFAULT_MAX_IFRAME_SIZE = 6;
 
     public static final String KEY_ADVANCED_VIDEO_ENABLED = "preferences_advanced_video_enabled";
-    public static final String KEY_ADVANCED_VIDEO_CATEGORY = "preferences_category_advanced_video";
     public static final String KEY_ABOUT_CATEGORY = "about_category";
     public static final String KEY_NETSHARE_CATEGORY = "netshare_category";
     public static final String KEY_ADVANCED_3D_TV_SWITCH_SUPPORTED = "preferences_tv_switch_supported";
-    public static final String KEY_ADVANCED_VIDEO_QUIT = "preferences_video_advanced_quit";
     public static final String KEY_TORRENT_BLOCKLIST = "preferences_torrent_blocklist";
     public static final String KEY_TORRENT_PATH = "preferences_torrent_path";
     public static final String KEY_SHARED_FOLDERS= "share_folders";
@@ -228,12 +225,8 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
     private final static String KEY_SCRAPER_CATEGORY = "scraper_category";
 
     private SharedPreferences mSharedPreferences = null;
-    private int mAdvancedPrefsClickCount = 0;
-    private long mAdvancedPrefsClickLastTime = 0;
     private int mEmailMediaDBPrefsClickCount = 0;
     private long mEmailMediaDBPrefsClickLastTime = 0;
-    private int mMoreLeanbackPrefsClickCount = 0;
-    private long mMoreLeanbackPrefsClickLastTime = 0;
     private ListPreference mDecChoicePreferences = null;
     private ListPreference mParserSyncMode = null;
     private ListPreference mAudioInterfaceChoicePreferences = null;
@@ -249,7 +242,6 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
     private CheckBoxPreference mEnableCutBothSidesX = null;
     private CheckBoxPreference mActivate3DTVSwitch = null;
     private CheckBoxPreference mEnableAndroidFrameTiming = null;
-    private PreferenceCategory mAdvancedPreferences = null;
     private PreferenceCategory mScraperCategory = null;
     private ListPreference mSubtitlesFavLangPreferences = null;
     private ListPreference mUiLang = null;
@@ -393,9 +385,6 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
         PreferenceCategory prefScraperCategory = (PreferenceCategory) findPreference(KEY_SCRAPER_CATEGORY);
         if (mSharedPreferences.getBoolean(KEY_ADVANCED_VIDEO_ENABLED, false)) {
             // advanced preferences
-            Editor editor = mSharedPreferences.edit();
-            editor.remove(KEY_FORCE_SW);
-            editor.apply();
             // no need of the enable sponsor link if not installed from ggplay
             if (! ArchosUtils.isInstalledfromPlayStore(getContext())) {
                 aboutCategory.removePreference(mEnableSponsor);
@@ -414,22 +403,15 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
             // more smb discovery disabling options in advanced mode
             netShareCategory.addPreference(mSmbDisableTcpDiscovery);
             netShareCategory.addPreference(mSmbDisableMdnsDiscovery);
-            getPreferenceScreen().addPreference(mAdvancedPreferences);
             if (BuildConfig.ADULT_SCRAPE) prefScraperCategory.addPreference(mAdultScrape);
         } else {
             // normal preferences
-            //Editor editor = mDecChoicePreferences.getEditor();
-            Editor editor = mSharedPreferences.edit();
-            editor.remove(KEY_DEC_CHOICE);
-            editor.remove(KEY_AUDIO_INTERFACE_CHOICE);
-            editor.apply();
             aboutCategory.removePreference(mEnableSponsor);
             prefCategory.removePreference(mDecChoicePreferences);
             prefCategory.removePreference(mAudioInterfaceChoicePreferences);
             prefCategory.removePreference(mParserSyncMode);
             prefCategory.addPreference(mForceSwDecPreferences);
             prefScraperCategory.removePreference(mDbExportManualPreference);
-            getPreferenceScreen().removePreference(mAdvancedPreferences);
             prefScraperCategory.removePreference(mAdultScrape);
             prefCategory.removePreference(mStreamBufferSize);
             prefCategory.removePreference(mStreamMaxIFrameSize);
@@ -670,17 +652,12 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
 
         mAdultScrape = (CheckBoxPreference) findPreference(KEY_ADULT_SCRAPE);
         mTraktSyncProgressPreference = (CheckBoxPreference) findPreference(KEY_TRAKT_SYNC_PROGRESS);
-        mAdvancedPreferences = (PreferenceCategory) findPreference(KEY_ADVANCED_VIDEO_CATEGORY);
         mSeparateAnimeMoviePreference = (CheckBoxPreference) findPreference(KEY_SEPARATE_ANIME_MOVIE_SHOW);
         mShowAllAnimesRowPreference = (CheckBoxPreference) findPreference(KEY_SHOW_ALL_ANIMES_ROW);
         mAnimesSortOrderPreference = (ListPreference) findPreference(KEY_ANIMES_SORT_ORDER);
         mAboutPreferences = (PreferenceCategory) findPreference(KEY_ABOUT_PREFERENCES);
         Preference novaVersion = (Preference) findPreference("preferences_version");
-        String versionTitle = mSharedPreferences.getString("nova_version", "Local Cinema v" + BuildConfig.VERSION_NAME);
-        if (versionTitle != null && versionTitle.startsWith("Nova ")) {
-            versionTitle = "Local Cinema " + versionTitle.substring(5);
-        }
-        novaVersion.setTitle(versionTitle);
+        novaVersion.setTitle("Local Cinema v" + BuildConfig.VERSION_NAME);
 
         mSmb2 = (CheckBoxPreference) findPreference(KEY_SMB2);
         mSmbResolver = (CheckBoxPreference) findPreference(KEY_SMB_RESOLV);
@@ -848,23 +825,16 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
             return false;
         });
 
-        mForceSwDecPreferences.setOnPreferenceClickListener(preference -> {
-            long currentTime = System.currentTimeMillis();
-            if (currentTime - mAdvancedPrefsClickLastTime > 1000)
-                mAdvancedPrefsClickCount = 1;
-
-            mAdvancedPrefsClickCount++;
-
-            mAdvancedPrefsClickLastTime = currentTime;
-
-            if (mAdvancedPrefsClickCount > 8) {
-                Editor editor = mSharedPreferences.edit();
-                editor.putBoolean(KEY_ADVANCED_VIDEO_ENABLED, true);
-                editor.apply();
-                switchAdvancedPreferences();
-                return true;
-            }
-            return false;
+        CheckBoxPreference expert = (CheckBoxPreference) findPreference("cinema_advanced_controls");
+        expert.setChecked(mSharedPreferences.getBoolean(KEY_ADVANCED_VIDEO_ENABLED, false));
+        expert.setOnPreferenceChangeListener((preference, value) -> {
+            boolean enabled = Boolean.TRUE.equals(value);
+            Editor editor = mSharedPreferences.edit().putBoolean(KEY_ADVANCED_VIDEO_ENABLED, enabled);
+            if (enabled) editor.remove(KEY_FORCE_SW);
+            else editor.remove(KEY_DEC_CHOICE).remove(KEY_AUDIO_INTERFACE_CHOICE);
+            editor.apply();
+            switchAdvancedPreferences();
+            return true;
         });
 
         mSeparateAnimeMoviePreference.setOnPreferenceChangeListener((preference, newValue) -> {
@@ -882,15 +852,6 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
                 prefCategory.removePreference(mAnimesSortOrderPreference);
             }
             return false;
-        });
-
-        Preference p = findPreference(KEY_ADVANCED_VIDEO_QUIT);
-        p.setOnPreferenceClickListener(preference -> {
-            Editor editor = mSharedPreferences.edit();
-            editor.putBoolean(KEY_ADVANCED_VIDEO_ENABLED, false);
-            editor.apply();
-            switchAdvancedPreferences();
-            return true;
         });
 
         switchAdvancedPreferences();
@@ -1234,23 +1195,6 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
                 if (animesSortOrderPref.getValue() == null)
                     animesSortOrderPref.setValue(AnimeShowSortOrderEntries.DEFAULT_SORT);
 
-                findPreference(KEY_SHOW_ALL_TV_SHOWS_ROW).setOnPreferenceClickListener(preference -> {
-                    // Check click speed
-                    long currentTime = System.currentTimeMillis();
-                    if (currentTime - mMoreLeanbackPrefsClickLastTime < 1000) {
-                        mMoreLeanbackPrefsClickCount++;
-                    } else {
-                        mMoreLeanbackPrefsClickCount = 0;
-                    }
-                    mMoreLeanbackPrefsClickLastTime = currentTime;
-
-                    if (mMoreLeanbackPrefsClickCount > 4) {
-                        if (UiChoiceDialog.applicationIsInLeanbackMode(getActivity()))
-                            startActivity(new Intent(getActivity(), VideoSettingsMoreLeanbackActivity.class));
-                        mMoreLeanbackPrefsClickCount = 0; // reset
-                    }
-                    return false;
-                });
             }
         }
 
@@ -1295,6 +1239,7 @@ public class VideoPreferencesCommon implements OnSharedPreferenceChangeListener 
             if (torrentBlockPref.getParent() != null) torrentBlockPref.getParent().setVisible(false);
             torrentBlockPref.setVisible(false);
         }
+        com.archos.mediacenter.video.leanback.cinema.CinemaPlayerPreferences.applyScope(mPreferencesFragment);
     }
 
     private int findLanguageIndex(List<String> languageEntryValues, String language) {

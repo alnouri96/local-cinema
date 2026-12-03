@@ -1,5 +1,7 @@
 package com.archos.mediacenter.video.leanback.settings;
 
+import com.archos.mediacenter.video.leanback.cinema.CinemaPreferenceCards;
+import com.archos.mediacenter.video.leanback.cinema.CinemaPlayerGlass;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -51,6 +53,7 @@ public class VideoSettingsFragment extends LeanbackSettingsFragmentCompat {
     @Override
     public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        CinemaPreferenceCards.watchFocus(view);
 
         // Note: Don't apply window theme for leanback preferences
         // The activity uses MyLeanbackTheme.Preferences which has translucent window
@@ -82,6 +85,11 @@ public class VideoSettingsFragment extends LeanbackSettingsFragmentCompat {
         private VideoPreferencesCommon mPreferencesCommon = new VideoPreferencesCommon(this);
 
         @Override
+        protected androidx.recyclerview.widget.RecyclerView.Adapter onCreateAdapter(androidx.preference.PreferenceScreen screen) {
+            return new CinemaPreferenceCards(screen);
+        }
+
+        @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             mPreferencesCommon.onCreatePreferences(savedInstanceState, rootKey);
         }
@@ -89,7 +97,8 @@ public class VideoSettingsFragment extends LeanbackSettingsFragmentCompat {
         @Override
         public void onViewCreated(android.view.View view, Bundle savedInstanceState) {
             super.onViewCreated(view, savedInstanceState);
-            com.archos.mediacenter.video.leanback.cinema.CinemaUi.stylePreferenceScreen(view, getListView());
+            CinemaPreferenceCards.styleScreen(view, getListView(), requireActivity().getIntent()
+                    .getBooleanExtra(CinemaPlayerGlass.EXTRA_PLAYER_SIDEBAR, false));
         }
 
         @Override

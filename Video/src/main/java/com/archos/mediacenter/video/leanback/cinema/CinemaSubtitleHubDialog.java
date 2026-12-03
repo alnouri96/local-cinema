@@ -44,8 +44,6 @@ import java.util.Locale;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.LongConsumer;
-import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
@@ -151,7 +149,6 @@ public final class CinemaSubtitleHubDialog {
 
     public static final class Builder {
         final Activity activity;
-        String headerTitle;
         final List<TrackChoice> tracks = new ArrayList<>();
         final List<EmbeddedTrackChoice> embeddedTracks = new ArrayList<>();
         String activeSecondaryLabel;
@@ -171,9 +168,7 @@ public final class CinemaSubtitleHubDialog {
         Runnable onDualToggled;
         Runnable onDualPositionCycled;
         Runnable onOpenLiveTimingOverlay;
-        LongConsumer onSetLiveDelay;
         BooleanSupplier timingOverlayVisible;
-        LongSupplier timingDelay;
         BooleanSupplier primaryEnabled;
         Consumer<Boolean> onSetPrimaryEnabled;
         Supplier<String> primarySelectionLabel;
@@ -186,15 +181,12 @@ public final class CinemaSubtitleHubDialog {
         boolean appearanceDialogOpen;
         Runnable refreshTrackRows;
         Supplier<String> secondarySelectionLabel;
-        long currentDelayMs;
         UnifiedSubtitleConfig.Appearance livePrimaryAppearance;
         StyleCallback styleCallback;
 
         public Builder(Activity activity) {
             this.activity = activity;
         }
-
-        public Builder title(String title) { this.headerTitle = title; return this; }
 
         /** Adds a top-level external or stream subtitle track choice. */
         public Builder addTrack(String label, boolean selected, Runnable onSelect) {
@@ -303,22 +295,10 @@ public final class CinemaSubtitleHubDialog {
         }
 
         /** Wires the Live Timing Overlay Bar shortcut during playback. */
-        public Builder liveTimingShortcut(long delayMs, Runnable onOpenLiveTimingOverlay) {
-            this.currentDelayMs = delayMs;
-            this.onOpenLiveTimingOverlay = onOpenLiveTimingOverlay;
-            return this;
-        }
-
-        public Builder liveTimingShortcut(long delayMs, Runnable onOpenLiveTimingOverlay, LongConsumer onSetLiveDelay) {
-            this.onSetLiveDelay = onSetLiveDelay;
-            return liveTimingShortcut(delayMs, onOpenLiveTimingOverlay);
-        }
-
-        public Builder liveTimingShortcut(long delayMs, Runnable open, LongConsumer setDelay, BooleanSupplier visible,
-                                          LongSupplier readDelay) {
+        public Builder liveTimingShortcut(Runnable open, BooleanSupplier visible) {
+            onOpenLiveTimingOverlay = open;
             timingOverlayVisible = visible;
-            timingDelay = readDelay;
-            return liveTimingShortcut(delayMs, open, setDelay);
+            return this;
         }
 
         public Builder onSearchOnline(Runnable r) { this.onSearchOnline = r; return this; }
@@ -357,26 +337,25 @@ public final class CinemaSubtitleHubDialog {
             return this;
         }
 
-        public Builder liveAppearance(long delayMs, int size, int color, boolean opaqueBg,
+        public Builder liveAppearance(int size, int color, boolean opaqueBg,
                                       boolean visible, StyleCallback callback) {
-            return liveAppearance(delayMs, size, color, opaqueBg,
+            return liveAppearance(size, color, opaqueBg,
                     UnifiedSubtitleConfig.bgOpacity(activity),
                     UnifiedSubtitleConfig.outlineLevel(activity),
                     UnifiedSubtitleConfig.outlineColor(activity),
                     visible, callback);
         }
 
-        public Builder liveAppearance(long delayMs, int size, int color, boolean opaqueBg,
+        public Builder liveAppearance(int size, int color, boolean opaqueBg,
                                       int bgOpacity, int outlineLevel,
                                       boolean visible, StyleCallback callback) {
-            return liveAppearance(delayMs, size, color, opaqueBg, bgOpacity, outlineLevel,
+            return liveAppearance(size, color, opaqueBg, bgOpacity, outlineLevel,
                     UnifiedSubtitleConfig.outlineColor(activity), visible, callback);
         }
 
-        public Builder liveAppearance(long delayMs, int size, int color, boolean opaqueBg,
+        public Builder liveAppearance(int size, int color, boolean opaqueBg,
                                       int bgOpacity, int outlineLevel, int outlineColor,
                                       boolean visible, StyleCallback callback) {
-            this.currentDelayMs = delayMs;
             int textSize = size > 0 ? size : UnifiedSubtitleConfig.textSize(activity);
             this.livePrimaryAppearance = new UnifiedSubtitleConfig.Appearance(textSize, UnifiedSubtitleConfig.vpos(activity),
                     color, opaqueBg, bgOpacity, outlineLevel, outlineColor);
@@ -385,13 +364,13 @@ public final class CinemaSubtitleHubDialog {
         }
 
         public AlertDialog show() {
-            AlertDialog dialog = prepare();
-            dialog.show();
-            return dialog;
+            return show(null);
         }
 
-        AlertDialog prepare() {
-            return CinemaSubtitleHubDialog.prepare(this);
+        public AlertDialog show(Consumer<Builder> loadTracks) {
+            AlertDialog dialog = CinemaSubtitleHubDialog.prepare(this, loadTracks);
+            dialog.show();
+            return dialog;
         }
     }
 
@@ -464,18 +443,18 @@ public final class CinemaSubtitleHubDialog {
     private static void showSubtitleModeDialog(Activity a, Builder b, View anchor, Runnable refresh) {
         boolean ar = arabic(a);
         List<ModeOption> options = List.of(
-                new ModeOption(MODE_AUTO, R.drawable.cinema_addons, autoModeTitle(a),
+                new ModeOption(MODE_AUTO, R.drawable.ic_ui_puzzle, autoModeTitle(a),
                         UnifiedSubtitleConfig.autoPriorityOrderLabel(a, ar),
                         () -> showAutoPriorityOrderDialog(a,
                                 () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_AUTO, b.onModeAuto, refresh),
                                 anchor, true, false)),
-                new ModeOption(MODE_EMBEDDED, R.drawable.cinema_subtitles,
+                new ModeOption(MODE_EMBEDDED, R.drawable.ic_ui_subtitles,
                         label(a, "الترجمة المدمجة فقط", "Embedded Subtitles Only"), null,
                         () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_EMBEDDED, b.onModeEmbedded, refresh)),
-                new ModeOption(MODE_MOVIE_SOURCE, R.drawable.cinema_folder,
+                new ModeOption(MODE_MOVIE_SOURCE, R.drawable.ic_ui_folder_open,
                         label(a, "مجلد الفيلم والمدمجة", "Movie Folder and Embedded"), null,
                         () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_MOVIE_SOURCE, b.onModeMovieSource, refresh)),
-                new ModeOption(MODE_OFF, R.drawable.cinema_ic_system,
+                new ModeOption(MODE_OFF, R.drawable.ic_ui_captions_off,
                         label(a, "إيقاف الترجمة افتراضياً", "Subtitles Off by Default"), null,
                         () -> applyMode(a, b, UnifiedSubtitleConfig.SUB_MODE_OFF, b.onDisableSubtitles, refresh)));
         showModeOptions(a, defaultModeTitle(a, false), options, hubModeFromCentral(a), anchor, false);
@@ -494,7 +473,7 @@ public final class CinemaSubtitleHubDialog {
         int direction = arabic(a) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
         ScrollView scroll = new ScrollView(a);
         scroll.setLayoutDirection(direction);
-        scroll.setBackgroundColor(0xff171717);
+        scroll.setBackgroundColor(Color.TRANSPARENT);
 
         LinearLayout body = new LinearLayout(a);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -504,7 +483,7 @@ public final class CinemaSubtitleHubDialog {
         body.setPadding(dp(a, 16), dp(a, 10), dp(a, 16), dp(a, 10));
         scroll.addView(body);
 
-        AlertDialog modeDialog = dialog(a).setTitle(title).setView(scroll)
+        AlertDialog modeDialog = subtitleDialog(a).setTitle(title).setView(scroll)
                 .setNegativeButton(R.string.addon_back, null).create();
         View initialFocus = null;
         for (ModeOption option : options) {
@@ -519,13 +498,8 @@ public final class CinemaSubtitleHubDialog {
         View target = initialFocus;
         modeDialog.setOnShowListener(d -> {
             styleCompactHubDialogWindow(a, modeDialog);
-            if (modeDialog.getWindow() != null) {
-                int border = secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x4DE5A93B;
-                modeDialog.getWindow().setBackgroundDrawable(rounded(0xff171717, dp(a, 14), border));
-            }
             TextView header = modeDialog.findViewById(androidx.appcompat.R.id.alertTitle);
-            if (header != null) header.setTextColor(secondary
-                    ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT);
+            if (header != null) header.setTextColor(trackAccent(secondary));
             if (target != null) target.requestFocus();
         });
         modeDialog.setOnDismissListener(d -> {
@@ -551,7 +525,7 @@ public final class CinemaSubtitleHubDialog {
         boolean ar = arabic(a);
         List<String> order = new ArrayList<>(secondary ? UnifiedSubtitleConfig.secondaryAutoPriorityOrder(a)
                 : UnifiedSubtitleConfig.autoPriorityOrder(a));
-        int accent = secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
+        int accent = trackAccent(secondary);
         Runnable saveOrder = () -> {
             if (secondary) {
                 CinemaSubtitleSyncBridge.setSecondaryAutoPriorityOrder(a, order);
@@ -563,8 +537,8 @@ public final class CinemaSubtitleHubDialog {
 
         ScrollView scroll = new ScrollView(a);
         scroll.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
 
         LinearLayout container = new LinearLayout(a);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -578,7 +552,7 @@ public final class CinemaSubtitleHubDialog {
         hint.setText(label(a,
                 "اضغط موافق (OK) أو ◀ / ▶ لتحريك المصدر وتغيير ترتيبه (1 ← 2 ← 3):",
                 "Press OK or ◀ / ▶ on any source to reorder priority (1 → 2 → 3):"));
-        hint.setTextColor(0xffc8c8d0);
+        hint.setTextColor(CinemaSettingsStyle.BODY);
         hint.setPaddingRelative(dp(a, 2), 0, dp(a, 2), dp(a, 8));
         container.addView(hint);
 
@@ -641,22 +615,22 @@ public final class CinemaSubtitleHubDialog {
                 row.addView(moveHint);
 
                 Runnable styleRest = () -> {
-                    row.setBackground(rounded(secondary ? 0xff182630 : 0xff201e18, dp(a, 10),
-                            secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x88E5A93B));
-                    rankBadge.setBackground(rounded(secondary ? UnifiedSubtitleConfig.SECONDARY_BADGE_BACKGROUND : 0xff332b19, dp(a, 8), accent));
+                    row.setBackground(rounded(CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 10),
+                            CinemaSettingsStyle.EDGE));
+                    rankBadge.setBackground(rounded(secondary ? CinemaSettingsStyle.SUBTITLE_FOCUSED : CinemaSettingsStyle.GOLD_FILL, dp(a, 8), accent));
                     rankBadge.setTextColor(accent);
-                    titleTv.setTextColor(Color.WHITE);
+                    titleTv.setTextColor(CinemaSettingsStyle.TITLE);
                     moveHint.setTextColor(accent);
                 };
                 styleRest.run();
 
                 row.setOnFocusChangeListener((v, has) -> {
                     if (has) {
-                        row.setBackground(rounded(accent, dp(a, 10), accent));
-                        rankBadge.setBackground(rounded(0x33141517, dp(a, 8), 0));
-                        rankBadge.setTextColor(0xff141517);
-                        titleTv.setTextColor(0xff141517);
-                        moveHint.setTextColor(0xff141517);
+                        row.setBackground(rounded(CinemaSettingsStyle.GLASS, dp(a, 10), 0));
+                        rankBadge.setBackground(rounded(0x330a0a0b, dp(a, 8), 0));
+                        rankBadge.setTextColor(CinemaSettingsStyle.GLOW);
+                        titleTv.setTextColor(CinemaSettingsStyle.GLOW);
+                        moveHint.setTextColor(CinemaSettingsStyle.GLOW);
                     } else {
                         styleRest.run();
                     }
@@ -699,7 +673,7 @@ public final class CinemaSubtitleHubDialog {
         };
         rebuildRows[0].run();
 
-        AlertDialog dlg = dialog(a)
+        AlertDialog dlg = subtitleDialog(a)
                 .setTitle(secondary ? label(a, "أولوية الاختيار التلقائي للثانوية", "Secondary auto-selection priority")
                         : a.getString(R.string.cinema_sub_auto_priority_title))
                 .setView(scroll)
@@ -749,8 +723,8 @@ public final class CinemaSubtitleHubDialog {
 
         ScrollView scroll = new ScrollView(a);
         scroll.setLayoutDirection(ar ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
 
         LinearLayout listBody = new LinearLayout(a);
         listBody.setOrientation(LinearLayout.VERTICAL);
@@ -781,7 +755,7 @@ public final class CinemaSubtitleHubDialog {
             }
         }
 
-        AlertDialog subDlg = dialog(a)
+        AlertDialog subDlg = subtitleDialog(a)
                 .setTitle(title)
                 .setView(scroll)
                 .setNegativeButton(R.string.addon_back, null)
@@ -809,9 +783,8 @@ public final class CinemaSubtitleHubDialog {
         return subDlg;
     }
 
-    private static AlertDialog prepare(Builder b) {
+    private static AlertDialog prepare(Builder b, Consumer<Builder> loadTracks) {
         Activity a = b.activity;
-        CinemaSubtitleSyncBridge.ensureBootstrapped(a);
         int direction = arabic(a) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR;
         ScrollView scroll = new ScrollView(a);
         scroll.setLayoutDirection(direction);
@@ -826,25 +799,38 @@ public final class CinemaSubtitleHubDialog {
         body.setPadding(dp(a, 14), dp(a, 8), dp(a, 14), dp(a, 12));
         scroll.addView(body);
 
-        String titleText = b.onOpenLiveTimingOverlay == null && b.headerTitle != null && !b.headerTitle.isBlank()
-                ? b.headerTitle : centerTitle(a);
-        AlertDialog dlg = dialog(a).setTitle(titleText).setView(scroll)
-                .setNegativeButton(label(a, "إغلاق", "Close"), null).create();
+        LinearLayout viewport = new LinearLayout(a);
+        viewport.setOrientation(LinearLayout.VERTICAL);
+        viewport.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        AlertDialog dlg = subtitleDialog(a).setTitle(centerTitle(a)).setView(viewport).create();
+        dlg.create();
+        Window window = dlg.getWindow();
+        View screen = a.getWindow().getDecorView();
+        var metrics = a.getResources().getDisplayMetrics();
+        int width = screen.getWidth() > 0 ? screen.getWidth() : metrics.widthPixels;
+        int height = screen.getHeight() > 0 ? screen.getHeight() : metrics.heightPixels;
+        WindowManager.LayoutParams bounds = window.getAttributes();
+        bounds.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        bounds.y = dp(a, 14);
+        bounds.width = Math.round(width * .80f);
+        bounds.height = Math.round(height * .83f);
+        window.setAttributes(bounds);
         dlg.setCanceledOnTouchOutside(false);
-        new Center(b, body, dlg, false, null, null);
-        dlg.setOnShowListener(d -> {
-            styleCompactHubDialogWindow(a, dlg);
-            b.refreshTrackRows();
-            View title = dlg.findViewById(androidx.appcompat.R.id.alertTitle);
-            if (title != null) title.setLayoutDirection(direction);
+        View title = dlg.findViewById(androidx.appcompat.R.id.alertTitle);
+        if (title != null) title.setLayoutDirection(direction);
+        androidx.core.view.OneShotPreDrawListener.add(viewport, () -> viewport.post(() -> {
+            if (!dlg.isShowing() || a.isFinishing() || a.isDestroyed()) return;
+            CinemaSubtitleSyncBridge.ensureBootstrapped(a);
+            if (loadTracks != null) loadTracks.accept(b);
+            new Center(b, body, dlg, false, null, null);
             var focusable = body.getFocusables(View.FOCUS_FORWARD);
             if (!focusable.isEmpty()) focusable.get(0).requestFocus();
-        });
+        }));
         return dlg;
     }
 
     static String centerTitle(Activity a) {
-        return label(a, "مركز التحميل والتفضيلات", "Download & Preferences Center");
+        return a.getString(R.string.cinema_sub_hub_short);
     }
 
     static final class Center {
@@ -860,6 +846,7 @@ public final class CinemaSubtitleHubDialog {
         private final List<Runnable> refreshers = new ArrayList<>();
         private boolean secondary;
         private ActiveSubtitleInfo activeInfo = ActiveSubtitleInfo.NONE;
+        private AppearanceControls appearance;
 
         Center(Builder builder, LinearLayout body, AlertDialog host, boolean secondary,
                Consumer<View> manageSources, Runnable afterSync) {
@@ -880,7 +867,7 @@ public final class CinemaSubtitleHubDialog {
             TextView hint = text(activity, CinemaTokens.CAPTION, false);
             hint.setText(label(activity, "اضغط للتبديل بين إعدادات الترجمة الرئيسية / الثانوية",
                     "Press to switch Primary / Secondary subtitle settings"));
-            hint.setTextColor(Color.WHITE);
+            hint.setTextColor(CinemaSettingsStyle.TITLE);
             hint.setPaddingRelative(dp(activity, 10), 0, dp(activity, 10), dp(activity, 6));
             body.addView(hint);
 
@@ -890,7 +877,7 @@ public final class CinemaSubtitleHubDialog {
             switcher.setMinimumHeight(dp(activity, 56));
             switcher.setPaddingRelative(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 10));
             title = text(activity, CinemaTokens.BODY, true);
-            title.setTextColor(Color.WHITE);
+            title.setTextColor(CinemaSettingsStyle.TITLE);
             title.setSingleLine(true);
             title.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -931,10 +918,8 @@ public final class CinemaSubtitleHubDialog {
         private void styleSwitcher() {
             int accent = trackAccent(secondary);
             int tint = 0x24000000 | (accent & 0x00FFFFFF);
-            GradientDrawable outline = new GradientDrawable();
-            outline.setColor(tint);
-            outline.setCornerRadius(dp(activity, 12));
-            outline.setStroke(dp(activity, switcher.hasFocus() ? 3 : 2), accent);
+            GradientDrawable outline = rounded(tint, dp(activity, 12), 0);
+            if (!switcher.hasFocus()) outline.setStroke(dp(activity, 2), accent);
             switcher.setBackground(outline);
             badge.setTextColor(accent);
             badge.setBackground(rounded(tint, dp(activity, 8), accent));
@@ -954,11 +939,22 @@ public final class CinemaSubtitleHubDialog {
             attachSearchControls(builder, source, secondary, () -> activeInfo, manageSources, refreshers);
             if (secondary) attachDisplayOrder(builder, source);
             if (builder.onOpenLiveTimingOverlay != null) {
-                attachTimingControls(builder, panel, secondary, this::openTimingOverlay, refreshers);
+                attachTimingControls(builder, panel, secondary, this::openTimingOverlay);
             }
-            AppearanceControls appearance = new AppearanceControls(builder, panel, secondary, host, body);
+            appearance = new AppearanceControls(builder, panel, secondary, host, body);
             refreshers.add(appearance::refresh);
             attachPreferenceControls(builder, panel, secondary);
+        }
+
+        void focusAppearance(ScrollView scroll) {
+            if (appearance == null || appearance.firstControl == null) return;
+            appearance.firstControl.requestFocus();
+            if (scroll != null && appearance.previewContainer != null) {
+                android.graphics.Rect rect = new android.graphics.Rect();
+                appearance.previewContainer.getDrawingRect(rect);
+                scroll.offsetDescendantRectToMyCoords(appearance.previewContainer, rect);
+                scroll.scrollTo(0, Math.max(0, rect.top - dp(activity, 18)));
+            }
         }
 
         private void openTimingOverlay(View anchor) {
@@ -989,14 +985,17 @@ public final class CinemaSubtitleHubDialog {
                                              List<Runnable> refreshers) {
         Activity a = b.activity;
         String noVideo = label(a, "اختر فيديو لبدء البحث", "Choose a video to start searching");
-        SourceOptionRef search = sourceOptionRow(a, body, R.drawable.cinema_globe,
+        SourceOptionRef search = sourceOptionRow(a, body, R.drawable.ic_ui_earth,
                 label(a, "بحث ذكي عن الترجمة", "Smart Subtitle Search"),
                 SourceRow.SMART_SEARCH, activeInfo,
                 () -> b.onSearchOnline == null ? noVideo : downloadSourceSummary(a), secondary, b.onSearchOnline);
+        var signal = new com.archos.mediacenter.video.ui.loading.SignalReturnView(a);
+        search.root().addView(signal, new LinearLayout.LayoutParams(dp(a, 32), dp(a, 32)));
+        SubtitleSearchProgress.bind(a, signal);
         refreshers.add(search.refresh());
 
         LinearLayout[] source = {null};
-        source[0] = dropdownCard(a, body, R.drawable.cinema_addons,
+        source[0] = dropdownCard(a, body, R.drawable.ic_ui_puzzle,
                 label(a, "مصادر البحث الذكي وإضافات الترجمة", "Smart Search Sources & Subtitle Add-ons"),
                 downloadSourceSummary(a), false, () -> {
                     if (manageSources != null) {
@@ -1070,7 +1069,7 @@ public final class CinemaSubtitleHubDialog {
                 || b.onPickMovieSource != null || !tracks.isEmpty();
         boolean canPick = !tracks.isEmpty() || (!secondary && turnOff != null);
         LinearLayout[] embedded = {null};
-        SourceOptionRef embeddedRef = sourceOptionRow(a, body, R.drawable.cinema_subtitles, embeddedTitle,
+        SourceOptionRef embeddedRef = sourceOptionRow(a, body, R.drawable.ic_ui_subtitles, embeddedTitle,
                 SourceRow.EMBEDDED, activeInfo, () -> !canPick && !hasVideoContext ? noVideo : noTrack,
                 secondary, canPick ? () -> {
                     ActiveSubtitleInfo curInfo = activeInfo.get();
@@ -1118,7 +1117,7 @@ public final class CinemaSubtitleHubDialog {
                 : label(a, "اختيار ملف من مصدر الفيلم (رئيسية)", "Choose Movie Source File (Primary)");
         Runnable movieFolder = secondary ? b.onPickSecondarySource : b.onPickMovieSource;
         String formatHint = "SRT / ASS / VTT";
-        SourceOptionRef movie = sourceOptionRow(a, body, R.drawable.cinema_folder, movieTitle, SourceRow.MOVIE_FOLDER,
+        SourceOptionRef movie = sourceOptionRow(a, body, R.drawable.ic_ui_folder_open, movieTitle, SourceRow.MOVIE_FOLDER,
                 activeInfo, () -> movieFolder == null && !hasVideoContext ? noVideo : formatHint, secondary, movieFolder);
         refreshers.add(movie.refresh());
 
@@ -1127,14 +1126,14 @@ public final class CinemaSubtitleHubDialog {
         boolean canBrowse = browseFile != null
                 || (!secondary && (b.onPickFromPhone != null || b.tracks.stream().anyMatch(track -> track.onSelect() != null)));
         LinearLayout[] browser = {null};
-        SourceOptionRef browse = sourceOptionRow(a, body, R.drawable.cinema_folder, browseTitle,
+        SourceOptionRef browse = sourceOptionRow(a, body, R.drawable.ic_ui_folder_search, browseTitle,
                 SourceRow.FILE_BROWSER, activeInfo, () -> !canBrowse && !hasVideoContext ? noVideo : formatHint,
                 secondary, canBrowse ? () -> {
                     ActiveSubtitleInfo curInfo = activeInfo.get();
                     String curCleanPath = curInfo.isExternal() ? curInfo.locationPath() : "";
                     List<ModeOption> options = new ArrayList<>();
                     int selectedOptionMode = -1;
-                    if (browseFile != null) options.add(new ModeOption(0, R.drawable.cinema_folder,
+                    if (browseFile != null) options.add(new ModeOption(0, R.drawable.ic_ui_folder_open,
                             label(a, "تصفّح الملفات", "Browse Files"), null, browseFile));
                     if (!secondary) {
                         for (TrackChoice track : b.tracks) {
@@ -1145,10 +1144,10 @@ public final class CinemaSubtitleHubDialog {
                                     : track.selected() && track.label().equals(curInfo.switcherName()));
                             if (activeTrack) selectedOptionMode = optionMode;
                             String desc = !activeTrack && !cleanTrackPath.isEmpty() ? cleanTrackPath : null;
-                            options.add(new ModeOption(optionMode, R.drawable.cinema_subtitles, track.label(),
+                            options.add(new ModeOption(optionMode, R.drawable.ic_ui_subtitles, track.label(),
                                     desc, track.onSelect()));
                         }
-                        if (b.onPickFromPhone != null) options.add(new ModeOption(-2, R.drawable.cinema_ic_addons,
+                        if (b.onPickFromPhone != null) options.add(new ModeOption(-2, R.drawable.ic_ui_smartphone,
                                 label(a, "اختيار أو إرسال ترجمة من الهاتف", "Select Subtitle from Phone"), null, b.onPickFromPhone));
                     }
                     if (options.size() == 1 && options.get(0).choose() != null) {
@@ -1173,7 +1172,7 @@ public final class CinemaSubtitleHubDialog {
         Activity a = b.activity;
         if (!secondary && b.primaryEnabled == null) return;
         BooleanSupplier enabled = secondary ? () -> UnifiedSubtitleConfig.dualSubtitlesEnabled(a) : b.primaryEnabled;
-        InPlaceToggleRef toggle = inPlaceToggleCard(a, body, R.drawable.cinema_subtitles, secondary
+        InPlaceToggleRef toggle = inPlaceToggleCard(a, body, R.drawable.ic_ui_subtitles, secondary
                         ? label(a, "تفعيل الترجمة الثانوية (المزدوجة)", "Enable Secondary Subtitle (Dual)")
                         : label(a, "تفعيل الترجمة الرئيسية", "Enable Primary Subtitle"),
                 label(a, "إظهار أو إخفاء الترجمة على الشاشة", "Show or hide subtitles on screen"), enabled, secondary);
@@ -1206,13 +1205,13 @@ public final class CinemaSubtitleHubDialog {
         Activity a = b.activity;
         String title = label(a, "ترتيب العرض على الشاشة", "On-screen Subtitle Order");
         LinearLayout[] card = {null};
-        card[0] = modeOptionRow(a, body, R.drawable.cinema_ic_appearance, title,
+        card[0] = modeOptionRow(a, body, R.drawable.ic_ui_sliders_horizontal, title,
                 displayOrderLabel(a, UnifiedSubtitleConfig.dualSubtitleOrder(a)), false, true, () -> {
                     List<ModeOption> options = new ArrayList<>();
                     for (int order : new int[]{UnifiedSubtitleConfig.STACK_SECONDARY_ABOVE,
                             UnifiedSubtitleConfig.STACK_PRIMARY_ABOVE, UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP,
                             UnifiedSubtitleConfig.SPLIT_SECONDARY_TOP}) {
-                        options.add(new ModeOption(order, R.drawable.cinema_ic_appearance, displayOrderLabel(a, order), null, () -> {
+                        options.add(new ModeOption(order, R.drawable.ic_ui_list_ordered, displayOrderLabel(a, order), null, () -> {
                             UnifiedSubtitleConfig.setDualSubtitleOrder(a, order);
                             CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(a);
                             updateModeSubtitle(card[0], displayOrderLabel(a, order));
@@ -1226,41 +1225,13 @@ public final class CinemaSubtitleHubDialog {
 
 
     private static void attachTimingControls(Builder b, LinearLayout body, boolean secondary,
-                                             Consumer<View> openOverlay, List<Runnable> refreshers) {
+                                             Consumer<View> openOverlay) {
         Activity a = b.activity;
         LinearLayout timing = section(a, body, label(a, "التوقيت وإزاحة الترجمة", "Timing & Subtitle Offset"), secondary);
-        if (b.onSetLiveDelay != null || b.styleCallback != null) {
-            TextView status = text(a, CinemaTokens.CAPTION, true);
-            status.setTextColor(trackAccent(secondary));
-            Runnable refresh = () -> {
-                if (b.timingDelay != null) b.currentDelayMs = b.timingDelay.getAsLong();
-                status.setText(CinemaSubtitleTimingOverlay.formatOffsetStatus(a, -b.currentDelayMs));
-            };
-            refresh.run();
-            refreshers.add(refresh);
-            timing.addView(status);
-            LinearLayout steps = buttonRow(a, timing);
-            steps.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-            int[] changes = {-100, 0, 100};
-            String[] labels = {label(a, "−0.1 ث", "−0.1s"), label(a, "تصفير", "Reset"), label(a, "+0.1 ث", "+0.1s")};
-            for (int i = 0; i < changes.length; i++) {
-                int change = changes[i];
-                chip(a, steps, labels[i], secondary, () -> {
-                    long delay = b.currentDelayMs;
-                    long next = change == 0 ? 0L : Math.max(CinemaSubtitleTimingOverlay.MIN_DELAY_MS,
-                            Math.min(CinemaSubtitleTimingOverlay.MAX_DELAY_MS, delay - change));
-                    if (next != delay) {
-                        if (b.onSetLiveDelay != null) b.onSetLiveDelay.accept(next);
-                        else b.styleCallback.onAction("delay", (int) (next - delay));
-                    }
-                    b.currentDelayMs = next;
-                    refresh.run();
-                });
-            }
-        }
         LinearLayout[] shortcut = {null};
-        shortcut[0] = modeOptionRow(a, timing, R.drawable.cinema_ic_timer,
-                label(a, "فتح شريط إزاحة الترجمة", "Open Subtitle Offset Bar"), null,
+        shortcut[0] = modeOptionRow(a, timing, R.drawable.ic_ui_timer,
+                label(a, "فتح شريط إزاحة الترجمة", "Open Subtitle Offset Bar"),
+                label(a, "قدّم الترجمة أو أخّرها مباشرةً فوق الفيلم", "Advance or delay subtitles directly over the film"),
                 false, secondary, () -> openOverlay.accept(shortcut[0]));
     }
 
@@ -1272,14 +1243,14 @@ public final class CinemaSubtitleHubDialog {
         return row;
     }
 
-    private static TextView chip(Activity a, LinearLayout row, String title, boolean secondary, Runnable action) {
+    private static TextView chip(Activity a, LinearLayout row, String title, Runnable action) {
         TextView chip = text(a, CinemaTokens.BODY, true);
         chip.setText(title);
         chip.setGravity(Gravity.CENTER);
         chip.setMinimumHeight(dp(a, 44));
-        chip.setTextColor(Color.WHITE);
+        chip.setTextColor(CinemaSettingsStyle.TITLE);
         chip.setFocusable(true);
-        frameCard(a, chip, secondary);
+        chip.setBackground(CinemaSettingsStyle.subtitleCard(a, 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
         lp.setMargins(dp(a, 3), dp(a, 4), dp(a, 3), dp(a, 6));
         row.addView(chip, lp);
@@ -1288,7 +1259,7 @@ public final class CinemaSubtitleHubDialog {
     }
 
     private static int trackAccent(boolean secondary) {
-        return secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
+        return secondary ? CinemaSettingsStyle.BRIGHT_SILVER : CinemaSettingsStyle.GLOW;
     }
 
     private record BundledFont(String id, String ar, String en) {
@@ -1368,7 +1339,7 @@ public final class CinemaSubtitleHubDialog {
             panel.setOrientation(LinearLayout.VERTICAL);
             sample = text(activity, 19, true);
             sample.setGravity(Gravity.CENTER);
-            sample.setTextColor(Color.WHITE);
+            sample.setTextColor(CinemaSettingsStyle.TITLE);
             sample.setMaxLines(1);
             sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
             sample.setText(secondary ? "This is a subtitle sample" : "هذا مثال على شكل الترجمة");
@@ -1387,7 +1358,7 @@ public final class CinemaSubtitleHubDialog {
             rows.setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 12), dp(activity, 8));
             scroll.addView(rows);
 
-            dialog = dialog(activity).setTitle(label(activity, "خط الترجمة", "Subtitle Font"))
+            dialog = subtitleDialog(activity).setTitle(label(activity, "خط الترجمة", "Subtitle Font"))
                     .setView(panel).setNegativeButton(R.string.addon_back, null).create();
             dialog.setCanceledOnTouchOutside(false);
             dialog.setOnShowListener(ignored -> {
@@ -1421,12 +1392,9 @@ public final class CinemaSubtitleHubDialog {
             if (window == null) return;
             window.getDecorView().setLayoutDirection(
                     arabic(activity) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-            window.setBackgroundDrawable(rounded(0xA6171717, dp(activity, 14),
-                    secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B));
             window.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             WindowManager.LayoutParams params = window.getAttributes();
             params.y = dp(activity, 14);
-            params.dimAmount = 0.12f;
             params.height = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.60f);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setAttributes(params);
@@ -1441,7 +1409,7 @@ public final class CinemaSubtitleHubDialog {
             for (BundledFont bundled : secondary ? SECONDARY_FONTS : PRIMARY_FONTS) addFontRow(bundled.choice(activity));
             if (current.id().startsWith("custom:")) addFontRow(current);
             if (builder.fontDocuments != null) {
-                LinearLayout custom = modeOptionRow(activity, rows, R.drawable.cinema_folder,
+                LinearLayout custom = modeOptionRow(activity, rows, R.drawable.ic_ui_folder_open,
                         label(activity, "اختيار خط من ذاكرة الشاشة (.ttf / .otf)", "Choose Font from Device (.ttf / .otf)"),
                         null, false, secondary, null);
                 custom.setFocusable(true);
@@ -1461,7 +1429,7 @@ public final class CinemaSubtitleHubDialog {
 
         private void addFontRow(UnifiedSubtitleConfig.SubtitleFont option) {
             Typeface typeface = CinemaSubtitleSyncBridge.subtitleTypeface(activity, option);
-            LinearLayout row = modeOptionRow(activity, rows, R.drawable.cinema_subtitles, fontName(activity, option),
+            LinearLayout row = modeOptionRow(activity, rows, R.drawable.ic_ui_subtitles, fontName(activity, option),
                     fontSample(activity, secondary, option), false, secondary, () -> select(option, typeface));
             LinearLayout column = (LinearLayout) row.getChildAt(1);
             TextView itemText = (TextView) column.getChildAt(0);
@@ -1469,10 +1437,9 @@ public final class CinemaSubtitleHubDialog {
             ((TextView) column.getChildAt(1)).setTypeface(typeface);
 
             TextView mark = text(activity, CinemaTokens.CAPTION, true);
-            mark.setText("✓");
-            mark.setTextColor(trackAccent(secondary));
+            TvSettingsRow.selected(mark);
             mark.setGravity(Gravity.CENTER);
-            row.addView(mark, new LinearLayout.LayoutParams(dp(activity, 26), -2));
+            row.addView(mark, new LinearLayout.LayoutParams(-2, -2));
             fontRows.add(new FontRow(option.id(), row, mark));
 
             styleRow(row);
@@ -1483,10 +1450,9 @@ public final class CinemaSubtitleHubDialog {
 
         private void styleRow(View row) {
             StateListDrawable background = new StateListDrawable();
-            GradientDrawable focused = rounded(0x99171717, dp(activity, 10), 0);
-            focused.setStroke(dp(activity, 2), trackAccent(secondary));
-            GradientDrawable idle = rounded(0x33171717, dp(activity, 10), 0);
-            idle.setStroke(dp(activity, 1), 0x66FFFFFF);
+            GradientDrawable focused = rounded(CinemaSettingsStyle.SUBTITLE_FOCUSED, dp(activity, 10), 0);
+            GradientDrawable idle = rounded(CinemaSettingsStyle.SUBTITLE_CARD, dp(activity, 10), 0);
+            idle.setStroke(dp(activity, 1), CinemaSettingsStyle.SILVER);
             background.addState(new int[]{android.R.attr.state_focused}, focused);
             background.addState(new int[0], idle);
             row.setBackground(background);
@@ -1673,23 +1639,30 @@ public final class CinemaSubtitleHubDialog {
         private final LinearLayout outline;
         private final LinearLayout outlineColor;
         private final LinearLayout font;
+        final View previewContainer;
+        final View firstControl;
 
         AppearanceControls(Builder builder, LinearLayout parent, boolean secondary, AlertDialog host, View centerContent) {
             this.builder = builder;
             activity = builder.activity;
             this.secondary = secondary;
             Activity a = activity;
-            String previewTitle = secondary
-                    ? label(a, "المعاينة الحية للترجمة الثانوية", "Live Secondary Subtitle Preview")
-                    : label(a, "المعاينة الحية للترجمة الرئيسية", "Live Primary Subtitle Preview");
-            LinearLayout previewSection = section(a, parent, previewTitle, secondary);
-            FrameLayout previewFrame = new FrameLayout(a);
-            previewFrame.setBackground(rounded(0xE0171717, dp(a, 10), secondary
-                    ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x4DE5A93B));
-            previewSection.addView(previewFrame, new LinearLayout.LayoutParams(-1, dp(a, 112)));
-            preview = new SubtitleTextView(a);
-            preview.setGravity(Gravity.CENTER);
-            previewFrame.addView(preview, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            if (builder.onOpenLiveTimingOverlay == null) {
+                String previewTitle = secondary
+                        ? label(a, "المعاينة الحية للترجمة الثانوية", "Live Secondary Subtitle Preview")
+                        : label(a, "المعاينة الحية للترجمة الرئيسية", "Live Primary Subtitle Preview");
+                LinearLayout previewSection = section(a, parent, previewTitle, secondary);
+                previewContainer = previewSection;
+                FrameLayout previewFrame = new FrameLayout(a);
+                previewFrame.setBackground(rounded(CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 10), CinemaSettingsStyle.EDGE));
+                previewSection.addView(previewFrame, new LinearLayout.LayoutParams(-1, dp(a, 112)));
+                preview = new SubtitleTextView(a);
+                preview.setGravity(Gravity.CENTER);
+                previewFrame.addView(preview, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            } else {
+                previewContainer = null;
+                preview = null;
+            }
 
             LinearLayout body = section(a, parent, secondary
                     ? label(a, "مظهر الترجمة الثانوية", "Secondary Subtitle Appearance")
@@ -1698,13 +1671,13 @@ public final class CinemaSubtitleHubDialog {
             metrics.setTextColor(trackAccent(secondary));
             body.addView(metrics);
             LinearLayout steps = buttonRow(a, body);
-            chip(a, steps, "−A", secondary, () -> change("size", -2))
-                    .setContentDescription(label(a, "تصغير الخط", "Decrease text size"));
-            chip(a, steps, "A+", secondary, () -> change("size", 2))
+            firstControl = chip(a, steps, "−A", () -> change("size", -2));
+            firstControl.setContentDescription(label(a, "تصغير الخط", "Decrease text size"));
+            chip(a, steps, "A+", () -> change("size", 2))
                     .setContentDescription(label(a, "تكبير الخط", "Increase text size"));
-            chip(a, steps, "↑", secondary, () -> change("position", 4))
+            chip(a, steps, "↑", () -> change("position", 4))
                     .setContentDescription(label(a, "رفع الترجمة", "Move subtitle up"));
-            chip(a, steps, "↓", secondary, () -> change("position", -4))
+            chip(a, steps, "↓", () -> change("position", -4))
                     .setContentDescription(label(a, "خفض الترجمة", "Move subtitle down"));
 
             font = colorCard(body, label(a, "خط الترجمة", "Subtitle Font"));
@@ -1721,10 +1694,10 @@ public final class CinemaSubtitleHubDialog {
             outlineColor.setOnClickListener(view -> CinemaSubtitleColorPickerDialog.showOutlineColorPicker(a,
                     style().outlineColor(), picked -> change("outline_color", picked), view));
             String presets = label(a, "أنماط المظهر الجاهزة", "Appearance Presets");
-            card(body, presets, () -> dialog(a).setTitle(presets)
+            card(body, presets, () -> subtitleDialog(a).setTitle(presets)
                     .setItems(UnifiedSubtitleConfig.appearancePresetLabels(arabic(a)), (dialog, index) -> savePreset(index))
                     .show());
-            LinearLayout reset = modeOptionRow(a, body, R.drawable.cinema_ic_appearance,
+            LinearLayout reset = modeOptionRow(a, body, R.drawable.ic_ui_sliders_horizontal,
                     label(a, "استعادة الإعدادات الافتراضية للمظهر", "Reset Appearance to Default"),
                     label(a, "إعادة حجم الخط والألوان ونوع الخط والموضع الرأسي إلى الوضع القياسي",
                             "Restore the standard font size, colors, typeface, and vertical position."),
@@ -1736,7 +1709,7 @@ public final class CinemaSubtitleHubDialog {
 
         private void confirmAppearanceReset(View anchor) {
             Activity a = activity;
-            AlertDialog confirmation = dialog(a)
+            AlertDialog confirmation = subtitleDialog(a)
                     .setTitle(label(a, "استعادة الإعدادات الافتراضية للمظهر", "Reset Appearance to Default"))
                     .setMessage(label(a,
                             "هل تريد إعادة ضبط حجم الخط والألوان ونوع الخط والموضع الرأسي لهذه الترجمة إلى الإعدادات الافتراضية؟",
@@ -1749,14 +1722,12 @@ public final class CinemaSubtitleHubDialog {
                 styleCompactHubDialogWindow(a, confirmation);
                 Window window = confirmation.getWindow();
                 if (window != null) {
-                    window.setBackgroundDrawable(rounded(0xFF171717, dp(a, 14), secondary
-                            ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B));
                     window.setLayout(Math.round(a.getResources().getDisplayMetrics().widthPixels * 0.55f), -2);
                     window.getDecorView().setLayoutDirection(arabic(a) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
                 }
                 confirmation.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(trackAccent(secondary));
                 var cancel = confirmation.getButton(AlertDialog.BUTTON_NEGATIVE);
-                cancel.setTextColor(Color.WHITE);
+                cancel.setTextColor(CinemaSettingsStyle.TITLE);
                 cancel.requestFocus();
             });
             confirmation.setOnDismissListener(ignored -> {
@@ -1768,7 +1739,7 @@ public final class CinemaSubtitleHubDialog {
         }
 
         private LinearLayout card(LinearLayout body, String title, Runnable action) {
-            return modeOptionRow(activity, body, R.drawable.cinema_ic_appearance, title, null, false, secondary, action);
+            return modeOptionRow(activity, body, R.drawable.ic_ui_sliders_horizontal, title, null, false, secondary, action);
         }
 
         private LinearLayout colorCard(LinearLayout body, String title) {
@@ -1819,27 +1790,29 @@ public final class CinemaSubtitleHubDialog {
         private void refresh() {
             var style = style();
             var selectedFont = UnifiedSubtitleConfig.subtitleFont(activity, secondary);
-            String specimen = fontSample(activity, secondary, selectedFont);
-            if (!android.text.TextUtils.equals(specimen, preview.getText())) preview.setText(specimen);
-            Subtitle3DTextView.applyCaptionTypeface(preview,
-                    CinemaSubtitleSyncBridge.subtitleTypeface(activity, selectedFont));
-            preview.invalidate();
-            preview.setTextSize(12f + (style.size() - 18) * 0.31f);
-            preview.setTextColor(style.color());
-            preview.setSubtitleBackground(style.opaqueBg(), style.bgOpacity());
-            preview.setOutline(style.outline(), style.outlineColor());
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) preview.getLayoutParams();
-            int order = UnifiedSubtitleConfig.dualSubtitleOrder(activity);
-            boolean dual = UnifiedSubtitleConfig.dualSubtitlesEnabled(activity);
-            boolean top = dual && (secondary ? order == UnifiedSubtitleConfig.SPLIT_SECONDARY_TOP
-                    : order == UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP);
-            boolean stackedAbove = dual && (secondary ? order == UnifiedSubtitleConfig.STACK_SECONDARY_ABOVE
-                    : order == UnifiedSubtitleConfig.STACK_PRIMARY_ABOVE);
-            int inset = SubtitleTextView.bottomInsetPx(activity, dp(activity, 112), style.vpos());
-            lp.gravity = (top ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
-            lp.topMargin = top ? inset : 0;
-            lp.bottomMargin = top ? 0 : inset + (stackedAbove ? dp(activity, 24) : 0);
-            preview.setLayoutParams(lp);
+            if (preview != null) {
+                String specimen = fontSample(activity, secondary, selectedFont);
+                if (!android.text.TextUtils.equals(specimen, preview.getText())) preview.setText(specimen);
+                Subtitle3DTextView.applyCaptionTypeface(preview,
+                        CinemaSubtitleSyncBridge.subtitleTypeface(activity, selectedFont));
+                preview.invalidate();
+                preview.setTextSize(12f + (style.size() - 18) * 0.31f);
+                preview.setTextColor(style.color());
+                preview.setSubtitleBackground(style.opaqueBg(), style.bgOpacity());
+                preview.setOutline(style.outline(), style.outlineColor());
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) preview.getLayoutParams();
+                int order = UnifiedSubtitleConfig.dualSubtitleOrder(activity);
+                boolean dual = UnifiedSubtitleConfig.dualSubtitlesEnabled(activity);
+                boolean top = dual && (secondary ? order == UnifiedSubtitleConfig.SPLIT_SECONDARY_TOP
+                        : order == UnifiedSubtitleConfig.SPLIT_PRIMARY_TOP);
+                boolean stackedAbove = dual && (secondary ? order == UnifiedSubtitleConfig.STACK_SECONDARY_ABOVE
+                        : order == UnifiedSubtitleConfig.STACK_PRIMARY_ABOVE);
+                int inset = SubtitleTextView.bottomInsetPx(activity, dp(activity, 112), style.vpos());
+                lp.gravity = (top ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+                lp.topMargin = top ? inset : 0;
+                lp.bottomMargin = top ? 0 : inset + (stackedAbove ? dp(activity, 24) : 0);
+                preview.setLayoutParams(lp);
+            }
             int verticalOffset = style.vpos() - UnifiedSubtitleConfig.appearancePreset(-1, secondary).vpos();
             metrics.setText(String.format(java.util.Locale.getDefault(),
                     label(activity, "الحجم %1$d · الإزاحة الرأسية %2$d", "Size %1$d · Vertical Offset %2$d"),
@@ -1859,28 +1832,17 @@ public final class CinemaSubtitleHubDialog {
         body.setClipChildren(false);
         body.setClipToPadding(false);
         body.setPadding(dp(a, 10), dp(a, 8), dp(a, 10), dp(a, 8));
-        body.setBackground(rounded(0x33171717, dp(a, 12),
-                secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x4DE5A93B));
+        body.setBackground(rounded(0x33131315, dp(a, 12),
+                CinemaSettingsStyle.EDGE));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(a, 9);
         parent.addView(body, lp);
         TextView heading = text(a, CinemaTokens.BODY, true);
         heading.setText(title);
-        heading.setTextColor(secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT);
+        heading.setTextColor(trackAccent(secondary));
         heading.setPaddingRelative(dp(a, 3), dp(a, 3), dp(a, 3), dp(a, 8));
         body.addView(heading);
         return body;
-    }
-
-    private static void frameCard(Activity a, View row, boolean secondary) {
-        View.OnFocusChangeListener frame = (view, focused) -> {
-            int stroke = secondary
-                    ? focused ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.SECONDARY_BORDER
-                    : focused ? UnifiedSubtitleConfig.PRIMARY_ACCENT : 0x4DE5A93B;
-            view.setBackground(rounded(0xff222222, dp(a, 10), stroke));
-        };
-        row.setOnFocusChangeListener(frame);
-        frame.onFocusChange(row, row.hasFocus());
     }
 
     private static void attachPreferenceControls(Builder b, LinearLayout parent, boolean secondary) {
@@ -1892,7 +1854,7 @@ public final class CinemaSubtitleHubDialog {
         Supplier<String> language = () -> CinemaLanguagePreferences.localizedSubtitleLabel(a,
                 secondary ? UnifiedSubtitleConfig.secondaryLanguage(a) : CinemaLanguagePreferences.primarySubtitleLanguage(a));
         LinearLayout[] card = {null};
-        card[0] = modeOptionRow(a, body, R.drawable.cinema_globe, title, language.get(), false, secondary, () -> {
+        card[0] = modeOptionRow(a, body, R.drawable.ic_ui_languages, title, language.get(), false, secondary, () -> {
             Runnable refresh = () -> updateModeSubtitle(card[0], language.get());
             if (secondary) {
                 CinemaLanguagePreferences.chooseSecondaryLanguage(a, chosen -> {
@@ -1908,7 +1870,7 @@ public final class CinemaSubtitleHubDialog {
         String modeTitle = defaultModeTitle(a, secondary);
         Supplier<String> summary = () -> secondary ? secondarySourceSummary(a) : defaultModeSummary(a);
         LinearLayout[] mode = {null};
-        mode[0] = modeOptionRow(a, body, R.drawable.cinema_subtitles, modeTitle, summary.get(), false, secondary, () -> {
+        mode[0] = modeOptionRow(a, body, R.drawable.ic_ui_subtitles, modeTitle, summary.get(), false, secondary, () -> {
             Runnable refresh = () -> {
                 updateModeSubtitle(mode[0], summary.get());
                 b.refreshTrackRows();
@@ -1958,11 +1920,11 @@ public final class CinemaSubtitleHubDialog {
                     || source == UnifiedSubtitleConfig.SecondaryDefaultSource.ONLINE) && source != current) continue;
             boolean auto = source == UnifiedSubtitleConfig.SecondaryDefaultSource.AUTO;
             int icon = switch (source) {
-                case AUTO -> R.drawable.cinema_addons;
-                case EMBEDDED -> R.drawable.cinema_subtitles;
-                case MOVIE_FOLDER, MOVIE_FOLDER_AND_EMBEDDED -> R.drawable.cinema_folder;
-                case ONLINE -> R.drawable.cinema_globe;
-                case OFF -> R.drawable.cinema_ic_system;
+                case AUTO -> R.drawable.ic_ui_puzzle;
+                case EMBEDDED -> R.drawable.ic_ui_subtitles;
+                case MOVIE_FOLDER, MOVIE_FOLDER_AND_EMBEDDED -> R.drawable.ic_ui_folder_open;
+                case ONLINE -> R.drawable.ic_ui_earth;
+                case OFF -> R.drawable.ic_ui_captions_off;
             };
             Runnable choose = () -> {
                 CinemaSubtitleSyncBridge.setSecondaryDefaultSource(a, source);
@@ -1985,13 +1947,13 @@ public final class CinemaSubtitleHubDialog {
     private static void updateModeSubtitle(LinearLayout card, String text) {
         updateSettingsCardSubtitle(card, text);
         LinearLayout column = (LinearLayout) card.getChildAt(1);
-        ((TextView) column.getChildAt(1)).setTextColor(Color.WHITE);
+        ((TextView) column.getChildAt(1)).setTextColor(CinemaSettingsStyle.TITLE);
     }
 
 
     static void attachSyncControl(Activity a, LinearLayout body, Runnable afterSync) {
         boolean connected = CinemaLinkServer.hasConnectedPhone();
-        hubSettingsCard(a, body, R.drawable.cinema_ic_shield,
+        hubSettingsCard(a, body, R.drawable.ic_ui_shield_check,
                 label(a, "مزامنة إعدادات الترجمة مع الهاتف الآن", "Sync Subtitle Settings with Phone Now"),
                 connected ? label(a, "الهاتف متصل", "Phone connected") : label(a, "الهاتف غير متصل", "Phone offline"),
                 () -> {
@@ -2005,39 +1967,12 @@ public final class CinemaSubtitleHubDialog {
                 });
     }
 
-    /**
-     * Applies 25%-narrower width & paddings + 10% more transparent background to Unified Subtitle Hub windows.
-     */
     private static void styleCompactHubDialogWindow(Activity a, AlertDialog dlg) {
         if (dlg == null) return;
         Window win = dlg.getWindow();
         if (win != null) {
             int width = Math.round(a.getResources().getDisplayMetrics().widthPixels * 0.645f);
             win.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-            WindowManager.LayoutParams lp = win.getAttributes();
-            lp.dimAmount = 0.35f;
-            win.setAttributes(lp);
-            // 0xD6 alpha (~84% opacity) vs #F0202020 (~94% opacity) = +10% background transparency
-            android.graphics.drawable.GradientDrawable bg = rounded(0xD6171717, dp(a, 14), 0x66E5A93B);
-            int padH = dp(a, 12);
-            int padV = dp(a, 9);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                bg.setPadding(padH, padV, padH, padV);
-            }
-            win.setBackgroundDrawable(bg);
-        }
-        View titleView = dlg.findViewById(androidx.appcompat.R.id.alertTitle);
-        if (titleView == null) titleView = dlg.findViewById(android.R.id.title);
-        if (titleView != null) {
-            titleView.setPaddingRelative(dp(a, 15), dp(a, 6), dp(a, 15), dp(a, 7));
-        }
-        View topPanel = dlg.findViewById(androidx.appcompat.R.id.topPanel);
-        if (topPanel != null) {
-            topPanel.setPaddingRelative(
-                    topPanel.getPaddingStart(),
-                    topPanel.getPaddingTop(),
-                    topPanel.getPaddingEnd(),
-                    dp(a, 4));
         }
     }
 
@@ -2048,20 +1983,9 @@ public final class CinemaSubtitleHubDialog {
             String title,
             String subtitle,
             Runnable action) {
-        LinearLayout card = settingsCard(a, container, iconRes, title, subtitle, null, null, action);
-        card.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
-        if (card.getLayoutParams() instanceof LinearLayout.LayoutParams lp) {
-            lp.bottomMargin = dp(a, 7);
-            card.setLayoutParams(lp);
-        }
-        if (card.getChildCount() > 0 && card.getChildAt(0) instanceof ImageView ic
-                && ic.getLayoutParams() instanceof LinearLayout.LayoutParams icLp) {
-            icLp.width = dp(a, 20);
-            icLp.height = dp(a, 20);
-            icLp.setMarginEnd(dp(a, 11));
-            ic.setLayoutParams(icLp);
-        }
-        return card;
+        LinearLayout row = TvSettingsRow.add(a, container, iconRes, title, subtitle, null, null, action);
+        row.setBackground(CinemaSettingsStyle.subtitleCard(a, 14));
+        return row;
     }
 
     private record InPlaceToggleRef(LinearLayout root, Runnable refresh) {}
@@ -2069,68 +1993,17 @@ public final class CinemaSubtitleHubDialog {
     /** Builds a D-pad card whose ✓ ON / ✕ OFF badge updates in-place without dismissing or losing focus. */
     private static InPlaceToggleRef inPlaceToggleCard(Activity a, LinearLayout container, int iconRes,
             String title, String subtitle, BooleanSupplier stateSupplier, boolean secondary) {
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
-
-        ImageView icon = new ImageView(a);
-        icon.setImageResource(iconRes);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20));
-        iconLp.setMarginEnd(dp(a, 11));
-        row.addView(icon, iconLp);
-
-        LinearLayout textCol = new LinearLayout(a);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView titleTv = text(a, CinemaTokens.BODY, true);
-        titleTv.setText(title);
-        enableMarquee(titleTv);
-        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        textCol.addView(titleTv);
-
-        TextView subTv = text(a, CinemaTokens.CAPTION, false);
-        subTv.setText(subtitle);
-        subTv.setMaxLines(2);
-        subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        subTv.setPadding(0, dp(a, 3), 0, 0);
-        textCol.addView(subTv);
-        row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        TextView badgeTv = text(a, CinemaTokens.CAPTION, true);
-        badgeTv.setPadding(dp(a, 10), dp(a, 4), dp(a, 10), dp(a, 4));
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
-        bLp.setMarginStart(dp(a, 10));
-        row.addView(badgeTv, bLp);
-
+        LinearLayout row = TvSettingsRow.add(a, container, iconRes, title, subtitle, stateSupplier.getAsBoolean(), null, () -> {});
+        row.setBackground(CinemaSettingsStyle.subtitleCard(a, 14));
+        CinemaSwitchView badge = TvSettingsRow.toggle(row);
         Runnable applyVisuals = () -> {
-            boolean on = stateSupplier.getAsBoolean();
-            boolean focused = row.hasFocus();
-            int accent = trackAccent(secondary);
-            int tint = 0x24000000 | (accent & 0x00FFFFFF);
-            badgeTv.setText(on ? label(a, "✓ مفعّل", "✓ Enabled") : label(a, "معطّلة", "Disabled"));
-            GradientDrawable frame = rounded(focused ? tint : 0xff222222, dp(a, 10), 0);
-            frame.setStroke(dp(a, focused ? 2 : 1), focused ? accent
-                    : secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B);
-            row.setBackground(frame);
-            titleTv.setTextColor(Color.WHITE);
-            subTv.setTextColor(0xCCFFFFFF);
-            icon.setColorFilter(accent);
-            badgeTv.setTextColor(accent);
-            badgeTv.setBackground(rounded(tint, dp(a, 8), 0));
+            boolean enabled = stateSupplier.getAsBoolean();
+            badge.setChecked(enabled);
         };
-        applyVisuals.run();
-
-        row.setOnFocusChangeListener((v, hasFocus) -> applyVisuals.run());
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(a, 7);
-        container.addView(row, lp);
         return new InPlaceToggleRef(row, applyVisuals);
     }
 
-    /** Direct multi-source & Stremio subtitle add-on picker inside Unified Subtitle Hub. */
+    /** Direct multi-source & Stremio subtitle add-on picker inside Subtitle Center. */
     static void showHubSourcesPickerDialog(Activity a, Runnable onSaved, View returnFocusView) {
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
         boolean rtl = arabic(a);
@@ -2148,7 +2021,7 @@ public final class CinemaSubtitleHubDialog {
         list.setDivider(null);
         list.setDividerHeight(dp(a, 4));
         list.setPadding(dp(a, 14), dp(a, 8), dp(a, 14), dp(a, 8));
-        list.setSelector(rounded(0xff35281b, dp(a, 12), CinemaTokens.GOLD));
+        list.setSelector(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
 
         var adapter = new android.widget.BaseAdapter() {
             @Override public int getCount() { return providers.size() + 1; }
@@ -2160,13 +2033,13 @@ public final class CinemaSubtitleHubDialog {
                 row.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setMinimumHeight(dp(a, 50));
+                row.setBackground(rounded(CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 14), 0));
                 row.setPaddingRelative(dp(a, 14), dp(a, 8), dp(a, 14), dp(a, 8));
 
-                ImageView box = new ImageView(a);
+                CinemaSwitchView box = new CinemaSwitchView(a);
                 boolean isChecked = pos == 0 ? allFlag[0] : checks[pos - 1];
-                box.setImageDrawable(createCinemaCheckDrawable(a, isChecked));
-                int sz = dp(a, 22);
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(sz, sz);
+                box.snapTo(isChecked);
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
                 bLp.setMarginEnd(dp(a, 12));
                 row.addView(box, bLp);
 
@@ -2179,15 +2052,22 @@ public final class CinemaSubtitleHubDialog {
                             "All Enabled Sources & Subtitle Add-ons"));
                     t2.setText(label(a, "يبحث بالتوازي في جميع المصادر المفتوحة وإضافات Stremio المفعّلة",
                             "Parallel search across all open sources & enabled Stremio add-ons"));
-                    t1.setTextColor(isChecked ? CinemaTokens.GOLD : Color.WHITE);
+                    t1.setTextColor(isChecked ? CinemaSettingsStyle.GOLD : CinemaSettingsStyle.TITLE);
                 } else {
                     UnifiedSubtitleConfig.ProviderInfo p = providers.get(pos - 1);
+                    if (p.name.toLowerCase(java.util.Locale.ROOT).contains("opensubtitles")) {
+                        var mark = new ImageView(a);
+                        mark.setImageResource(R.drawable.ic_ui_subtitles);
+                        var lp = new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20));
+                        lp.setMarginEnd(dp(a, 8));
+                        row.addView(mark, lp);
+                    }
                     boolean ready = p.keyless || UnifiedSubtitleConfig.hasKey(a, p);
                     t1.setText(p.name + (ready ? "" : label(a, " (يحتاج مفتاح API)", " (API key needed)")));
                     t2.setText(rtl ? p.arType : p.enType);
-                    t1.setTextColor(isChecked ? CinemaTokens.GOLD : (ready ? Color.WHITE : 0xff8a8a94));
+                    t1.setTextColor(isChecked ? CinemaSettingsStyle.GOLD : (ready ? CinemaSettingsStyle.TITLE : CinemaSettingsStyle.MUTED));
                 }
-                t2.setTextColor(0xffa1a1aa);
+                t2.setTextColor(CinemaSettingsStyle.SILVER);
                 col.addView(t1);
                 col.addView(t2);
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2209,7 +2089,7 @@ public final class CinemaSubtitleHubDialog {
             adapter.notifyDataSetChanged();
         });
 
-        AlertDialog picker = dialog(a)
+        AlertDialog picker = subtitleDialog(a)
                 .setTitle(label(a, "مصادر البحث الذكي وإضافات الترجمة", "Smart Search Sources & Subtitle Add-ons"))
                 .setView(list)
                 .setPositiveButton(label(a, "حفظ ومزامنة", "Save & Sync"), (d, w) -> {
@@ -2251,73 +2131,14 @@ public final class CinemaSubtitleHubDialog {
             boolean selected,
             boolean secondary,
             Runnable action) {
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setFocusable(action != null);
-        row.setClickable(action != null);
-        row.setPadding(dp(a, 16), dp(a, 11), dp(a, 16), dp(a, 11));
-
-        int accent = secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
-        int border = secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B;
-        row.setMinimumHeight(dp(a, 58));
-        ImageView icon = new ImageView(a);
-        icon.setImageResource(iconResource);
-        icon.setColorFilter(accent);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(a, 22), dp(a, 22));
-        iconParams.setMarginEnd(dp(a, 12));
-        row.addView(icon, iconParams);
-
-        LinearLayout textCol = new LinearLayout(a);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView titleTv = text(a, CinemaTokens.BODY, true);
-        titleTv.setText(title);
-        titleTv.setMaxLines(2);
-        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        textCol.addView(titleTv);
-
-        TextView subTv = text(a, CinemaTokens.CAPTION, false);
-        subTv.setText(subtitle);
-        subTv.setMaxLines(2);
-        subTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        subTv.setPadding(0, dp(a, 3), 0, 0);
-        textCol.addView(subTv);
-        if (subtitle == null) subTv.setVisibility(View.GONE);
-        row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        TextView checkBadge = null;
+        LinearLayout row = TvSettingsRow.add(a, container, iconResource, title, subtitle,
+                null, null, action);
+        row.setBackground(CinemaSettingsStyle.subtitleCard(a, 14));
         if (selected) {
-            checkBadge = text(a, CinemaTokens.CAPTION, true);
-            checkBadge.setText("✓");
-            checkBadge.setPadding(dp(a, 9), dp(a, 3), dp(a, 9), dp(a, 3));
-            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(-2, -2);
-            cLp.setMarginStart(dp(a, 8));
-            row.addView(checkBadge, cLp);
+            TextView mark = text(a, CinemaTokens.CAPTION, true);
+            TvSettingsRow.selected(mark);
+            row.addView(mark, new LinearLayout.LayoutParams(-2, -2));
         }
-
-        titleTv.setTextColor(Color.WHITE);
-        subTv.setTextColor(0xccFFFFFF);
-        if (checkBadge != null) {
-            checkBadge.setTextColor(accent);
-            checkBadge.setBackground(rounded(secondary ? UnifiedSubtitleConfig.SECONDARY_BADGE_BACKGROUND : 0xff322813,
-                    dp(a, 8), 0));
-        }
-        View.OnFocusChangeListener style = (view, focused) -> {
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(selected && secondary ? 0xff18293b : selected ? 0xff242017 : 0xff222222);
-            background.setCornerRadius(dp(a, 12));
-            background.setStroke(dp(a, focused ? 2 : 1), focused ? accent : border);
-            view.setBackground(background);
-            float scale = focused ? 1.015f : 1f;
-            view.animate().scaleX(scale).scaleY(scale).setDuration(100L).start();
-        };
-        row.setOnFocusChangeListener(style);
-        style.onFocusChange(row, false);
-        if (action != null) row.setOnClickListener(v -> action.run());
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(a, 8);
-        container.addView(row, lp);
         return row;
     }
 
@@ -2345,15 +2166,13 @@ public final class CinemaSubtitleHubDialog {
         row.setFocusable(action != null);
         row.setClickable(action != null);
         row.setPadding(dp(a, 16), dp(a, 11), dp(a, 16), dp(a, 11));
-        row.setMinimumHeight(dp(a, 58));
+        row.setMinimumHeight(dp(a, 68));
 
-        int accent = secondary ? UnifiedSubtitleConfig.SECONDARY_ACCENT : UnifiedSubtitleConfig.PRIMARY_ACCENT;
-        int border = secondary ? UnifiedSubtitleConfig.SECONDARY_BORDER : 0x80E5A93B;
 
         ImageView icon = new ImageView(a);
         icon.setImageResource(iconResource);
-        icon.setColorFilter(accent);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(a, 22), dp(a, 22));
+        CinemaSettingsStyle.badge(icon, trackAccent(secondary));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(a, 40), dp(a, 40));
         iconParams.setMarginEnd(dp(a, 12));
         row.addView(icon, iconParams);
 
@@ -2361,7 +2180,7 @@ public final class CinemaSubtitleHubDialog {
         textCol.setOrientation(LinearLayout.VERTICAL);
         TextView titleTv = text(a, CinemaTokens.BODY, true);
         titleTv.setText(title);
-        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextColor(CinemaSettingsStyle.TITLE);
         titleTv.setMaxLines(2);
         titleTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         textCol.addView(titleTv);
@@ -2378,17 +2197,12 @@ public final class CinemaSubtitleHubDialog {
         pathTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         pathTv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         pathTv.setPadding(0, dp(a, 2), 0, 0);
-        pathTv.setTextColor(0xFFD9F2E4);
+        pathTv.setTextColor(CinemaSettingsStyle.BRIGHT_SILVER);
         textCol.addView(pathTv, new LinearLayout.LayoutParams(-1, -2));
 
         row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView activeBadge = text(a, CinemaTokens.CAPTION, true);
-        activeBadge.setText(label(a, "شغّال", "Active"));
-        activeBadge.setSingleLine(true);
-        activeBadge.setTextColor(Color.WHITE);
-        activeBadge.setBackground(rounded(0xFF166534, dp(a, 999), 0xFF4ADE80));
-        activeBadge.setPadding(dp(a, 11), dp(a, 4), dp(a, 11), dp(a, 4));
+        CinemaSwitchView activeBadge = new CinemaSwitchView(a);
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
         badgeLp.setMarginStart(dp(a, 10));
         row.addView(activeBadge, badgeLp);
@@ -2405,38 +2219,31 @@ public final class CinemaSubtitleHubDialog {
             if (sub == null || sub.isBlank()) {
                 subTv.setVisibility(View.GONE);
             } else {
-                subTv.setText(sub);
+                subTv.setText(CinemaSettingsStyle.summary(sub));
                 subTv.setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
-                subTv.setTextColor(isActive ? 0xFF86EFAC : 0xCCFFFFFF);
+                subTv.setTextColor(isActive ? CinemaSettingsStyle.GLINT : CinemaSettingsStyle.BODY);
                 subTv.setVisibility(View.VISIBLE);
             }
 
             if (!loc.isBlank()) {
                 pathTv.setTextDirection(looksLikePathOrUri(loc)
                         ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_LOCALE);
-                pathTv.setText(loc);
+                pathTv.setText(CinemaSettingsStyle.summary(loc));
                 pathTv.setVisibility(View.VISIBLE);
             } else {
                 pathTv.setText(null);
                 pathTv.setVisibility(View.GONE);
             }
 
-            activeBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
+            activeBadge.setChecked(isActive);
 
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(isActive ? 0xFF1A2820 : 0xFF222222);
-            background.setCornerRadius(dp(a, 12));
-            background.setStroke(dp(a, focused ? 2 : 1),
-                    focused ? accent : (isActive ? 0xB34ADE80 : border));
+            GradientDrawable background = rounded(CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 12), 0);
+            if (!focused) background.setStroke(dp(a, 1), isActive ? trackAccent(secondary) : CinemaSettingsStyle.EDGE);
             row.setBackground(background);
         };
         applyVisuals.run();
 
-        row.setOnFocusChangeListener((view, focused) -> {
-            applyVisuals.run();
-            float scale = focused ? 1.015f : 1f;
-            view.animate().scaleX(scale).scaleY(scale).setDuration(100L).start();
-        });
+        row.setOnFocusChangeListener((view, focused) -> applyVisuals.run());
         if (action != null) row.setOnClickListener(v -> action.run());
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -2451,19 +2258,15 @@ public final class CinemaSubtitleHubDialog {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setFocusable(action != null);
         row.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 10));
-        frameCard(a, row, secondary);
+        row.setBackground(CinemaSettingsStyle.subtitleCard(a, 10));
         TextView name = text(a, CinemaTokens.BODY, selected);
         name.setText(title);
-        name.setTextColor(Color.WHITE);
+        name.setTextColor(CinemaSettingsStyle.TITLE);
         name.setMaxLines(2);
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
         if (selected) {
             TextView badge = text(a, CinemaTokens.CAPTION, true);
-            badge.setText(isOffRow ? label(a, "متوقفة", "Off") : "✓");
-            badge.setTextColor(trackAccent(secondary));
-            badge.setBackground(rounded(secondary ? UnifiedSubtitleConfig.SECONDARY_BADGE_BACKGROUND : 0xFF392B15,
-                    dp(a, 7), 0));
-            badge.setPadding(dp(a, 8), dp(a, 4), dp(a, 8), dp(a, 4));
+            TvSettingsRow.selected(badge);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.setMarginStart(dp(a, 8));
             row.addView(badge, params);
@@ -2492,7 +2295,7 @@ public final class CinemaSubtitleHubDialog {
 
         ImageView icon = new ImageView(a);
         if (iconRes != 0) icon.setImageResource(iconRes);
-        icon.setColorFilter(CinemaTokens.GOLD);
+        icon.setColorFilter(CinemaSettingsStyle.GOLD);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20));
         iconLp.setMarginEnd(dp(a, 11));
         row.addView(icon, iconLp);
@@ -2522,24 +2325,24 @@ public final class CinemaSubtitleHubDialog {
         row.addView(arrowBadge, arrowLp);
 
         Runnable styleRest = () -> {
-            row.setBackground(rounded(active ? 0xff222019 : 0xff1d1e21, dp(a, 10),
-                    active ? 0xaaE5A93B : 0xff34322c));
-            titleTv.setTextColor(active ? 0xfff8e2a6 : CinemaTokens.TEXT);
-            subTv.setTextColor(active ? 0xff9de0b8 : 0xffd4b55b);
-            icon.setColorFilter(CinemaTokens.GOLD);
-            arrowBadge.setTextColor(CinemaTokens.GOLD);
-            arrowBadge.setBackground(rounded(0xff29261d, dp(a, 8), 0x66E5A93B));
+            row.setBackground(rounded(active ? CinemaSettingsStyle.GOLD_FILL : CinemaSettingsStyle.SUBTITLE_CARD, dp(a, 10),
+                    active ? CinemaSettingsStyle.GOLD : CinemaSettingsStyle.EDGE));
+            titleTv.setTextColor(active ? CinemaSettingsStyle.GLINT : CinemaSettingsStyle.TITLE);
+            subTv.setTextColor(active ? CinemaSettingsStyle.BRIGHT_SILVER : CinemaSettingsStyle.BODY);
+            icon.setColorFilter(CinemaSettingsStyle.GOLD);
+            arrowBadge.setTextColor(CinemaSettingsStyle.GOLD);
+            arrowBadge.setBackground(rounded(CinemaSettingsStyle.GOLD_FILL, dp(a, 8), CinemaSettingsStyle.EDGE));
         };
         styleRest.run();
 
         row.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) {
-                row.setBackground(rounded(CinemaTokens.FOCUS, dp(a, 10), CinemaTokens.FOCUS));
-                titleTv.setTextColor(0xff141517);
-                subTv.setTextColor(0xff2c240d);
-                icon.setColorFilter(0xff141517);
-                arrowBadge.setTextColor(0xff141517);
-                arrowBadge.setBackground(rounded(0x33141517, dp(a, 8), 0));
+                row.setBackground(rounded(CinemaSettingsStyle.GLASS, dp(a, 10), 0));
+                titleTv.setTextColor(CinemaSettingsStyle.GLOW);
+                subTv.setTextColor(CinemaSettingsStyle.BRIGHT_SILVER);
+                icon.setColorFilter(CinemaSettingsStyle.GLOW);
+                arrowBadge.setTextColor(CinemaSettingsStyle.GLOW);
+                arrowBadge.setBackground(rounded(0x330a0a0b, dp(a, 8), 0));
             } else {
                 styleRest.run();
             }

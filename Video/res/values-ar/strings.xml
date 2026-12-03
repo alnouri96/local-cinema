@@ -1452,7 +1452,8 @@
     <string name="cinema_sub_loc_added_source">محمّلة في مصدر الفيديو</string>
     <string name="cinema_sub_loc_added_source_provider">أُضيفت لمصدر الفيديو (%1$s)</string>
     <string name="cinema_sub_loc_from_phone">من الهاتف</string>
-    <string name="cinema_sub_hub_short">مركز الترجمة الموحّد</string>
+    <string name="cinema_toolbar_rotate">تدوير</string>
+    <string name="cinema_sub_hub_short">مركز الترجمة</string>
     <string name="cinema_sub_active_primary">نشطة</string>
     <string name="cinema_sub_active_secondary">ثانوية</string>
     <string name="cinema_sub_secondary_active_title">الترجمة الثانية · %1$s</string>
@@ -1466,8 +1467,9 @@
     <string name="cinema_sub_bg_trans_on">خلفية شفافة ✓</string>
     <string name="cinema_sub_sources_dropdown_title">مصادر وإضافات الترجمة المدمجة والمفتوحة · %1$d مفعّلة</string>
     <string name="cinema_sub_sources_dropdown_hint">إدارة المصادر المفتوحة وإضافات Stremio (%1$d) والاختبار المباشر والمفاتيح</string>
-    <string name="cinema_osd_play">▶ تشغيل</string>
-    <string name="cinema_osd_pause">⏸ إيقاف مؤقت</string>
+    <string name="cinema_player_aspect">أبعاد الشاشة</string>
+    <string name="cinema_osd_play">تشغيل</string>
+    <string name="cinema_osd_pause">إيقاف مؤقت</string>
     <string name="cinema_audio_delay_ms_unit">%1$s م.ث</string>
     <string name="cinema_audio_delay_label">التأخير الصوتي: %1$s</string>
 
@@ -1504,4 +1506,28 @@
     <string name="cinema_sub_fallback_other_langs">لم تتوفر ترجمة عربية جاهزة — يمكنك اختيار ترجمة متاحة أدناه وترجمتها للعربية بضغطة واحدة:</string>
     <string name="cinema_sub_chip_source_title">الأصلي: %1$s</string>
     <string name="cinema_sub_chip_manual_paste">تعديل / لصق من الهاتف</string>
+    <string name="player_buffering_video">جارٍ التخزين المؤقت…</string>
+    <string name="perf_title">مراقب الأداء والمطوّرين</string>
+    <string name="perf_position">موضع مراقب الأداء</string>
+    <string name="perf_top_right">أعلى اليمين</string>
+    <string name="perf_top_left">أعلى اليسار</string>
+    <string name="perf_bottom_right">أسفل اليمين</string>
+    <string name="perf_bottom_left">أسفل اليسار</string>
+    <string name="perf_local">محلي</string>
+    <string name="perf_waiting">بانتظار التشغيل…</string>
+    <string name="perf_decimal">%1$.2f</string>
+    <string name="perf_video">%1$s · %2$s · إطارات المصدر/ث %3$s</string>
+    <string name="perf_transfer_estimate">تقدير النقل %1$s ميغابت/ث</string>
+    <string name="perf_bitrate">%1$s ميغابت/ث</string>
+    <string name="perf_fps">معدل العرض %1$s إطار/ث</string>
+    <string name="perf_estimated_fps">معدل تقديري %1$s إطار/ث</string>
+    <string name="perf_rendered">المعروض %1$s</string>
+    <string name="perf_audio">الصوت %1$s · القنوات %2$s</string>
+    <string name="perf_buffer">المخزّن مسبقاً %1$s ث</string>
+    <string name="perf_native_buffer">المصدر %1$s · التخزين المؤقت %2$s</string>
+    <string name="perf_dropped">الساقط %1$s · الإجمالي %2$s</string>
+    <string name="loading_search">جارٍ البحث</string>
+    <string name="loading_items">جارٍ تحميل العناصر</string>
+    <string name="loading_action">جارٍ تنفيذ الإجراء</string>
+    <string name="loading_complete">اكتمل التنفيذ</string>
 </resources>

@@ -10,6 +10,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import com.archos.mediacenter.video.ui.loading.SignalReturnView;
+import com.archos.mediacenter.video.ui.loading.ButtonLoadingController;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -82,6 +84,8 @@ public class SubsourceSearchActivity extends LeanbackActivity {
     private HorizontalScrollView candidatesScroll;
     private LinearLayout candidatesRow;
     private TextView status;
+    private SignalReturnView searchSignal;
+    private ButtonLoadingController searchButton;
     private LinearLayout sourceCard;
     private LinearLayout languageCard;
     private LinearLayout results;
@@ -130,7 +134,7 @@ public class SubsourceSearchActivity extends LeanbackActivity {
         status = text(this, CinemaTokens.LABEL, false);
         status.setTextColor(0xffb8b8c0);
         status.setPadding(0, dp(this, 10), 0, dp(this, 8));
-        content.addView(status);
+        searchSignal = SignalReturnView.beside(content, status);
 
         content.addView(CinemaPhoneLink.pasteBadge(this));
         query = new EditText(this);
@@ -186,6 +190,7 @@ public class SubsourceSearchActivity extends LeanbackActivity {
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, -2, 1f);
         sLp.setMarginEnd(dp(this, 10));
         btnRow.addView(searchBtn, sLp);
+        searchButton = new ButtonLoadingController(searchBtn);
 
         TextView settingsBtn = actionPill(l("إعدادات ومصادر الترجمة", "Subtitle Settings & Sources"), false,
                 () -> startActivity(new Intent(this, SubsourceSettingsActivity.class)));
@@ -646,6 +651,8 @@ public class SubsourceSearchActivity extends LeanbackActivity {
         if (inputTitle.isEmpty() && imdb.isEmpty()) return;
 
         busy = true;
+        searchSignal.setVisibility(View.VISIBLE);
+        searchButton.start();
         results.removeAllViews();
         int token = ++requestGeneration;
         boolean rtl = arabic(this);
@@ -701,6 +708,8 @@ public class SubsourceSearchActivity extends LeanbackActivity {
                 handler.post(() -> {
                     if (isDestroyed() || isFinishing() || token != requestGeneration) return;
                     busy = false;
+                    searchSignal.setVisibility(View.GONE);
+                    searchButton.finish(true);
                     if (!explicitlyPickedOriginal && rq.resolvedFromNonEnglish
                             && !rq.englishTitle.equals(query.getText().toString().trim())) {
                         query.setText(rq.englishTitle);
@@ -732,6 +741,8 @@ public class SubsourceSearchActivity extends LeanbackActivity {
                 handler.post(() -> {
                     if (isDestroyed() || token != requestGeneration) return;
                     busy = false;
+                    searchSignal.setVisibility(View.GONE);
+                    searchButton.finish(false);
                     status.setText(l("تعذّر البحث. تحقق من الاتصال بالإنترنت.", "Search failed. Check your network connection."));
                 });
             }
@@ -854,13 +865,12 @@ public class SubsourceSearchActivity extends LeanbackActivity {
                     var result = storage.installDownload(targetVideo, selected, files, cand.releaseName,
                             saveLang, saveSource, cand.languageCanon, cand.sourceBadge, season, episode, true,
                             () -> !isDestroyed() && !isFinishing());
-                    String appliedLanguage = saveLang;
                     String appliedSource = saveSource;
                     handler.post(() -> {
                         busy = false;
                         if (isDestroyed() || isFinishing()) return;
                         CinemaAutoSubtitleFetcher.showInstalled(this, targetVideo, result,
-                                appliedLanguage, appliedSource, false);
+                                appliedSource);
                         if (result.current() == null) {
                             status.setText(l("لا توجد ترجمة مطابقة للحلقة الحالية.",
                                     "No subtitle matches the current episode."));

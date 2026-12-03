@@ -127,6 +127,14 @@ public final class CinemaSubtitleSyncBridge {
     public static NativeSecondarySubtitle fetchNativeSecondarySubtitle(Context context, Uri media,
             String title, String imdbId, int year, int season, int episode, String language,
             java.util.function.BooleanSupplier canceled) {
+        Uri saved = SubtitleStorage.secondaryBinding(context, media, language);
+        if (saved != null && !canceled.getAsBoolean()) {
+            try {
+                return new NativeSecondarySubtitle(CinemaSubtitleCodec.cacheFromUri(context, saved), saved.getLastPathSegment());
+            } catch (Exception unavailable) {
+                // Re-fetch a sidecar that was removed on the server.
+            }
+        }
         try {
             var query = com.meedx.providers.UnifiedSubtitleEngine.resolveQuery(context, title, null, null,
                     imdbId, 0L, year, season > 0, season, episode, false);
@@ -143,6 +151,10 @@ public final class CinemaSubtitleSyncBridge {
                         String contents = new String(decoded.utf8Bytes(), java.nio.charset.StandardCharsets.UTF_8);
                         if ((contents.contains("-->") || contents.contains("Dialogue:"))
                                 && !com.archos.mediacenter.video.player.CinemaSubtitleText.isEntirelyStoryboardVtt(contents)) {
+                            if (SubtitleStorage.isSmb(media)) {
+                                SubtitleStorage.retainSecondary(context, media, decoded, language, false,
+                                        () -> !canceled.getAsBoolean());
+                            }
                             return new NativeSecondarySubtitle(decoded, file.name);
                         }
                     }

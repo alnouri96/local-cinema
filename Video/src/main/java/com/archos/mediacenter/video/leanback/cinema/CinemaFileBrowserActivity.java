@@ -177,7 +177,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         boolean rtl = CinemaUi.arabic(this);
         root = new FrameLayout(this);
         root.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        root.setBackgroundColor(CinemaTokens.CANVAS);
+        root.setBackgroundColor(CinemaSettingsStyle.GLASS);
         root.setClipChildren(false);
         root.setClipToPadding(false);
 
@@ -188,6 +188,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         int gutter = dp(this, CinemaTokens.UTILITY_GUTTER);
         page.setPaddingRelative(gutter, dp(this, 18), gutter, dp(this, 16));
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        FocusGlowHelper.watch(root);
         setContentView(root);
 
         // Top Header & Controls
@@ -200,7 +201,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
 
         backButton = control(tools, getString(R.string.cinema_back), this::onBackPressed);
         location = text(this, 24, true);
-        location.setTextColor(CinemaTokens.GOLD);
+        location.setTextColor(CinemaSettingsStyle.GLOW);
         location.setSingleLine();
         location.setEllipsize(TextUtils.TruncateAt.END);
         location.setPaddingRelative(dp(this, 14), 0, dp(this, 14), 0);
@@ -231,7 +232,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         actionStrip.setClipChildren(false);
         actionStrip.setClipToPadding(false);
         actionStrip.setPaddingRelative(dp(this, 14), dp(this, 8), dp(this, 14), dp(this, 8));
-        GradientDrawable stripBg = rounded(0xFF1F1D19, dp(this, 12), 0x66E5A93B);
+        GradientDrawable stripBg = rounded(CinemaSettingsStyle.GLASS, dp(this, 12), 0x66E5A93B);
         actionStrip.setBackground(stripBg);
         var stripLp = new LinearLayout.LayoutParams(-1, -2);
         stripLp.topMargin = dp(this, 6);
@@ -343,7 +344,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         button.setText(name);
         button.setPaddingRelative(dp(this, 14), 0, dp(this, 14), 0);
         button.setGravity(Gravity.CENTER);
-        focusable(button);
+        CinemaUi.glassButton(button);
         var params = new LinearLayout.LayoutParams(-2, dp(this, 44));
         params.setMarginEnd(dp(this, 8));
         tools.addView(button, params);
@@ -356,7 +357,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
         btn.setText(name);
         btn.setGravity(Gravity.CENTER);
         btn.setPaddingRelative(dp(this, 12), 0, dp(this, 12), 0);
-        focusable(btn);
+        CinemaUi.glassButton(btn);
         btn.setMinimumHeight(dp(this, 38));
         var lp = new LinearLayout.LayoutParams(-2, dp(this, 38));
         lp.setMarginStart(dp(this, 8));
@@ -1083,7 +1084,7 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
             card.setClickable(true);
             card.setLongClickable(true);
             card.setClipToOutline(true);
-            card.setBackground(rounded(0xFF1F1E1C, dp(CinemaFileBrowserActivity.this, 12), 0xFF3A342B));
+            card.setBackground(rounded(CinemaSettingsStyle.GLASS, dp(CinemaFileBrowserActivity.this, 12), CinemaSettingsStyle.EDGE));
             cell.addView(card, new FrameLayout.LayoutParams(-1, -1));
 
             LinearLayout content = new LinearLayout(CinemaFileBrowserActivity.this);
@@ -1129,8 +1130,8 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
             boolean checked = marked.containsKey(entry.uri());
             holder.name.setText(entry.name());
             holder.checkBadge.setVisibility(checked ? View.VISIBLE : View.GONE);
-            holder.card.setBackground(rounded(checked ? 0xFF2D2518 : 0xFF1F1E1C,
-                    dp(CinemaFileBrowserActivity.this, 12), checked ? CinemaTokens.GOLD : 0xFF3A342B));
+            holder.card.setBackground(rounded(checked ? 0xFF2D2518 : CinemaSettingsStyle.GLASS,
+                    dp(CinemaFileBrowserActivity.this, 12), checked ? CinemaTokens.GOLD : CinemaSettingsStyle.EDGE));
             holder.card.setContentDescription(checked
                     ? getString(R.string.cinema_photo_marked, entry.name()) : entry.name());
 
@@ -1203,9 +1204,6 @@ public final class CinemaFileBrowserActivity extends LeanbackActivity {
             }
 
             holder.card.setOnFocusChangeListener((view, focused) -> {
-                GradientDrawable ring = rounded(Color.TRANSPARENT, dp(CinemaFileBrowserActivity.this, 12), 0);
-                ring.setStroke(dp(CinemaFileBrowserActivity.this, 3), CinemaTokens.GOLD);
-                view.setForeground(focused ? ring : null);
                 view.animate().scaleX(focused ? 1.01f : 1f).scaleY(focused ? 1.04f : 1f)
                         .setDuration(motion(CinemaFileBrowserActivity.this) ? CinemaTokens.FOCUS_MS : 0).start();
                 if (focused) selected = entry.uri();

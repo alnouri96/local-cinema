@@ -236,11 +236,11 @@ public final class CinemaPreferredAudio {
         List<String> labels = new ArrayList<>();
         for (Track track : tracks) labels.add((track.active() ? "✓  " : "") + track.label());
         labels.add(context.getString(R.string.cinema_pref_audio_lang) + " · " + label(context));
-        CinemaUi.dialog(context).setTitle(context.getString(R.string.cinema_audio_tracks))
+        CinemaUi.settingsDialog(context).setTitle(context.getString(R.string.cinema_audio_tracks))
                 .setItems(labels.toArray(new String[0]), (dialog, index) -> {
                     if (index == tracks.size()) choose(context, onPriorityChanged);
                     else tracks.get(index).select().run();
-                }).setNegativeButton(CinemaUi.label(context, "إغلاق", "Close"), null).show();
+                }).setNegativeButton(R.string.addon_back, null).show();
     }
 
     /** Interactive TV dialog allowing users to order audio languages sequentially (1, 2, 3...), add, or remove. */
@@ -319,7 +319,7 @@ public final class CinemaPreferredAudio {
                         });
                     }
                     if (options.isEmpty()) return;
-                    CinemaUi.dialog(context)
+                    CinemaUi.settingsDialog(context)
                             .setTitle((index + 1) + ". " + displayName(context, tag))
                             .setItems(options.toArray(new String[0]), (d, which) -> actions.get(which).run())
                             .setNegativeButton(R.string.addon_back, null)
@@ -339,7 +339,7 @@ public final class CinemaPreferredAudio {
                     for (int n = 0; n < remaining.size(); n++) {
                         names[n] = displayName(context, remaining.get(n));
                     }
-                    CinemaUi.dialog(context)
+                    CinemaUi.settingsDialog(context)
                             .setTitle(CinemaUi.label(context, "إضافة لغة للأولوية", "Add Language to Priority"))
                             .setItems(names, (d, which) -> {
                                 ordered.add(remaining.get(which));
@@ -361,7 +361,7 @@ public final class CinemaPreferredAudio {
         };
 
         render[0].run();
-        var dialog = CinemaUi.dialog(context)
+        var dialog = CinemaUi.settingsDialog(context)
                 .setTitle(R.string.addon_preferred_audio)
                 .setView(scroll)
                 .setNegativeButton(R.string.addon_back, null)
@@ -382,18 +382,13 @@ public final class CinemaPreferredAudio {
                 CinemaUi.dp(context, 16), CinemaUi.dp(context, 8));
         row.setFocusable(true);
         row.setClickable(true);
-        var bg = new android.graphics.drawable.StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},
-                CinemaUi.rounded(0xff392b18, CinemaUi.dp(context, 12), CinemaTokens.GOLD));
-        bg.addState(new int[]{},
-                CinemaUi.rounded(0xff24211d, CinemaUi.dp(context, 12), 0xff54432c));
-        row.setBackground(bg);
+        row.setBackground(TvSettingsRow.focusBackground(context));
 
         var badge = CinemaUi.text(context, 14, true);
         badge.setText(String.valueOf(rank));
         badge.setGravity(Gravity.CENTER);
         badge.setTextColor(0xff141517);
-        badge.setBackground(CinemaUi.rounded(CinemaTokens.GOLD, CinemaUi.dp(context, 14), 0));
+        badge.setBackground(CinemaUi.rounded(CinemaSettingsStyle.SKY, CinemaUi.dp(context, 14), 0));
         int sz = CinemaUi.dp(context, 28);
         var badgeLp = new LinearLayout.LayoutParams(sz, sz);
         badgeLp.setMarginEnd(CinemaUi.dp(context, 14));
@@ -406,7 +401,7 @@ public final class CinemaPreferredAudio {
 
         var reorderHint = CinemaUi.text(context, 13, false);
         reorderHint.setText("⇅");
-        reorderHint.setTextColor(CinemaTokens.GOLD);
+        reorderHint.setTextColor(CinemaSettingsStyle.SKY);
         row.addView(reorderHint, new LinearLayout.LayoutParams(-2, -2));
 
         row.setOnClickListener(v -> onClick.run());
@@ -426,12 +421,7 @@ public final class CinemaPreferredAudio {
                 CinemaUi.dp(context, 16), CinemaUi.dp(context, 8));
         btn.setFocusable(true);
         btn.setClickable(true);
-        var bg = new android.graphics.drawable.StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},
-                CinemaUi.rounded(0xff392b18, CinemaUi.dp(context, 12), CinemaTokens.GOLD));
-        bg.addState(new int[]{},
-                CinemaUi.rounded(0xff1f1c18, CinemaUi.dp(context, 12), 0xff6e5730));
-        btn.setBackground(bg);
+        btn.setBackground(TvSettingsRow.focusBackground(context));
         btn.setOnClickListener(v -> onClick.run());
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = CinemaUi.dp(context, 4);

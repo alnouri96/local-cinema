@@ -1,6 +1,8 @@
 <resources>
-    <string name="cinema_sub_smb_tv_fallback">تم حفظ الترجمة على ذاكرة الشاشة وتفعيلها بعد تعذّر الكتابة على مشاركة SMB.</string>
-    <string name="cinema_sub_smb_cache_fallback">تم حفظ الترجمة في كاش الشاشة وتفعيلها بعد تعذّر الكتابة على مشاركة SMB وذاكرة الشاشة.</string>
+    <string name="cinema_smb_access">صلاحيات مشاركة SMB</string>
+    <string name="cinema_smb_write">قراءة وكتابة (حفظ الترجمات بجانب الفيلم عند التوفر)</string>
+    <string name="cinema_smb_readonly">قراءة فقط (حفظ الترجمات على ذاكرة الشاشة تلقائياً)</string>
+    <string name="cinema_smb_reset">إعادة فحص صلاحية الكتابة على SMB</string>
     <string name="cinema_sub_pack_smb">%1$d في مجلد SMB</string>
     <string name="cinema_sub_pack_beside_video">%1$d بجانب الفيديوهات</string>
     <string name="cinema_sub_pack_tv">%1$d على ذاكرة الشاشة</string>

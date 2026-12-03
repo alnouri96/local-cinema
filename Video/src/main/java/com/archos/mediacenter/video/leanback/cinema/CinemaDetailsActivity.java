@@ -281,6 +281,12 @@ public class CinemaDetailsActivity extends LeanbackActivity {
 
     private void subtitleMenu(View anchor){
         if (openSubtitleHubControls != null) return;
+        var hub = CinemaSubtitleHubDialog.create(this);
+        openSubtitleHubControls = hub;
+        hub.show(this::populateSubtitleHub).setOnDismissListener(dialog -> openSubtitleHubControls = null);
+    }
+
+    private void populateSubtitleHub(CinemaSubtitleHubDialog.Builder hub) {
         int savedChoice = CinemaTrackChoices.embedded(this, video.getFileUri());
         int activeMode = switch (savedChoice) {
             case -2 -> CinemaSubtitleHubDialog.hubModeFromCentral(this);
@@ -291,9 +297,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
         };
         Uri media = video.getFileUri();
         String secondaryChoice = CinemaTrackChoices.subtitle(this, media, true);
-        var hub = CinemaSubtitleHubDialog.create(this)
-                .title(getString(com.archos.mediacenter.video.R.string.cinema_sub_hub_short))
-                .activeSubtitleInfo(
+        hub.activeSubtitleInfo(
                         () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, media, trackMetadata, false),
                         () -> CinemaSubtitleLabels.resolvePrePlayActiveSubtitle(this, media, trackMetadata, true))
                 .subtitleMode(activeMode,
@@ -394,10 +398,7 @@ public class CinemaDetailsActivity extends LeanbackActivity {
                         () -> saveDetailsSecondary(media, "online"))
                 .dualControls(true, !secondaryChoice.isEmpty() && !"off".equals(secondaryChoice), null, null,
                         () -> startActivityForResult(CinemaFileBrowserActivity.subtitlePickerIntent(this, null, true), 915),
-                        () -> CinemaTrackChoices.saveSubtitle(this, media, true, "off"))
-                .show()
-                .setOnDismissListener(dialog -> openSubtitleHubControls = null);
-        openSubtitleHubControls = hub;
+                        () -> CinemaTrackChoices.saveSubtitle(this, media, true, "off"));
     }
 
     private void saveDetailsSecondary(Uri media, String choice) {

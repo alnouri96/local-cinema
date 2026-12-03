@@ -44,6 +44,7 @@ public class VideoPreferencesActivity extends AppCompatActivity {
             setTheme(R.style.ArchosThemeBlue);
         }
         super.onCreate(savedInstanceState);
+        if (com.archos.mediacenter.video.leanback.cinema.CinemaPlayerPreferences.forwardUnscoped(this)) return;
         themeManager.applyWindowTheme(this);
         setContentView(R.layout.preferences_video);
         if (getSupportActionBar() != null) {

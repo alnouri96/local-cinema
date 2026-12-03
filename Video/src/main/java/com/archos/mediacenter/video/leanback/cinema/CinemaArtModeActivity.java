@@ -93,6 +93,7 @@ public final class CinemaArtModeActivity extends LeanbackActivity {
         CinemaUi.focusable(empty);
         root.addView(empty, new FrameLayout.LayoutParams(-2, CinemaUi.dp(this, 56), Gravity.CENTER));
         setContentView(root);
+        if (state == null && getIntent().getBooleanExtra(CinemaSettingsActivity.OPEN_SETTINGS, false)) root.post(this::openSettings);
     }
 
     @Override protected void onStart() {

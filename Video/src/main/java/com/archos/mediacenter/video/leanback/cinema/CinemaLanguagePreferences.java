@@ -124,7 +124,7 @@ public final class CinemaLanguagePreferences {
             choices[i] = (cur == modes[i] ? "✓ " : "  ")
                     + UnifiedSubtitleConfig.preferredSubtitleModeLabel(modes[i], ar);
         }
-        CinemaUi.dialog(context)
+        CinemaUi.settingsDialog(context)
                 .setTitle(R.string.cinema_sub_default_mode_title)
                 .setItems(choices, (d, which) -> {
                     if (which >= 0 && which < modes.length) {
@@ -181,7 +181,7 @@ public final class CinemaLanguagePreferences {
         }));
         refresh.run();
 
-        var dialog = CinemaUi.dialog(context)
+        var dialog = CinemaUi.settingsDialog(context)
                 .setTitle(R.string.cinema_pref_languages_title)
                 .setView(panel)
                 .setNegativeButton(R.string.addon_back, null)
@@ -211,15 +211,13 @@ public final class CinemaLanguagePreferences {
         ListView list = new ListView(context);
         list.setDivider(null);
         list.setDividerHeight(CinemaUi.dp(context, 6));
-        list.setClipToPadding(false);
-        list.setClipChildren(false);
+        list.setClipToPadding(true);
+        list.setClipChildren(true);
         int hPad = CinemaUi.dp(context, 20);
         int topPad = CinemaUi.dp(context, 14);
         int botPad = CinemaUi.dp(context, 12);
         list.setPadding(hPad, topPad, hPad, botPad);
-        var focusBg = CinemaUi.rounded(0xff35281b, CinemaUi.dp(context, 12), CinemaTokens.GOLD);
-        int inset = CinemaUi.dp(context, 2);
-        list.setSelector(new android.graphics.drawable.InsetDrawable(focusBg, inset, inset, inset, inset));
+        list.setSelector(CinemaUi.rounded(CinemaSettingsStyle.RAISED, CinemaUi.dp(context, 14), 0));
         list.setDrawSelectorOnTop(false);
 
         var adapter = new android.widget.BaseAdapter() {
@@ -258,7 +256,7 @@ public final class CinemaLanguagePreferences {
             }
         };
         list.setAdapter(adapter);
-        var dialog = CinemaUi.dialog(context)
+        var dialog = CinemaUi.settingsDialog(context)
                 .setTitle(titleRes)
                 .setView(list)
                 .setNegativeButton(R.string.addon_back, null)
@@ -280,8 +278,8 @@ public final class CinemaLanguagePreferences {
         row.setPaddingRelative(CinemaUi.dp(context, 16), CinemaUi.dp(context, 12),
                 CinemaUi.dp(context, 16), CinemaUi.dp(context, 12));
         row.setMinHeight(CinemaUi.dp(context, 52));
-        CinemaUi.focusable(row);
-        row.setOnFocusChangeListener((v, focused) -> row.setTextColor(focused ? CinemaTokens.ON_FOCUS : Color.WHITE));
+        row.setFocusable(true);
+        row.setBackground(TvSettingsRow.focusBackground(context));
         row.setOnClickListener(v -> click.run());
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = CinemaUi.dp(context, 10);

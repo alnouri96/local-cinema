@@ -7,8 +7,8 @@ import androidx.preference.PreferenceManager;
 import com.archos.mediacenter.video.R;
 
 public enum CinemaPlaybackOption {
-    FAMILY_WATCH("cinema_family_watch", R.string.cinema_family_watch, R.drawable.cinema_ic_shield),
-    SKIP_ADS("cinema_skip_ads", R.string.cinema_skip_ads, R.drawable.cinema_play_movie);
+    FAMILY_WATCH("cinema_family_watch", R.string.cinema_family_watch, R.drawable.ic_ui_shield_check),
+    SKIP_ADS("cinema_skip_ads", R.string.cinema_skip_ads, R.drawable.ic_ui_fast_forward);
 
     public final String key;
     public final int title;
@@ -34,8 +34,6 @@ public enum CinemaPlaybackOption {
 
     public String state(Context context) {
         if (!available()) return CinemaUi.label(context, "قريباً", "Coming Soon");
-        return enabled(context)
-                ? "✓ " + context.getString(R.string.cinema_playback_option_on)
-                : context.getString(R.string.cinema_off);
+        return CinemaUi.statusMark(enabled(context));
     }
 }

@@ -2,7 +2,6 @@ package com.archos.mediacenter.video.leanback.cinema;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -104,11 +103,8 @@ final class CinemaAddonsSectionController {
         gearBtn.setContentDescription(host.getString(R.string.addon_manage));
         gearBtn.setFocusable(true);
         gearBtn.setClickable(true);
-        gearBtn.setBackground(CinemaUi.rounded(0xff25211c, dp * 14, 0xff524332));
+        gearBtn.setBackground(CinemaUi.rounded(CinemaSettingsStyle.GLASS, dp * 14, CinemaSettingsStyle.EDGE));
         gearBtn.setOnFocusChangeListener((v, focused) -> {
-            GradientDrawable ring = CinemaUi.rounded(Color.TRANSPARENT, dp * 14, 0);
-            ring.setStroke(dp * 3, CinemaTokens.GOLD);
-            v.setForeground(focused ? ring : null);
             v.animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f)
                     .setDuration(CinemaUi.motion(host) ? CinemaTokens.FOCUS_MS : 0).start();
         });
@@ -132,10 +128,10 @@ final class CinemaAddonsSectionController {
         reorderToggleBtn.setText(active
                 ? host.getString(R.string.addon_reorder_done)
                 : host.getString(R.string.addon_reorder_action));
-        int bg = focused ? CinemaTokens.GOLD : active ? 0xff3d2f18 : 0xff25211c;
-        int border = focused || active ? CinemaTokens.GOLD : 0xff524332;
+        int bg = active ? 0xff3d2f18 : CinemaSettingsStyle.GLASS;
+        int border = focused ? 0 : active ? CinemaTokens.GOLD : CinemaSettingsStyle.EDGE;
         reorderToggleBtn.setBackground(CinemaUi.rounded(bg, CinemaUi.dp(host, 14), border));
-        reorderToggleBtn.setTextColor(focused ? 0xff141517 : active ? CinemaTokens.GOLD : Color.WHITE);
+        reorderToggleBtn.setTextColor(focused ? CinemaSettingsStyle.GLOW : active ? CinemaTokens.GOLD : Color.WHITE);
     }
 
     void attach(LinearLayout root, String selected) {
@@ -314,7 +310,6 @@ final class CinemaAddonsSectionController {
         CinemaUi.dialog(host)
                 .setTitle(item.name())
                 .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
-                .setNegativeButton(R.string.addon_back, null)
                 .show();
     }
 
@@ -350,9 +345,6 @@ final class CinemaAddonsSectionController {
                     });
             tile.setTag(item.key());
             tile.setOnFocusChangeListener((v, focused) -> {
-                var ring = CinemaUi.rounded(Color.TRANSPARENT, CinemaUi.dp(host, 16), 0);
-                ring.setStroke(CinemaUi.dp(host, 3), CinemaTokens.GOLD);
-                v.setForeground(focused ? ring : null);
                 float scale = focused ? 1.05f : 1f;
                 v.animate().scaleX(scale).scaleY(scale)
                         .setDuration(CinemaUi.motion(host) ? CinemaTokens.FOCUS_MS : 0).start();

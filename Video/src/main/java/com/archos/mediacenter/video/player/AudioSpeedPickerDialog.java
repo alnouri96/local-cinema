@@ -22,7 +22,6 @@ import android.os.Message;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.CheckBox;
 
 import androidx.appcompat.app.AlertDialog;
@@ -51,10 +50,9 @@ public class AudioSpeedPickerDialog extends AlertDialog implements OnClickListen
     private final CheckBox mSaveSettingCB;
 
     public AudioSpeedPickerDialog(Context context, OnAudioSpeedChangeListener callBack, float speed) {
-        super(context);
+        super(context, R.style.CinemaSubtitleHubTheme);
 
         getWindow().setGravity(Gravity.TOP);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 
         mCallBack = callBack;
 

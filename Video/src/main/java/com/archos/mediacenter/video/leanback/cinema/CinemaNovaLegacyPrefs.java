@@ -31,6 +31,8 @@ public final class CinemaNovaLegacyPrefs {
     public static final String KEY_LEGACY_PLAYBACK_SPEED = VideoPreferencesCommon.KEY_PLAYBACK_SPEED;
     public static final String KEY_LEGACY_SMBJ = VideoPreferencesCommon.KEY_SMBJ;
 
+    static final int CLASSIC_REQUEST = 6254;
+
     private CinemaNovaLegacyPrefs() {}
 
     public static String getUiLanguageRaw(SharedPreferences sp) {
@@ -96,7 +98,18 @@ public final class CinemaNovaLegacyPrefs {
     /** Opens legacy Nova decoder / passthrough / A-V preferences screen (isolated for Engine v2 removal). */
     public static void openLegacyAdvancedPlayerSettings(Context context) {
         if (context == null) return;
-        context.startActivity(new Intent(context, VideoSettingsActivity.class));
+        openSection(context, CinemaPlayerPreferences.PLAYBACK);
+    }
+
+    static void openSection(Context context, String section) {
+        Intent intent = new Intent(context, VideoSettingsActivity.class)
+                .putExtra(CinemaPlayerPreferences.SECTION, section)
+                .putExtra(CinemaPlayerGlass.EXTRA_PLAYER_SIDEBAR, CinemaPlayerGlass.player(context) != null);
+        if (CinemaPlayerPreferences.CLASSIC.equals(section) && context instanceof android.app.Activity activity) {
+            activity.startActivityForResult(intent, CLASSIC_REQUEST);
+        } else {
+            context.startActivity(intent);
+        }
     }
 
     /** Opens legacy custom video lists screen. */

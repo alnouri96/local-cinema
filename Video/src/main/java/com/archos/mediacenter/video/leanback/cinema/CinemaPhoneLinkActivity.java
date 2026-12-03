@@ -31,8 +31,9 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
         CinemaLinkServer.startFor(this);
         prefs = getSharedPreferences("cinema_link", 0);
         LinearLayout page = column();
-        page.setBackground(surface());
         page.setPadding(dp(this, 48), dp(this, 24), dp(this, 48), dp(this, 24));
+        FocusGlowHelper.watch(page);
+        page.setBackgroundColor(CinemaSettingsStyle.CANVAS);
         setContentView(page);
         page.addView(heading(getString(com.archos.mediacenter.video.R.string.link_title), 28));
         LinearLayout columns = new LinearLayout(this);
@@ -125,7 +126,7 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
                         + android.text.format.DateUtils.getRelativeTimeSpanString(profile.optLong("last")), 13);
                 detail.setTextColor(CinemaLinkServer.online(id) ? 0xffa9d8bb : 0xffb8b8b8);
                 profiles.addView(detail);
-                var forget = action(profiles, getString(com.archos.mediacenter.video.R.string.link_forget), () -> dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_forget_prompt))
+                var forget = action(profiles, getString(com.archos.mediacenter.video.R.string.link_forget), () -> settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_forget_prompt))
                         .setNegativeButton(android.R.string.cancel, null).setPositiveButton(getString(com.archos.mediacenter.video.R.string.link_forget), (d, which) -> {
                             CinemaLinkServer.forget(id);
                             render();
@@ -141,7 +142,7 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
     }
 
     private void updateText(TextView view, String value) {
-        if (!android.text.TextUtils.equals(view.getText(), value)) view.setText(value);
+        if (!android.text.TextUtils.equals(view.getText(), value)) view.setText(CinemaSettingsStyle.summary(value));
     }
 
     private void settings() {
@@ -150,7 +151,7 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
         setting(options, getString(com.archos.mediacenter.video.R.string.link_auto_connect), "auto_connect");
         setting(options, getString(com.archos.mediacenter.video.R.string.link_select_single), "select_single");
         action(options, "WebSocket Port · " + prefs.getInt("port", 8765), this::editPort);
-        action(options, getString(com.archos.mediacenter.video.R.string.link_clear_profiles), () -> dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_clear_prompt))
+        action(options, getString(com.archos.mediacenter.video.R.string.link_clear_profiles), () -> settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_clear_prompt))
                 .setNegativeButton(android.R.string.cancel, null).setPositiveButton(com.archos.mediacenter.video.R.string.cinema_link_clear, (d, which) -> {
                     for (String key : prefs.getAll().keySet()) {
                         if (key.startsWith("phone:")) CinemaLinkServer.forget(key.substring(6));
@@ -158,7 +159,7 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
                     CinemaLinkServer.refresh();
                     render();
                 }).show());
-        dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_settings)).setView(options)
+        settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_settings)).setView(options)
                 .setPositiveButton(com.archos.mediacenter.video.R.string.cinema_link_done, null).show();
     }
 
@@ -168,7 +169,7 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
         input.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LTR);
         input.setTextDirection(android.view.View.TEXT_DIRECTION_LTR);
         input.setText(String.valueOf(prefs.getInt("port", 8765)));
-        var editor = dialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_port)).setView(input)
+        var editor = settingsDialog(this).setTitle(getString(com.archos.mediacenter.video.R.string.link_port)).setView(input)
                 .setNegativeButton(android.R.string.cancel, null).setPositiveButton(com.archos.mediacenter.video.R.string.cinema_link_save, null).show();
         editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int port;
@@ -186,16 +187,19 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
     }
 
     private void setting(LinearLayout parent, String title, String key) {
-        var option = new android.widget.CheckBox(this);
-        option.setText(title);
-        option.setChecked(prefs.getBoolean(key, true));
-        option.setOnCheckedChangeListener((v, enabled) -> prefs.edit().putBoolean(key, enabled).apply());
-        parent.addView(option);
+        int icon = "auto_connect".equals(key) ? com.archos.mediacenter.video.R.drawable.ic_ui_wifi
+                : com.archos.mediacenter.video.R.drawable.ic_ui_smartphone;
+        LinearLayout row = TvSettingsRow.add(this, parent, icon, title, null, prefs.getBoolean(key, true), null, () -> {});
+        row.setOnClickListener(v -> {
+            boolean enabled = !prefs.getBoolean(key, true);
+            prefs.edit().putBoolean(key, enabled).apply();
+            TvSettingsRow.toggle(row).setChecked(enabled);
+        });
     }
 
     private LinearLayout panel(LinearLayout parent) {
         LinearLayout panel = column();
-        panel.setBackground(rounded(0xff1c1c1e, dp(this, 16), 0));
+        panel.setBackground(rounded(CinemaSettingsStyle.CARD, dp(this, 16), CinemaSettingsStyle.EDGE));
         panel.setPadding(dp(this, 16), dp(this, 16), dp(this, 16), dp(this, 12));
         var layout = new LinearLayout.LayoutParams(0, -1, 1);
         layout.setMargins(dp(this, 6), dp(this, 12), dp(this, 6), dp(this, 12));
@@ -220,7 +224,8 @@ public final class CinemaPhoneLinkActivity extends LeanbackActivity {
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setMinHeight(dp(this, 48));
         view.setPadding(dp(this, 12), 0, dp(this, 12), 0);
-        focusable(view);
+        view.setFocusable(true);
+        view.setBackground(TvSettingsRow.focusBackground(this));
         view.setOnClickListener(v -> run.run());
         parent.addView(view, new LinearLayout.LayoutParams(-1, -2));
         return view;

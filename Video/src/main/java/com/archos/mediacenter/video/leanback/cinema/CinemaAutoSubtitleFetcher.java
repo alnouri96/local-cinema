@@ -86,7 +86,7 @@ public final class CinemaAutoSubtitleFetcher {
                 : targetVideoUri == null ? "" : targetVideoUri.getLastPathSegment();
         var params = new UnifiedSubtitleEngine.VideoParams(leaf, Math.max(0L, videoSize),
                 videoHash == null ? "" : videoHash, addonItemId == null ? "" : addonItemId);
-        runFetch(activity, targetVideoUri, UnifiedSubtitleConfig.primaryLanguage(activity), false, true, () -> true,
+        runFetch(activity, targetVideoUri, UnifiedSubtitleConfig.primaryLanguage(activity), true, () -> true,
                 () -> UnifiedSubtitleEngine.resolveQuery(activity.getApplicationContext(),
                         rawTitle, englishTitleHint, alternateDbTitle, knownImdb, knownTmdbId,
                         knownYear, isSeries, season, episode, authoritativePosterTitle),
@@ -106,10 +106,10 @@ public final class CinemaAutoSubtitleFetcher {
         BooleanSupplier active = () -> current.getAsBoolean() && (explicit
                 || canFetchAutomatically(activity, video, language));
         if (!active.getAsBoolean()) return;
-        if (!startup) {
+        if (explicit) {
             Toast.makeText(activity, R.string.cinema_sub_auto_fetching_now, Toast.LENGTH_SHORT).show();
         }
-        runFetch(activity, video, language, startup, explicit, active, () -> {
+        runFetch(activity, video, language, explicit, active, () -> {
             var app = activity.getApplicationContext();
             var intent = activity.getIntent();
             var indexed = SubtitleSources.indexedVideo(app, videoId);
@@ -143,13 +143,13 @@ public final class CinemaAutoSubtitleFetcher {
                 && !CinemaTrackChoices.hasManualPrimary(activity, video);
     }
 
-    private static void runFetch(Activity activity, Uri video, String language, boolean startup,
-                                 boolean manualBinding, BooleanSupplier current,
+    private static void runFetch(Activity activity, Uri video, String language, boolean manualBinding, BooleanSupplier current,
                                  Supplier<UnifiedSubtitleEngine.ResolvedQuery> query,
                                  UnifiedSubtitleEngine.VideoParams params, Consumer<Uri> onSavedUri, Runnable onNoMatch) {
         BooleanSupplier active = () -> !activity.isFinishing() && !activity.isDestroyed() && current.getAsBoolean();
         new Thread(() -> {
             if (!active.getAsBoolean()) return;
+            SubtitleSearchProgress.change(activity, 1);
             Match found = null;
             try {
                 if (video != null && !language.isBlank()) {
@@ -157,15 +157,17 @@ public final class CinemaAutoSubtitleFetcher {
                 }
             } catch (RuntimeException unavailable) {
                 // Resolving metadata can fail before there is a runnable provider.
+            } finally {
+                SubtitleSearchProgress.change(activity, -1);
             }
             Match match = found;
             activity.runOnUiThread(() -> {
                 if (!active.getAsBoolean()) return;
                 if (match != null) {
                     if (onSavedUri != null) onSavedUri.accept(match.download().current().uri());
-                    showInstalled(activity, video, match.download(), language, match.source(), startup);
+                    if (manualBinding) showInstalled(activity, video, match.download(), match.source());
                 } else {
-                    if (!startup) Toast.makeText(activity, R.string.cinema_sub_auto_fetch_none, Toast.LENGTH_SHORT).show();
+                    if (manualBinding) Toast.makeText(activity, R.string.cinema_sub_auto_fetch_none, Toast.LENGTH_SHORT).show();
                     if (onNoMatch != null) onNoMatch.run();
                 }
             });
@@ -205,22 +207,13 @@ public final class CinemaAutoSubtitleFetcher {
         return null;
     }
 
-    static void showInstalled(Activity activity, Uri video, SubtitleStorage.Download download, String language,
-                              String source, boolean automatic) {
-        boolean ar = CinemaUi.arabic(activity);
+    static void showInstalled(Activity activity, Uri video, SubtitleStorage.Download download, String source) {
         boolean smb = SubtitleStorage.isSmb(video);
-        String languageName = UnifiedSubtitleConfig.languageDisplay(language, ar);
+        if (smb && (download.onTv() > 0 || download.cached() > 0)) return;
+        boolean ar = CinemaUi.arabic(activity);
         String message = download.current() == null
                 ? (ar ? "لا توجد ترجمة مطابقة للحلقة الحالية." : "No subtitle matches the current episode.")
-                : automatic
-                ? (ar ? "تم تحميل وتفعيل الترجمة " + languageName + " تلقائياً" : languageName + " subtitles downloaded and enabled automatically")
                 : (ar ? "تم تحميل وتفعيل الترجمة من " : "Subtitle applied from ") + source;
-        if (smb && download.current() != null) {
-            switch (download.current().location()) {
-                case TV_STORAGE -> message = activity.getString(R.string.cinema_sub_smb_tv_fallback);
-                case CACHE -> message = activity.getString(R.string.cinema_sub_smb_cache_fallback);
-            }
-        }
         Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
         if (download.pack()) {
             var locations = new java.util.ArrayList<String>();

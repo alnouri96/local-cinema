@@ -47,12 +47,14 @@ import static com.archos.mediacenter.video.leanback.cinema.CinemaUi.*;
 /** Full-screen Download & Preferences Center and provider management. */
 public class SubsourceSettingsActivity extends LeanbackActivity {
     private static final String EXTRA_MANAGE_PROVIDERS = "cinema_manage_subtitle_providers";
+    private static final String EXTRA_OPEN_APPEARANCE = "cinema_open_subtitle_appearance";
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout content;
     private ScrollView scrollView;
     private CinemaSubtitleHubDialog.Center center;
     private boolean openProvidersOnResume;
+    private boolean openAppearanceOnResume;
     private final CinemaSubtitleHubDialog.FontDocumentPicker subtitleFontPicker =
             new CinemaSubtitleHubDialog.FontDocumentPicker(this);
     private final Map<String, String> liveTestResults = new HashMap<>();
@@ -62,6 +64,11 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
     static void openProviderManagement(Activity activity) {
         activity.startActivity(new Intent(activity, SubsourceSettingsActivity.class)
                 .putExtra(EXTRA_MANAGE_PROVIDERS, true));
+    }
+
+    static void openAppearance(Context context) {
+        context.startActivity(new Intent(context, SubsourceSettingsActivity.class)
+                .putExtra(EXTRA_OPEN_APPEARANCE, true));
     }
 
     private final BroadcastReceiver syncReceiver = new BroadcastReceiver() {
@@ -78,6 +85,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
                 new IntentFilter(CinemaLinkServer.ACTION_API_SYNC_UPDATED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
         openProvidersOnResume = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_MANAGE_PROVIDERS, false);
+        openAppearanceOnResume = savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_OPEN_APPEARANCE, false);
     }
 
     @Override
@@ -87,6 +95,11 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         if (openProvidersOnResume) {
             openProvidersOnResume = false;
             content.post(() -> openAllSourcesDropdownDialog(0));
+        } else if (openAppearanceOnResume) {
+            openAppearanceOnResume = false;
+            content.post(() -> {
+                if (center != null && scrollView != null) center.focusAppearance(scrollView);
+            });
         }
     }
 
@@ -120,7 +133,8 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         boolean rtl = arabic(this);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xff171717);
+        scroll.setBackgroundColor(CinemaSettingsStyle.CANVAS);
+        FocusGlowHelper.watch(scroll);
         scroll.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         scroll.setClipChildren(true);
         scroll.setClipToPadding(true);
@@ -222,8 +236,8 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
 
         LinearLayout listBody = new LinearLayout(this);
         listBody.setOrientation(LinearLayout.VERTICAL);
@@ -238,15 +252,17 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         final View[] initialFocus = {null};
 
         boolean online = UnifiedSubtitleConfig.autoSubtitlesEnabled(this);
-        settingsCard(this, listBody, R.drawable.cinema_globe,
-                getString(R.string.cinema_sub_auto_online_fallback_title),
-                l(online ? "مفعّل" : "متوقف", online ? "On" : "Off"), online, null, () -> {
-                    UnifiedSubtitleConfig.setAutoSubtitlesEnabled(this, !online);
-                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
-                    dlgRef[0].dismiss();
-                    openAllSourcesDropdownDialog(-1);
-                });
-        if (focusProviderIdx < 0) initialFocus[0] = listBody.getChildAt(0);
+        LinearLayout fallback = TvSettingsRow.add(this, listBody, R.drawable.ic_ui_subtitles,
+                getString(R.string.cinema_sub_auto_online_fallback_title), null, online, null, () -> {});
+        fallback.setOnClickListener(v -> {
+            boolean on = !UnifiedSubtitleConfig.autoSubtitlesEnabled(this);
+            UnifiedSubtitleConfig.setAutoSubtitlesEnabled(this, on);
+            TvSettingsRow.toggle(fallback).setChecked(on);
+            int active = UnifiedSubtitleConfig.runnableSources(this, UnifiedSubtitleConfig.enabledSources(this)).size();
+            dlgRef[0].setTitle(getString(R.string.cinema_sub_sources_dropdown_title, active));
+            CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(this);
+        });
+        if (focusProviderIdx < 0) initialFocus[0] = fallback;
 
         for (int i = 0; i < providers.size(); i++) {
             final int idx = i;
@@ -263,9 +279,10 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
             if (testNote != null && !testNote.isBlank()) {
                 sub.append(" · ").append(testNote);
             }
-            int iconRes = info.isStremioAddon ? R.drawable.cinema_addons
-                    : (info.keyless ? R.drawable.cinema_globe : R.drawable.cinema_ic_addons);
-            LinearLayout card = settingsCard(this, listBody, iconRes, info.name, sub.toString(),
+            int iconRes = info.isStremioAddon ? R.drawable.ic_ui_puzzle
+                    : (info.name.toLowerCase(java.util.Locale.ROOT).contains("opensubtitles") ? R.drawable.ic_ui_subtitles
+                            : info.keyless ? R.drawable.ic_ui_earth : R.drawable.ic_ui_file_key);
+            LinearLayout card = TvSettingsRow.add(this, listBody, iconRes, info.name, sub.toString(),
                     enabled && hasKey, null, () -> {
                         if (dlgRef[0] != null) dlgRef[0].dismiss();
                         openProviderMenu(info, () -> openAllSourcesDropdownDialog(idx));
@@ -276,7 +293,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         }
 
         int activeCount = UnifiedSubtitleConfig.runnableSources(this, UnifiedSubtitleConfig.enabledSources(this)).size();
-        AlertDialog dlg = dialog(this)
+        AlertDialog dlg = settingsDialog(this)
                 .setTitle(getString(R.string.cinema_sub_sources_dropdown_title, activeCount))
                 .setView(scroll)
                 .setNegativeButton(l("إغلاق", "Close"), null)
@@ -327,7 +344,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
             }).show());
         }
 
-        dialog(this)
+        settingsDialog(this)
                 .setTitle(info.name)
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     if (which >= 0 && which < actions.size()) actions.get(which).run();
@@ -371,7 +388,7 @@ public class SubsourceSettingsActivity extends LeanbackActivity {
         box.addView(CinemaPhoneLink.pasteBadge(this));
         box.addView(input);
 
-        dialog(this)
+        settingsDialog(this)
                 .setTitle(info.name + " · " + l("مفتاح API", "API Key"))
                 .setView(box)
                 .setPositiveButton(l("حفظ ومزامنة", "Save & Sync"), (d, w) -> {

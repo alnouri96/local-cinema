@@ -20,7 +20,7 @@ final class CinemaAmbientLauncherDialog {
             dialog.dismiss();
             context.startActivity(new Intent(context, CinemaArtModeActivity.class));
         });
-        add(options, R.string.cinema_ambient_youtube, R.drawable.cinema_live_tv, () -> {
+        add(options, R.string.cinema_ambient_youtube, R.drawable.ic_brand_youtube, () -> {
             dialog.dismiss();
             context.startActivity(new Intent(context, CinemaAmbientYoutubeActivity.class));
         });

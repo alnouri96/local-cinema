@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.View;
 import android.widget.TextView;
+import com.archos.mediacenter.video.R;
 
 /** Shared remote-friendly visual primitives. No media or network work happens here. */
 public final class CinemaUi {
@@ -46,8 +47,7 @@ public final class CinemaUi {
     }
     public static String label(Context c, String ar, String en) { return arabic(c) ? ar : en; }
     public static GradientDrawable rounded(int color, int radius, int border) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(radius);
+        GradientDrawable d = new CinemaSettingsStyle.Surface(color, radius);
         if (border != 0) d.setStroke(2, border);
         return d;
     }
@@ -65,6 +65,15 @@ public final class CinemaUi {
         view.animate().scaleX(scale).scaleY(scale)
                 .setDuration(motion(view.getContext())?CinemaTokens.FOCUS_MS:0).start();
     }
+    static void glassButton(TextView button) {
+        focusable(button);
+        button.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{CinemaSettingsStyle.MUTED, CinemaSettingsStyle.GLOW, CinemaSettingsStyle.TITLE}));
+        button.setCompoundDrawableTintList(button.getTextColors());
+        button.setBackground(TvSettingsRow.focusBackground(button.getContext(), CinemaTokens.CONTROL_RADIUS));
+    }
+
     static TextView episodeCountBadge(Context context) {
         TextView badge=text(context,CinemaTokens.CAPTION,true);
         badge.setGravity(android.view.Gravity.CENTER);
@@ -145,28 +154,32 @@ public final class CinemaUi {
     public static android.graphics.drawable.Drawable surface(){
         return new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff292929,CinemaTokens.CANVAS});
     }
+    public static androidx.appcompat.app.AlertDialog.Builder settingsDialog(Context c) {
+        return dialog(c);
+    }
+
+    static androidx.appcompat.app.AlertDialog.Builder subtitleDialog(Context c) {
+        return dialog(c);
+    }
+
     public static androidx.appcompat.app.AlertDialog.Builder dialog(Context c){
-        return new androidx.appcompat.app.AlertDialog.Builder(c,com.archos.mediacenter.video.R.style.CinemaDialogTheme){
+        return new androidx.appcompat.app.AlertDialog.Builder(c, R.style.CinemaSubtitleHubTheme){
+            @Override public androidx.appcompat.app.AlertDialog.Builder setNegativeButton(
+                    int textId, android.content.DialogInterface.OnClickListener listener) {
+                if ((textId == R.string.addon_back || textId == R.string.cinema_back) && listener == null) return this;
+                return super.setNegativeButton(textId, listener);
+            }
+
             @Override public androidx.appcompat.app.AlertDialog create(){
                 androidx.appcompat.app.AlertDialog dialog=super.create();
+                dialog.getLifecycle().addObserver(new androidx.lifecycle.DefaultLifecycleObserver() {
+                    @Override public void onResume(androidx.lifecycle.LifecycleOwner owner) {
+                        owner.getLifecycle().removeObserver(this);
+                        CinemaSettingsStyle.highlight(dialog.findViewById(android.R.id.message));
+                        CinemaPlayerGlass.styleAlert(dialog);
+                    }
+                });
                 dialog.setOnShowListener(ignored->{
-                    View titleView = dialog.findViewById(androidx.appcompat.R.id.alertTitle);
-                    if (titleView == null) titleView = dialog.findViewById(android.R.id.title);
-                    if (titleView != null) {
-                        titleView.setPaddingRelative(
-                                dp(c, 20),
-                                Math.max(titleView.getPaddingTop(), dp(c, 8)),
-                                dp(c, 20),
-                                Math.max(titleView.getPaddingBottom(), dp(c, 10)));
-                    }
-                    View topPanel = dialog.findViewById(androidx.appcompat.R.id.topPanel);
-                    if (topPanel != null) {
-                        topPanel.setPaddingRelative(
-                                topPanel.getPaddingStart(),
-                                topPanel.getPaddingTop(),
-                                topPanel.getPaddingEnd(),
-                                Math.max(topPanel.getPaddingBottom(), dp(c, 6)));
-                    }
                     for (int panelId : new int[]{
                             androidx.appcompat.R.id.customPanel,
                             androidx.appcompat.R.id.custom,
@@ -181,32 +194,27 @@ public final class CinemaUi {
                         var button = dialog.getButton(which);
                         if (button == null || button.getVisibility() != View.VISIBLE) continue;
                         button.setAllCaps(false);
-                        button.setTextColor(0xffe5a93b);
-                        var states = new StateListDrawable();
-                        states.addState(new int[]{android.R.attr.state_focused}, rounded(0xff392b18, dp(c, 18), 0xffe5a93b));
-                        states.addState(new int[]{}, rounded(0xff24201a, dp(c, 18), 0xff54432c));
-                        button.setBackground(states);
+                        button.setTextColor(CinemaSettingsStyle.TITLE);
+                        button.setBackground(TvSettingsRow.focusBackground(c));
                     }
                     android.widget.ListView list=dialog.getListView();
                     if(list!=null){
-                        list.setClipToPadding(false);
-                        list.setClipChildren(false);
+                        list.setClipToPadding(true);
+                        list.setClipChildren(true);
                         list.setDivider(null);
                         list.setDividerHeight(dp(c, 5));
                         list.setPadding(dp(c, 18), dp(c, 12), dp(c, 18), dp(c, 12));
-                        int inset = dp(c, 2);
-                        list.setSelector(new android.graphics.drawable.InsetDrawable(
-                                rounded(CinemaTokens.FOCUS, dp(c, 12), 0), inset, inset, inset, inset));
+                        list.setSelector(rounded(CinemaSettingsStyle.RAISED, dp(c, 14), 0));
                         list.setDrawSelectorOnTop(false);
                         Runnable styleRows=()->{
-                            int position=Math.max(0,list.getSelectedItemPosition());
                             for(int n=0;n<list.getChildCount();n++){
                                 View child=list.getChildAt(n);TextView text=child instanceof TextView?(TextView)child:child.findViewById(android.R.id.text1);
+                                CinemaSettingsStyle.highlight(text);
                                 if (text instanceof android.widget.CheckedTextView checked) {
                                     checked.setCheckMarkTintList(android.content.res.ColorStateList.valueOf(
-                                            n+list.getFirstVisiblePosition()==position ? 0xff53350f : 0xffe5a93b));
+                                            CinemaSettingsStyle.GLOW));
                                 }
-                                if(text!=null)text.setTextColor(n+list.getFirstVisiblePosition()==position?CinemaTokens.ON_FOCUS:CinemaTokens.TEXT);
+                                if(text!=null)text.setTextColor(CinemaTokens.TEXT);
                             }
                         };
                         list.getViewTreeObserver().addOnGlobalLayoutListener(styleRows::run);
@@ -389,141 +397,6 @@ public final class CinemaUi {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    public static void stylePreferenceScreen(View rootView, androidx.recyclerview.widget.RecyclerView rv) {
-        if (rv == null) return;
-        Context c = rv.getContext();
-        rv.setBackgroundColor(0xFF121215);
-        rv.setPadding(dp(c, 8), dp(c, 6), dp(c, 8), dp(c, 12));
-        rv.setClipToPadding(false);
-        if (rootView != null) {
-            rootView.setBackgroundColor(0xFF121215);
-            stylePreferenceHeaderViews(rootView);
-        }
-        Runnable refreshAll = () -> {
-            for (int i = 0; i < rv.getChildCount(); i++) {
-                stylePreferenceRow(rv.getChildAt(i));
-            }
-        };
-        rv.addOnChildAttachStateChangeListener(new androidx.recyclerview.widget.RecyclerView.OnChildAttachStateChangeListener() {
-            @Override public void onChildViewAttachedToWindow(View view) {
-                stylePreferenceRow(view);
-                if (view.getTag(0x7f0b0001) == null) {
-                    view.setTag(0x7f0b0001, Boolean.TRUE);
-                    view.setOnFocusChangeListener((v, hasFocus) -> stylePreferenceRow(v));
-                }
-            }
-            @Override public void onChildViewDetachedFromWindow(View view) {}
-        });
-        rv.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> {
-            if (oldFocus != null && oldFocus.getParent() == rv) stylePreferenceRow(oldFocus);
-            if (newFocus != null && newFocus.getParent() == rv) stylePreferenceRow(newFocus);
-        });
-        if (rv.getAdapter() != null) {
-            try {
-                rv.getAdapter().registerAdapterDataObserver(new androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
-                    @Override public void onChanged() { rv.post(refreshAll); }
-                    @Override public void onItemRangeChanged(int positionStart, int itemCount) { rv.post(refreshAll); }
-                    @Override public void onItemRangeChanged(int positionStart, int itemCount, Object payload) { rv.post(refreshAll); }
-                    @Override public void onItemRangeInserted(int positionStart, int itemCount) { rv.post(refreshAll); }
-                });
-            } catch (Exception ignored) {}
-        }
-        rv.post(refreshAll);
-    }
-
-    private static void stylePreferenceHeaderViews(View v) {
-        if (v == null) return;
-        int id = v.getId();
-        if (id != View.NO_ID) {
-            try {
-                String name = v.getResources().getResourceEntryName(id);
-                if (name.contains("decor_title_container") || name.contains("lb_preference_decor_title")) {
-                    v.setBackgroundColor(0xFF1E1E24);
-                }
-                if (name.contains("decor_title") && v instanceof TextView tv) {
-                    tv.setTextColor(0xFFF4F4F6);
-                }
-            } catch (Exception ignored) {}
-        }
-        if (v instanceof android.view.ViewGroup vg) {
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                stylePreferenceHeaderViews(vg.getChildAt(i));
-            }
-        }
-    }
-
-    private static void stylePreferenceRow(View row) {
-        if (row == null) return;
-        Context c = row.getContext();
-        TextView title = row.findViewById(android.R.id.title);
-        TextView summary = row.findViewById(android.R.id.summary);
-        android.widget.CompoundButton toggle = findCompoundButton(row);
-        if (toggle != null) {
-            if (toggle instanceof android.widget.CheckBox && !(toggle.getButtonDrawable() instanceof CheckBoxDrawable)) {
-                toggle.setButtonDrawable(createCinemaCheckDrawable(c));
-                toggle.setButtonTintList(null);
-            }
-            if (toggle instanceof android.widget.Switch sw) {
-                sw.setThumbTintList(android.content.res.ColorStateList.valueOf(sw.isChecked() ? 0xFFE5A93B : 0xFFA0A0AB));
-                sw.setTrackTintList(android.content.res.ColorStateList.valueOf(sw.isChecked() ? 0x55E5A93B : 0x44686873));
-            }
-        }
-        boolean focusable = row.isFocusable();
-        boolean focused = row.hasFocus() || row.isSelected();
-        boolean checked = toggle != null && toggle.isChecked();
-        int stateKey = (focusable ? 1 : 0) | (focused ? 2 : 0) | (row.isEnabled() ? 4 : 0) | (checked ? 8 : 0);
-        if (Integer.valueOf(stateKey).equals(row.getTag(0x7f0b0002))) {
-            return;
-        }
-        row.setTag(0x7f0b0002, stateKey);
-        if (!focusable) {
-            row.setBackground(null);
-            if (title != null) {
-                title.setTextColor(0xFFE5B94C);
-                title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-            }
-            if (summary != null) {
-                summary.setTextColor(0xFFA0A0AB);
-                summary.setAlpha(1f);
-            }
-            return;
-        }
-        row.setAlpha(1f);
-        if (focused) {
-            GradientDrawable fg = rounded(0xFFE5B94C, dp(c, 8), 0);
-            row.setBackground(fg);
-            if (title != null) {
-                title.setTextColor(0xFF121215);
-                title.setAlpha(1f);
-            }
-            if (summary != null) {
-                summary.setTextColor(0xFF121215);
-                summary.setAlpha(1f);
-            }
-        } else {
-            row.setBackground(rounded(0xFF171717, dp(c, 8), 0));
-            if (title != null) {
-                title.setTextColor(0xFFF4F4F6);
-                title.setAlpha(row.isEnabled() ? 1f : 0.78f);
-            }
-            if (summary != null) {
-                summary.setTextColor(0xFFA0A0AB);
-                summary.setAlpha(row.isEnabled() ? 1f : 0.78f);
-            }
-        }
-    }
-
-    private static android.widget.CompoundButton findCompoundButton(View v) {
-        if (v instanceof android.widget.CompoundButton cb) return cb;
-        if (v instanceof android.view.ViewGroup vg) {
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                android.widget.CompoundButton found = findCompoundButton(vg.getChildAt(i));
-                if (found != null) return found;
-            }
-        }
-        return null;
-    }
-
     public static void styleNetworkCard(View cardView, View rootLayout, View imageContainer, TextView primary, TextView secondary) {
         if (cardView == null) return;
         Context c = cardView.getContext();
@@ -543,6 +416,10 @@ public final class CinemaUi {
         fg.addState(new int[]{android.R.attr.state_selected}, focusedRing);
         fg.addState(new int[]{}, idleRing);
         cardView.setForeground(fg);
+    }
+
+    public static String statusMark(boolean enabled) {
+        return enabled ? "✓" : "✕";
     }
 
     /** Shared luxury dark/gold TV settings card matching CinemaSettingsActivity styling. */
@@ -594,12 +471,8 @@ public final class CinemaUi {
         row.addView(textCol, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
 
         if (toggleState != null) {
-            TextView badgeTv = text(context, CinemaTokens.CAPTION, true);
-            boolean on = toggleState;
-            badgeTv.setText(on ? label(context, "✓ مفعّل", "✓ Enabled") : label(context, "✕ متوقف", "✕ Off"));
-            badgeTv.setTextColor(on ? 0xff9de0b8 : 0xfff29a94);
-            badgeTv.setBackground(rounded(on ? 0xff1b3326 : 0xff331e1e, dp(context, 8), 0));
-            badgeTv.setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4));
+            CinemaSwitchView badgeTv = new CinemaSwitchView(context);
+            badgeTv.snapTo(toggleState);
             android.widget.LinearLayout.LayoutParams bLp =
                     new android.widget.LinearLayout.LayoutParams(-2, -2);
             bLp.setMarginStart(dp(context, 12));

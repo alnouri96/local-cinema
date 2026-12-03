@@ -1935,6 +1935,11 @@ public class PlayerService extends Service implements Player.Listener, IndexHelp
     }
 
     @Override
+    public void onBufferingStateChanged(boolean buffering) {
+        if (mPlayerFrontend != null) mPlayerFrontend.onBufferingStateChanged(buffering);
+    }
+
+    @Override
     public void onBufferingUpdate(int percent) {
         if(mPlayerFrontend!=null) {
             mPlayerFrontend.onBufferingUpdate(percent);

@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -30,8 +29,8 @@ public final class CinemaSubtitleTimingOverlay {
     public static final long MAX_DELAY_MS = 60_000L;
     private static final int STEP_MS = 100;
     private static final int FINE_STEP_MS = 1;
-    private static final int GOLD = 0xFFE5A93B;
-    private static final int SOFT_WHITE = 0xE6FFFFFF;
+    private static final int GOLD = CinemaSettingsStyle.GOLD;
+    private static final int SOFT_WHITE = CinemaSettingsStyle.BODY;
 
     public interface Listener {
         /** Positive offsets delay subtitles. Negative offsets advance them. */
@@ -79,7 +78,8 @@ public final class CinemaSubtitleTimingOverlay {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         panel.setPadding(dp(activity, 16), dp(activity, 9), dp(activity, 16), dp(activity, 7));
-        panel.setBackground(surface(0xD9171717, 14, 0x4DE5A93B));
+        panel.setBackground(surface(activity.getColor(R.color.cinema_subtitle_glass), 14,
+                activity.getColor(R.color.cinema_subtitle_glass_edge)));
         panel.setElevation(dp(activity, 12));
         panel.setVisibility(View.GONE);
 
@@ -115,7 +115,7 @@ public final class CinemaSubtitleTimingOverlay {
         TextView closeHint = text(activity, 10, false);
         closeHint.setText(rtl ? "أعلى وأسفل للضبط بمقدار ١ مللي ثانية · رجوع للإغلاق"
                 : "Up or Down to adjust by 1 ms · Back to close");
-        closeHint.setTextColor(0xB3FFFFFF);
+        closeHint.setTextColor(CinemaSettingsStyle.SILVER);
         closeHint.setGravity(Gravity.END);
         panel.addView(closeHint, new LinearLayout.LayoutParams(-1, -2));
 
@@ -232,7 +232,7 @@ public final class CinemaSubtitleTimingOverlay {
 
     private void updateStatus() {
         status.setText(formatOffsetStatus(activity, offsetMs));
-        status.setTextColor(offsetMs == 0 ? Color.WHITE : GOLD);
+        status.setTextColor(offsetMs == 0 ? CinemaSettingsStyle.TITLE : GOLD);
     }
 
     static String formatOffsetStatus(Context context, long offsetMs) {

@@ -195,7 +195,7 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
                 .clearQuery().fragment(null).build();
     }
 
-    static boolean isSmb(Uri uri) {
+    public static boolean isSmb(Uri uri) {
         return uri != null && uri.getScheme() != null && uri.getScheme().toLowerCase(Locale.ROOT).startsWith("smb");
     }
 
@@ -351,15 +351,23 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
                     try {
                         Saved siblingSub;
                         String name = sidecarName(sibling.getName(), siblingLanguage, file.extension, "");
-                        try (InputStream bytes = new FileInputStream(staged.get(file))) {
-                            Uri uri = writeSidecar(folder, name, bytes, manual, current);
-                            siblingSub = new Saved(uri, Location.BESIDE_VIDEO);
-                        } catch (FileAlreadyExistsException existing) {
-                            continue; // Preserve the existing episode sidecar.
-                        } catch (CancellationException cancelled) {
-                            throw cancelled;
-                        } catch (Exception unavailable) {
-                            if (!isSmb(video)) throw unavailable;
+                        Uri target = null;
+                        if (SmbSubtitleAccess.canWrite(context, folder)) {
+                            try (InputStream bytes = new FileInputStream(staged.get(file))) {
+                                target = writeSidecar(folder, name, bytes, manual, current);
+                            } catch (FileAlreadyExistsException existing) {
+                                continue;
+                            } catch (CancellationException cancelled) {
+                                throw cancelled;
+                            } catch (Exception unavailable) {
+                                if (!isSmb(video)) throw unavailable;
+                                requireCurrent(current);
+                                SmbSubtitleAccess.rememberFailure(context, folder);
+                            }
+                        }
+                        if (target != null) {
+                            siblingSub = new Saved(target, Location.BESIDE_VIDEO);
+                        } else {
                             siblingSub = saveFallback(sibling.getUri(), file.utf8Bytes,
                                     siblingLanguage, file.extension, current);
                             rememberPackFallback(sibling.getUri(), siblingSub.uri(), current);
@@ -399,7 +407,7 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
 
     private Saved saveCurrent(Uri video, Uri folder, byte[] bytes, String language, String extension,
                               boolean manual, BooleanSupplier current) throws IOException {
-        if (folder != null) {
+        if (folder != null && SmbSubtitleAccess.canWrite(context, folder)) {
             String name = sidecarName(videoName(video), language, extension, "");
             try {
                 Uri target;
@@ -413,7 +421,8 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
             } catch (CancellationException cancelled) {
                 throw cancelled;
             } catch (Exception unavailable) {
-                // A refused create, write, flush or close uses an app-owned location.
+                requireCurrent(current);
+                SmbSubtitleAccess.rememberFailure(context, folder);
                 try {
                     return saveFallback(video, bytes, language, extension, current);
                 } catch (IOException storageFailure) {
@@ -435,7 +444,11 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
             } catch (IOException | SecurityException unavailable) {
                 // The volume may be unmounted or out of space.
             }
-            return writeLocalCopy(video, context.getCacheDir(), bytes, suffix, Location.CACHE, current);
+            try {
+                return writeLocalCopy(video, context.getFilesDir(), bytes, suffix, Location.TV_STORAGE, current);
+            } catch (IOException | SecurityException unavailable) {
+                return writeLocalCopy(video, context.getCacheDir(), bytes, suffix, Location.CACHE, current);
+            }
         }
         return writeLocalCopy(video, context.getFilesDir(), bytes, suffix, Location.PRIVATE_FILES, current);
     }
@@ -583,30 +596,53 @@ public final class SubtitleStorage extends SQLiteOpenHelper {
         if(!text.contains("-->")&&!text.contains("Dialogue:")&&!text.contains("[Script Info]"))throw new IOException("Invalid text subtitle");
         return text.getBytes(StandardCharsets.UTF_8);
     }
-    /** Fast local-only save & SQLite bind (zero SMB write I/O so 50+ GB high-bitrate SMB streams never stall). */
-    public Saved saveLocalFast(Uri video, Entry entry, long subtitleId, String languageCode, String sourceName,
-                               java.util.function.BooleanSupplier current) throws Exception {
-        if (!current.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-        int extDot = entry.name.lastIndexOf('.');
-        String extension = extDot >= 0 ? entry.name.substring(extDot).toLowerCase(Locale.ROOT) : ".srt";
-        String iso2 = com.meedx.providers.UnifiedSubtitleConfig.toIso2(languageCode);
-        if (iso2 == null || iso2.isBlank()) iso2 = "ar";
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(video.toString().getBytes(StandardCharsets.UTF_8));
-        StringBuilder key = new StringBuilder();
-        for (byte b : digest) key.append(String.format(Locale.US, "%02x", b));
-        File dir = new File(context.getFilesDir(), "subtitles/" + key);
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create subtitle folder");
-        File target = new File(dir, UUID.randomUUID() + "." + iso2 + extension);
-        if (!target.createNewFile()) throw new IOException("Target already exists");
-        try (FileOutputStream out = new FileOutputStream(target)) {
-            out.write(entry.bytes);
-            out.getFD().sync();
+    /** Retain a picked file using the SMB policy, and an app-owned copy for other media. */
+    public Saved savePicked(Uri video, Entry entry, String language, String source,
+                            BooleanSupplier current) throws Exception {
+        int dot = entry.name.lastIndexOf('.');
+        String extension = dot < 0 ? "srt" : entry.name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        Saved saved = saveCurrent(video, isSmb(video) ? sourceFolder(video) : null,
+                entry.bytes, language, extension, true, current);
+        requireCurrent(current);
+        CinemaSubtitleLabels.recordSavedSource(context, saved.uri(), source, language, entry.name, saved.besideVideo());
+        bind(video, saved.uri());
+        return saved;
+    }
+
+    /** Secondary downloads have their own per-film/language binding and never replace the primary track. */
+    public static Uri retainSecondary(Context c, Uri media, CinemaSubtitleCodec.DecodedSubtitle decoded,
+                                      String language, boolean manual, BooleanSupplier current) throws IOException {
+        try (SubtitleStorage storage = new SubtitleStorage(c)) {
+            Saved saved = storage.saveCurrent(media, sourceFolder(media), decoded.utf8Bytes(), language,
+                    decoded.ext(), manual, current);
+            requireCurrent(current);
+            if (!manual) {
+                secondaryBindings(c).edit().putString(preferenceKey(media) + languageCode(language),
+                        saved.uri().toString()).apply();
+            }
+            return saved.uri();
         }
-        Uri saved = Uri.fromFile(target);
-        if (!current.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-        CinemaSubtitleLabels.recordSavedSource(context, saved, sourceName, languageCode, entry.name, false);
-        bind(video, saved);
-        return new Saved(saved, Location.PRIVATE_FILES);
+    }
+
+    private static android.content.SharedPreferences secondaryBindings(Context c) {
+        return c.getSharedPreferences("cinema_smb_secondary_subtitles", Context.MODE_PRIVATE);
+    }
+
+    public static Uri secondaryBinding(Context c, Uri media, String language) {
+        if (!isSmb(media)) return null;
+        String path = secondaryBindings(c).getString(preferenceKey(media) + languageCode(language), null);
+        return path == null ? null : existingFile(Uri.parse(path));
+    }
+
+    /** Resolve a previous automatic fallback without turning it into a manual track selection. */
+    public static Uri localSmbSubtitle(Context context, Uri video, String language) {
+        if (!isSmb(video)) return null;
+        try (SubtitleStorage storage = new SubtitleStorage(context)) {
+            Uri saved = storage.lookup(video);
+            return saved != null && "file".equals(saved.getScheme()) && matchesLanguage(saved, language) ? saved : null;
+        } catch (android.database.sqlite.SQLiteException unavailable) {
+            return null;
+        }
     }
 
     public Saved save(Uri video,Entry entry,long subtitleId) throws Exception {

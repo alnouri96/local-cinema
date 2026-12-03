@@ -186,4 +186,7 @@
     <string name="cinema_playback_option_on">مفعّل</string>
     <string name="cinema_family_watch">المشاهدة العائلية</string>
     <string name="cinema_skip_ads">تخطّي الإعلانات</string>
+    <string name="cinema_decoder_expert_mode">خيارات فك الترميز والشبكة المتخصصة</string>
+    <string name="cinema_playback_section">التشغيل والصوت والترجمة</string>
+    <string name="cinema_library_section">المكتبة والبوسترات والتخزين</string>
 </resources>

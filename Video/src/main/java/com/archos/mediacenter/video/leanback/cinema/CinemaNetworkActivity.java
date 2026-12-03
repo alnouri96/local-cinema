@@ -3,7 +3,6 @@ package com.archos.mediacenter.video.leanback.cinema;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -57,12 +56,12 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
     public static final String EXTRA_BROWSE_URI = "cinema_browse_uri";
     public static final String EXTRA_BROWSE_NAME = "cinema_browse_name";
 
-    private static final int CANVAS = 0xFF171717;
-    private static final int CARD_SURFACE = 0xFF1E1E22;
-    private static final int CARD_BORDER = 0xFF2F2F36;
-    private static final int GOLD = 0xFFE5A93B;
-    private static final int GOLD_BG = 0xFF282115;
-    private static final int GOLD_BORDER = 0xFF5A4723;
+    private static final int CANVAS = CinemaSettingsStyle.GLASS;
+    private static final int CARD_SURFACE = CinemaSettingsStyle.GLASS;
+    private static final int CARD_BORDER = CinemaSettingsStyle.EDGE;
+    private static final int GOLD = CinemaSettingsStyle.GLOW;
+    private static final int GOLD_BG = 0x26F59E0B;
+    private static final int GOLD_BORDER = 0x66F59E0B;
     private static final int ON_GOLD = 0xFF171717;
     private static final int TEXT_WHITE = 0xFFFFFFFF;
     private static final int TEXT_MUTED = 0xFFB8B8C2;
@@ -115,6 +114,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         root.setBackgroundColor(CANVAS);
         root.setClipChildren(false);
         root.setClipToPadding(false);
+        FocusGlowHelper.watch(root);
         setContentView(root);
 
         buildHubPage();
@@ -178,7 +178,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
-        headerRow.setBackgroundColor(CANVAS);
         headerRow.setElevation(dp(this, 4));
         headerRow.setClipChildren(false);
         headerRow.setClipToPadding(false);
@@ -188,7 +187,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView pageTitle = text(this, CinemaTokens.PAGE_TITLE, true);
         pageTitle.setText(l("الشبكة ومصادر المكتبة", "Network & Library Sources"));
-        pageTitle.setTextColor(TEXT_WHITE);
+        pageTitle.setTextColor(GOLD);
         pageTitle.setSingleLine(true);
         pageTitle.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         titleCol.addView(pageTitle);
@@ -220,7 +219,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setBackgroundColor(CANVAS);
         toolbar.setElevation(dp(this, 4));
         toolbar.setClipChildren(false);
         toolbar.setClipToPadding(false);
@@ -320,7 +318,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         btn.setSingleLine(true);
         btn.setGravity(Gravity.CENTER);
         btn.setPaddingRelative(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
-        focusable(btn);
+        CinemaUi.glassButton(btn);
         btn.setMinimumHeight(dp(this, 44));
         btn.setId(View.generateViewId());
         btn.setOnFocusChangeListener((v, hasFocus) -> {
@@ -365,7 +363,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         TextView tv = text(this, 13, false);
         tv.setText(message);
         tv.setTextColor(TEXT_MUTED);
-        tv.setBackground(rounded(0xFF1A1A1E, dp(this, 12), CARD_BORDER));
+        tv.setBackground(rounded(CARD_SURFACE, dp(this, 12), CARD_BORDER));
         tv.setPaddingRelative(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 12));
         tv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         section.addView(tv, new LinearLayout.LayoutParams(-1, -2));
@@ -549,14 +547,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         card.setClickable(true);
         card.setLongClickable(true);
 
-        StateListDrawable bg = new StateListDrawable();
-        GradientDrawable focusedBg = rounded(0xFF262116, dp(this, 14), GOLD);
-        focusedBg.setStroke(dp(this, 2.5f), GOLD);
-        GradientDrawable idleBg = rounded(CARD_SURFACE, dp(this, 14), CARD_BORDER);
-        idleBg.setStroke(Math.max(1, dp(this, 1)), CARD_BORDER);
-        bg.addState(new int[]{android.R.attr.state_focused}, focusedBg);
-        bg.addState(new int[]{}, idleBg);
-        card.setBackground(bg);
+        card.setBackground(TvSettingsRow.focusBackground(this, 14));
 
         FrameLayout iconBox = new FrameLayout(this);
         iconBox.setBackground(rounded(GOLD_BG, dp(this, 10), GOLD_BORDER));
@@ -613,7 +604,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         TextView protoTv = text(this, 11.5f, true);
         protoTv.setText(entry.protocolBadge());
         protoTv.setTextColor(GOLD);
-        protoTv.setBackground(rounded(0xFF16161A, dp(this, 8), CARD_BORDER));
+        protoTv.setBackground(rounded(0x22E4E4E7, dp(this, 8), CARD_BORDER));
         protoTv.setPaddingRelative(dp(this, 9), dp(this, 4), dp(this, 9), dp(this, 4));
         var protoLp = new LinearLayout.LayoutParams(-2, -2);
         protoLp.setMarginStart(dp(this, 8));
@@ -737,7 +728,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
             browserOverlay = new LinearLayout(this);
             browserOverlay.setOrientation(LinearLayout.VERTICAL);
             browserOverlay.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-            browserOverlay.setBackgroundColor(CANVAS);
             browserOverlay.setClickable(true);
             browserOverlay.setClipChildren(true);
             browserOverlay.setClipToPadding(true);
@@ -747,7 +737,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
             LinearLayout bar = new LinearLayout(this);
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setBackgroundColor(CANVAS);
             bar.setElevation(dp(this, 4));
             bar.setClipChildren(false);
             bar.setClipToPadding(false);
@@ -783,7 +772,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
 
             browserStatusTv = text(this, 13, false);
             browserStatusTv.setTextColor(TEXT_MUTED);
-            browserStatusTv.setBackgroundColor(CANVAS);
             browserStatusTv.setPaddingRelative(dp(this, 8), dp(this, 4), dp(this, 8), dp(this, 6));
             browserOverlay.addView(browserStatusTv, new LinearLayout.LayoutParams(-1, -2));
 
@@ -939,14 +927,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         row.setClickable(true);
         row.setLongClickable(item.directory());
 
-        StateListDrawable bg = new StateListDrawable();
-        GradientDrawable focusedBg = rounded(GOLD, dp(this, 12), 0xFFFFE394);
-        focusedBg.setStroke(dp(this, 2), 0xFFFFE394);
-        GradientDrawable idleBg = rounded(CARD_SURFACE, dp(this, 12), CARD_BORDER);
-        idleBg.setStroke(Math.max(1, dp(this, 1)), CARD_BORDER);
-        bg.addState(new int[]{android.R.attr.state_focused}, focusedBg);
-        bg.addState(new int[]{}, idleBg);
-        row.setBackground(bg);
+        row.setBackground(TvSettingsRow.focusBackground(this, 12));
 
         ImageView icon = new ImageView(this);
         int iconRes = item.directory() ? R.drawable.cinema_folder
@@ -984,9 +965,9 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         row.addView(metaTv, metaLp);
 
         row.setOnFocusChangeListener((v, hasFocus) -> {
-            nameTv.setTextColor(hasFocus ? ON_GOLD : TEXT_WHITE);
-            metaTv.setTextColor(hasFocus ? 0xFF2D230E : TEXT_MUTED);
-            if (icon.getDrawable() != null) icon.getDrawable().setTint(hasFocus ? ON_GOLD : GOLD);
+            nameTv.setTextColor(hasFocus ? GOLD : TEXT_WHITE);
+            metaTv.setTextColor(hasFocus ? CinemaSettingsStyle.BRIGHT_SILVER : TEXT_MUTED);
+            if (icon.getDrawable() != null) icon.getDrawable().setTint(hasFocus ? CinemaSettingsStyle.GLINT : GOLD);
             v.animate().scaleX(hasFocus ? 1.01f : 1f).scaleY(hasFocus ? 1.018f : 1f)
                     .setDuration(motion(this) ? 95 : 0).start();
         });
@@ -1109,7 +1090,7 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         TextView protoBtn = text(this, 14, true);
         protoBtn.setText(l("البروتوكول: ", "Protocol: ") + protoLabels[selectedProtoPos[0]]);
         protoBtn.setPaddingRelative(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
-        focusable(protoBtn);
+        CinemaUi.glassButton(protoBtn);
         protoBtn.setOnClickListener(v -> CinemaUi.dialog(this)
                 .setTitle(l("اختر بروتوكول الشبكة", "Select Network Protocol"))
                 .setSingleChoiceItems(protoLabels, selectedProtoPos[0], (pd, which) -> {
@@ -1209,8 +1190,8 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
         et.setText(initialValue == null ? "" : initialValue);
         et.setSelection(et.length());
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, rounded(0xFF242119, dp(this, 10), GOLD));
-        bg.addState(new int[]{}, rounded(0xFF141418, dp(this, 10), CARD_BORDER));
+        bg.addState(new int[]{android.R.attr.state_focused}, rounded(CARD_SURFACE, dp(this, 10), 0));
+        bg.addState(new int[]{}, rounded(CARD_SURFACE, dp(this, 10), CARD_BORDER));
         et.setBackground(bg);
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(this, 8);
@@ -1237,7 +1218,6 @@ public final class CinemaNetworkActivity extends LeanbackActivity implements Cin
                         controller.rescanAll();
                     }
                 })
-                .setNegativeButton(R.string.addon_back, null)
                 .show();
     }
 
