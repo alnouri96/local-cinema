@@ -121,4 +121,16 @@
     <string name="cinema_backup_sign_out_description">قطع اتصال الحساب السحابي</string>
     <string name="cinema_backup_sign_out_confirm">هل تريد تسجيل الخروج من Google؟ ستبقى نسخك الاحتياطية محفوظة في Google Drive.</string>
     <string name="cinema_backup_connected">حساب Google متصل</string>
+    <string name="cinema_phone_sub_font_size">حجم الخط</string>
+    <string name="cinema_phone_sub_vertical_position">الإزاحة الرأسية</string>
+    <string name="cinema_phone_sub_bottom_edge">الحافة السفلية (الافتراضي)</string>
+    <string name="cinema_phone_sub_font_family">خط الترجمة</string>
+    <string name="cinema_phone_sub_text_color_opacity">لون النص والشفافية</string>
+    <string name="cinema_phone_sub_bg_color_opacity">لون الخلفية والشفافية</string>
+    <string name="cinema_phone_sub_outline_style">الإطار الخارجي</string>
+    <string name="cinema_phone_sub_bold_text">خط عريض</string>
+    <string name="cinema_phone_sub_remove_sdh">إزالة ترجمات SDH</string>
+    <string name="cinema_phone_sub_hdr_dimmer">تخفيف سطوع الترجمة في HDR / Dolby Vision</string>
+    <string name="cinema_phone_sub_presets">أنماط المظهر الجاهزة</string>
+    <string name="cinema_phone_sub_reset_default">استعادة الإعدادات الافتراضية</string>
 </resources>

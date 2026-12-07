@@ -28,10 +28,11 @@ final class CinemaRemoteSeek {
         lastEvent = now;
         lastDirection = direction;
         int delta = direction * (15000 << level);
-        target = (int) Math.max(0, Math.min(duration, (long) targetOr(position) + delta));
+        int previous = targetOr(position);
+        target = (int) Math.max(0, Math.min(duration, (long) previous + delta));
         handler.removeCallbacks(commit);
         handler.postDelayed(commit, 250);
-        return delta;
+        return target - previous;
     }
 
     static int digit(int key) {

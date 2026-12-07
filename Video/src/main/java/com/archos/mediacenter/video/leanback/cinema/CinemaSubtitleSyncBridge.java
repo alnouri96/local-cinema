@@ -21,47 +21,64 @@ public final class CinemaSubtitleSyncBridge {
     private static final String SECONDARY_SOURCE = "cinema_secondary_subtitle_source";
     private static final LruCache<String, Typeface> SUBTITLE_TYPEFACES = new LruCache<>(16);
 
+    static void setSubtitleFont(Context context, UnifiedSubtitleConfig.SubtitleFont font) {
+        UnifiedSubtitleConfig.setSubtitleFont(context, font);
+        onTvSubtitleConfigChanged(context);
+    }
+
     static void setSubtitleFont(Context context, boolean secondary, UnifiedSubtitleConfig.SubtitleFont font) {
         UnifiedSubtitleConfig.setSubtitleFont(context, secondary, font);
         onTvSubtitleConfigChanged(context);
     }
 
-    static void resetPrimaryAppearanceDefaults(Context context) {
-        UnifiedSubtitleConfig.resetPrimaryAppearanceDefaults(context);
+    static void resetAppearanceDefaults(Context context) {
+        UnifiedSubtitleConfig.resetAppearanceDefaults(context);
         onTvSubtitleConfigChanged(context);
+    }
+
+    static void resetPrimaryAppearanceDefaults(Context context) {
+        resetAppearanceDefaults(context);
     }
 
     static void resetSecondaryAppearanceDefaults(Context context) {
-        UnifiedSubtitleConfig.resetSecondaryAppearanceDefaults(context);
-        onTvSubtitleConfigChanged(context);
+        resetAppearanceDefaults(context);
     }
 
     public static Typeface subtitleTypeface(Context context, boolean secondary) {
+        return subtitleTypeface(context, secondary, UnifiedSubtitleConfig.boldText(context));
+    }
+
+    public static Typeface subtitleTypeface(Context context, boolean secondary, boolean bold) {
         Typeface preview = CinemaSubtitleHubDialog.previewTypeface(context, secondary);
-        if (preview != null) return preview;
-        return subtitleTypeface(context, UnifiedSubtitleConfig.subtitleFont(context, secondary));
+        if (preview != null) return bold ? Typeface.create(preview, Typeface.BOLD) : preview;
+        return subtitleTypeface(context, UnifiedSubtitleConfig.subtitleFont(context, secondary), bold);
     }
 
     static Typeface subtitleTypeface(Context context, UnifiedSubtitleConfig.SubtitleFont font) {
+        return subtitleTypeface(context, font, UnifiedSubtitleConfig.boldText(context));
+    }
+
+    static Typeface subtitleTypeface(Context context, UnifiedSubtitleConfig.SubtitleFont font, boolean bold) {
         String id = font.id();
-        if (UnifiedSubtitleConfig.SYSTEM_SUBTITLE_FONT.equals(id)) return Typeface.DEFAULT_BOLD;
+        Typeface fallback = bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+        if (UnifiedSubtitleConfig.SYSTEM_SUBTITLE_FONT.equals(id)) return fallback;
         Typeface cached = SUBTITLE_TYPEFACES.get(id);
-        if (cached != null) return cached;
+        if (cached != null) return bold ? Typeface.create(cached, Typeface.BOLD) : cached;
         try {
             Typeface resolved;
             if (id.matches("custom:[a-f0-9]{64}\\.(ttf|otf)")) {
                 var file = new java.io.File(customFontDirectory(context), id.substring("custom:".length()));
-                if (!file.isFile()) return Typeface.DEFAULT_BOLD;
+                if (!file.isFile()) return fallback;
                 resolved = Typeface.createFromFile(file);
             } else if (id.matches("[a-z_]+\\.ttf")) {
                 resolved = Typeface.createFromAsset(context.getAssets(), "fonts/" + id);
             } else {
-                return Typeface.DEFAULT_BOLD;
+                return fallback;
             }
             SUBTITLE_TYPEFACES.put(id, resolved);
-            return resolved;
+            return bold ? Typeface.create(resolved, Typeface.BOLD) : resolved;
         } catch (RuntimeException unavailable) {
-            return Typeface.DEFAULT_BOLD;
+            return fallback;
         }
     }
 

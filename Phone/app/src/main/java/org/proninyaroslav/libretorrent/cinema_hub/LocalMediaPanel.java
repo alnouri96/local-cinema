@@ -18,10 +18,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.BiConsumer;
 import org.proninyaroslav.libretorrent.R;
 
 final class LocalMediaPanel {
+    interface Cast {
+        void send(Uri uri, String type, boolean isLive);
+    }
+
     static final int PERMISSION_REQUEST = 463;
     private static final String[] TYPES = {"video", "audio", "image"};
     private static final String[] PERMISSIONS = {"android.permission.READ_MEDIA_VIDEO",
@@ -31,7 +34,7 @@ final class LocalMediaPanel {
     private final TextView disabledMessage;
     private final List<CollectionState> collections;
     private final ExecutorService mediaQueries = Executors.newFixedThreadPool(2);
-    private final BiConsumer<Uri, String> cast;
+    private final Cast cast;
     private final androidx.activity.result.ActivityResultLauncher<String[]> picker;
     private static final int GOLD = 0xffe5a93b;
     private static final int FILES = 3;
@@ -66,7 +69,7 @@ final class LocalMediaPanel {
 
     record Item(Uri uri, String title, String folder, long duration, long size, String artist, String filename, long dateAdded) {}
 
-    LocalMediaPanel(TvHubActivity activity, LinearLayout root, MaterialSwitch toggle, BiConsumer<Uri, String> cast) {
+    LocalMediaPanel(TvHubActivity activity, LinearLayout root, MaterialSwitch toggle, Cast cast) {
         this.activity = activity;
         this.cast = cast;
         var settings = activity.getSharedPreferences("cinema_local_media", 0);
@@ -80,7 +83,7 @@ final class LocalMediaPanel {
                     String mime = activity.getContentResolver().getType(uri);
                     if (mime != null && mime.contains("/")) {
                         String type = mime.substring(0, mime.indexOf('/'));
-                        if (List.of(TYPES).contains(type)) cast.accept(uri, type);
+                        if (List.of(TYPES).contains(type)) cast.send(uri, type, false);
                     }
                 });
         var controls = new LinearLayout(activity);
@@ -539,7 +542,7 @@ final class LocalMediaPanel {
     private void open(List<Item> items, int index, int selected) {
         if (selected == 1) activity.openAudio(items, index);
         else if (selected == 2) activity.openPhotos(items.stream().map(Item::uri).toList(), index);
-        else cast.accept(items.get(index).uri(), TYPES[selected]);
+        else cast.send(items.get(index).uri(), TYPES[selected], false);
     }
     private static final class ThumbnailLoader {
         private static final java.util.concurrent.Executor EXECUTOR = java.util.concurrent.Executors.newFixedThreadPool(2);

@@ -44,14 +44,16 @@ public enum CinemaHudTimeout {
         return value + label(c, " ث", " s");
     }
 
-    void addRow(Context c, LinearLayout rows, Consumer<CinemaHudTimeout> changed) {
+    void addRow(Context c, LinearLayout rows, boolean media3, Consumer<CinemaHudTimeout> changed) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setFocusable(true);
         card.setBackground(TvSettingsRow.focusBackground(c));
         int pad = dp(c, 12);
         card.setPadding(pad, pad, pad, pad);
-        String title = label(c, ar, en);
+        String title = media3 ? c.getString(this == MAIN
+                ? com.archos.mediacenter.video.R.string.cinema_controls_timeout
+                : com.archos.mediacenter.video.R.string.cinema_pause_hud_timeout) : label(c, ar, en);
         TextView heading = text(c, 16, true);
         heading.setText(title);
         card.addView(heading);

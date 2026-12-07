@@ -32,6 +32,11 @@ public final class CinemaPlayerGlass {
         return null;
     }
 
+    static boolean hasOpenWindows(Activity player) {
+        var stack = (WindowStack) player.getWindow().getDecorView().getTag(R.id.cinema_player_glass_windows);
+        return stack != null && !stack.windows.isEmpty();
+    }
+
     // A nested picker keeps its parent's focus and scroll position, while only the top window paints.
     static void track(Activity player, Window window) {
         View host = player.getWindow().getDecorView();
@@ -45,12 +50,14 @@ public final class CinemaPlayerGlass {
                 if (previous != null) setVisible(previous, false);
                 stack.windows.addLast(window);
                 setVisible(window, true);
+                if (player instanceof CinemaHlsActivity media3) media3.playerDialogsChanged();
             }
 
             @Override public void onViewDetachedFromWindow(View view) {
                 boolean wasTop = stack.windows.peekLast() == window;
                 stack.windows.remove(window);
                 if (wasTop && !stack.windows.isEmpty()) setVisible(stack.windows.getLast(), true);
+                if (player instanceof CinemaHlsActivity media3) media3.playerDialogsChanged();
             }
         };
         decor.addOnAttachStateChangeListener(listener);

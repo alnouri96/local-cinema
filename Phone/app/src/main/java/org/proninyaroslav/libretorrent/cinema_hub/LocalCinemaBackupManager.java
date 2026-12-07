@@ -824,7 +824,7 @@ public final class LocalCinemaBackupManager {
             if (tvSource.has(LiveChannelFavorites.FIELD)) {
                 tvSettings.put(LiveChannelFavorites.FIELD, tvSource.optJSONObject(LiveChannelFavorites.FIELD));
             }
-            tvSettings.put("subtitle_config", tvSubCfg != null ? tvSubCfg : unifiedSubCfg);
+            tvSettings.put("subtitle_config", unifiedSubCfg);
             if (tvSource.has("watch_records")) tvSettings.put("watch_records", tvSource.optJSONArray("watch_records"));
             root.put("tv_settings", tvSettings);
             root.put("tv", tvSettings); // backward-compatible alias
@@ -908,10 +908,11 @@ public final class LocalCinemaBackupManager {
                         app, liveTvPrefs.optJSONArray(LiveTvPreferences.FAVORITE_COUNTRIES_FIELD));
             }
 
-            // 2c. Restore Central Unified Subtitle Config on Phone
-            restoredSubCfg = root.optJSONObject("subtitle_config");
-            if (restoredSubCfg == null && phone != null) restoredSubCfg = phone.optJSONObject("subtitle_config");
-            if (restoredSubCfg == null && tv != null) restoredSubCfg = tv.optJSONObject("subtitle_config");
+            // 2c. Restore Central Unified Subtitle Config on Phone (pick newest across root, phone_settings & tv_settings)
+            restoredSubCfg = pickNewestSubtitleConfig(
+                    root.optJSONObject("subtitle_config"),
+                    phone != null ? phone.optJSONObject("subtitle_config") : null,
+                    tv != null ? tv.optJSONObject("subtitle_config") : null);
             if (restoredSubCfg != null) {
                 UnifiedSubtitleConfig.importSyncJson(app, restoredSubCfg, true);
                 app.getSharedPreferences("cinema_subtitles", Context.MODE_PRIVATE).edit()
@@ -1010,9 +1011,11 @@ public final class LocalCinemaBackupManager {
         if (tv != null && tv.optJSONObject("smb_shares") != null) {
             tvRestoreCmd.put("smb_shares", tv.optJSONObject("smb_shares"));
         }
-        JSONObject tvSubtitleConfig = tv == null ? null : tv.optJSONObject("subtitle_config");
-        if (tvSubtitleConfig != null || restoredSubCfg != null) {
-            tvRestoreCmd.put("subtitle_config", tvSubtitleConfig != null ? tvSubtitleConfig : restoredSubCfg);
+        JSONObject tvSubtitleConfig = pickNewestSubtitleConfig(
+                restoredSubCfg,
+                tv == null ? null : tv.optJSONObject("subtitle_config"));
+        if (tvSubtitleConfig != null) {
+            tvRestoreCmd.put("subtitle_config", tvSubtitleConfig);
         }
         // TV is authoritative for Continue Watching & Trakt sync — never push watch_records from Phone onto TV.
         if (tv != null && loadCachedTvBackup(app) == null) {
@@ -1187,7 +1190,10 @@ public final class LocalCinemaBackupManager {
                             || (phone.optJSONObject("default_prefs") != null && phone.optJSONObject("default_prefs").length() > 1)
             );
             boolean hasTvPrefs = tv != null && tv.optJSONObject("tv_prefs") != null && tv.optJSONObject("tv_prefs").length() > 0;
-            JSONObject subCfgInspect = root.optJSONObject("subtitle_config");
+            JSONObject subCfgInspect = pickNewestSubtitleConfig(
+                    root.optJSONObject("subtitle_config"),
+                    phone != null ? phone.optJSONObject("subtitle_config") : null,
+                    tv != null ? tv.optJSONObject("subtitle_config") : null);
             boolean hasSubCfg = subCfgInspect != null && subCfgInspect.optLong("updated_at", 0L) > 0L;
             boolean valid = sitesCount > 0 || watchCount > 0 || addonCount > 0 || keyCount > 0 || hasCustomPrefs || hasTvPrefs || hasSubCfg;
             long createdAt = root.optLong("created_at", 0L);
@@ -1643,6 +1649,22 @@ public final class LocalCinemaBackupManager {
         } catch (Exception ignored) {
             return "";
         }
+    }
+
+    private static JSONObject pickNewestSubtitleConfig(JSONObject... candidates) {
+        JSONObject best = null;
+        long bestAt = -1L;
+        if (candidates != null) {
+            for (JSONObject c : candidates) {
+                if (c == null) continue;
+                long at = c.optLong("updated_at", 0L);
+                if (best == null || at > bestAt) {
+                    best = c;
+                    bestAt = at;
+                }
+            }
+        }
+        return best;
     }
 
     private static String readFirstApiKey(Context context, String provider) {

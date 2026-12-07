@@ -586,6 +586,13 @@
     <string name="preferences_force_passthrough">Force audio passthrough</string>
     <string name="preferences_force_passthrough_summary">If passthrough is enabled, enforce it even if audio codec is not claimed supported by AV receiver instead of checking AV receiver capabilities</string>
     <string name="preferences_playback_speed">Enable playback speed</string>
+    <string name="cinema_clock_ends">Ends %1$s</string>
+    <string name="cinema_rotate_screen">Rotate Screen</string>
+    <string name="cinema_playback_speed">Playback Speed</string>
+    <string name="cinema_controls_timeout">Controls timeout</string>
+    <string name="cinema_pause_hud_timeout">Pause HUD timeout</string>
+    <string name="cinema_family_viewing_experimental">Family Viewing (Experimental)</string>
+    <string name="cinema_skip_ads_experimental">Skip Ads (Experimental)</string>
     <string name="preferences_playback_speed_summary">Enable possibility to change playback speed. ⚠ Experimental may result in choppy video</string>
     <string name="preferences_audio_speed_audiotrack">Use AudioTrack for playback speed</string>
     <string name="preferences_audio_speed_audiotrack_summary">Use AudioTrack instead of FFmpeg atempo filter for playback speed control. Experimental: may not work on all configurations.</string>

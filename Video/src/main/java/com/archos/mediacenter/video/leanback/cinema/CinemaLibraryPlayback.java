@@ -43,8 +43,13 @@ final class CinemaLibraryPlayback {
 
     static boolean hasNeighbor(Intent current, int delta) {
         ArrayList<String> uris = current.getStringArrayListExtra(PlayUtils.EXTRA_EPISODE_URIS);
-        int index = current.getIntExtra(PlayUtils.EXTRA_EPISODE_INDEX, -1) + delta;
-        return FORMAT.equals(current.getStringExtra("format")) && uris != null && index >= 0 && index < uris.size();
+        int index = current.getIntExtra(PlayUtils.EXTRA_EPISODE_INDEX, -1);
+        int neighbor = index + delta;
+        if (!FORMAT.equals(current.getStringExtra("format")) || uris == null || index < 0 || index >= uris.size()
+                || neighbor < 0 || neighbor >= uris.size()) return false;
+        int[] seasons = current.getIntArrayExtra(PlayUtils.EXTRA_EPISODE_SEASONS);
+        return seasons != null && index < seasons.length && neighbor < seasons.length
+                && seasons[index] == seasons[neighbor];
     }
 
     static void advance(Activity activity, int delta) {

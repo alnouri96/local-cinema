@@ -10,6 +10,9 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
+
 import com.archos.mediacenter.video.R;
 
 /** Compact D-pad action shared by both players and the playback preferences dialog. */
@@ -23,16 +26,15 @@ public final class PlayerActionButton extends LinearLayout {
 
     public PlayerActionButton(Context c, int image, String title, Runnable action) {
         super(c);
+        int dir = CinemaUi.arabic(c) ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         setFocusable(true);
         setClickable(true);
-        setPaddingRelative(dp(8), dp(5), dp(8), dp(5));
         setMinimumHeight(dp(36));
         setBackground(TvSettingsRow.focusBackground(c, 9));
         icon = new ImageView(c);
         addView(icon, new LayoutParams(dp(18), dp(18)));
-        setIcon(image);
         label = CinemaUi.text(c, 13, false);
         label.setTextColor(CinemaSettingsStyle.TITLE);
         label.setMaxLines(2);
@@ -46,7 +48,12 @@ public final class PlayerActionButton extends LinearLayout {
         LayoutParams badge = new LayoutParams(dp(15), dp(15));
         badge.setMarginStart(dp(4));
         addView(status, badge);
+        setLayoutDirection(dir);
+        setPaddingRelative(dp(8), dp(5), dp(8), dp(5));
+        icon.setLayoutDirection(dir);
+        setIcon(image);
         setText(title);
+        syncIconDirection(dir);
         setOnClickListener(v -> action.run());
     }
 
@@ -57,10 +64,51 @@ public final class PlayerActionButton extends LinearLayout {
                 : Settings.Global.getFloat(c.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0;
     }
 
+    private int localeDirection() {
+        Context context = getContext();
+        return context != null && CinemaUi.arabic(context) ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR;
+    }
+
+    private void syncIconDirection(int dir) {
+        if (icon == null) return;
+        if (icon.getLayoutDirection() != dir) icon.setLayoutDirection(dir);
+        var drawable = icon.getDrawable();
+        if (drawable != null && DrawableCompat.getLayoutDirection(drawable) != dir) {
+            DrawableCompat.setLayoutDirection(drawable, dir);
+            icon.invalidate();
+        }
+    }
+
+    public void syncLocaleDirection() {
+        int dir = localeDirection();
+        if (getLayoutDirection() != dir) setLayoutDirection(dir);
+        syncIconDirection(dir);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        syncLocaleDirection();
+    }
+
+    @Override public void onRtlPropertiesChanged(int layoutDirection) {
+        super.onRtlPropertiesChanged(layoutDirection);
+        syncIconDirection(localeDirection());
+    }
+
     public void setIcon(int image) {
-        if (iconId == image) return;
+        if (icon == null) return;
+        int dir = localeDirection();
+        if (iconId == image && icon.getDrawable() != null
+                && DrawableCompat.getLayoutDirection(icon.getDrawable()) == dir) return;
         iconId = image;
-        icon.setImageResource(image);
+        var drawable = ContextCompat.getDrawable(getContext(), image);
+        if (drawable != null) {
+            drawable = drawable.mutate();
+            DrawableCompat.setLayoutDirection(drawable, dir);
+            icon.setImageDrawable(drawable);
+        } else {
+            icon.setImageResource(image);
+        }
         icon.setColorFilter(CinemaSettingsStyle.accent(image));
     }
 

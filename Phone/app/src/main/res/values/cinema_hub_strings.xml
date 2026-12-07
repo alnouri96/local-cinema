@@ -121,4 +121,16 @@
     <string name="cinema_backup_sign_out_description">Disconnect your Google account</string>
     <string name="cinema_backup_sign_out_confirm">Sign out of Google? Your saved backups will remain in Google Drive.</string>
     <string name="cinema_backup_connected">Google account connected</string>
+    <string name="cinema_phone_sub_font_size">Font Size</string>
+    <string name="cinema_phone_sub_vertical_position">Vertical Position</string>
+    <string name="cinema_phone_sub_bottom_edge">Bottom Edge (Default)</string>
+    <string name="cinema_phone_sub_font_family">Subtitle Font</string>
+    <string name="cinema_phone_sub_text_color_opacity">Text Color &amp; Opacity</string>
+    <string name="cinema_phone_sub_bg_color_opacity">Background Color &amp; Opacity</string>
+    <string name="cinema_phone_sub_outline_style">Outline Style, Color &amp; Opacity</string>
+    <string name="cinema_phone_sub_bold_text">Bold Text</string>
+    <string name="cinema_phone_sub_remove_sdh">Remove SDH Cues</string>
+    <string name="cinema_phone_sub_hdr_dimmer">HDR / Dolby Vision Brightness Dimmer</string>
+    <string name="cinema_phone_sub_presets">Presets</string>
+    <string name="cinema_phone_sub_reset_default">Reset to Default</string>
 </resources>

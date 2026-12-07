@@ -141,48 +141,26 @@ public final class CinemaSubtitleAppearancePanel {
     public static CinemaSubtitleHubDialog.StyleCallback defaultConfigStyleCallback(Activity activity) {
         return (action, value) -> {
             if (activity == null || action == null) return;
-            int sz = UnifiedSubtitleConfig.textSize(activity);
-            int vp = UnifiedSubtitleConfig.vpos(activity);
-            int col = UnifiedSubtitleConfig.textColor(activity);
-            boolean bg = UnifiedSubtitleConfig.opaqueBg(activity);
-            int bgOp = UnifiedSubtitleConfig.bgOpacity(activity);
-            int outLvl = UnifiedSubtitleConfig.outlineLevel(activity);
-            int outCol = UnifiedSubtitleConfig.outlineColor(activity);
-            long del = UnifiedSubtitleConfig.defaultDelayMs(activity);
             switch (action) {
-                case "size" -> sz = Math.max(18, Math.min(80, sz + value));
-                case "position" -> vp = Math.max(16, Math.min(200, vp + value));
-                case "color" -> col = value;
-                case "background" -> bg = !bg;
-                case "bg_opacity" -> {
-                    bgOp = value >= 0
-                            ? UnifiedSubtitleConfig.normalizeBgOpacity(value)
-                            : UnifiedSubtitleConfig.nextBgOpacity(bgOp);
-                    bg = bgOp > 0;
+                case "delay" -> {
+                    long next = Math.max(-30000L, Math.min(30000L, UnifiedSubtitleConfig.defaultDelayMs(activity) + value));
+                    UnifiedSubtitleConfig.saveUnifiedAppearance(activity, UnifiedSubtitleConfig.appearance(activity), next);
+                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(activity);
                 }
-                case "outline" -> outLvl = value >= 0
-                        ? Math.max(0, Math.min(3, value))
-                        : UnifiedSubtitleConfig.nextOutlineLevel(outLvl);
-                case "outline_color" -> {
-                    outCol = UnifiedSubtitleConfig.normalizeOutlineColor(value);
-                    if (outLvl == 0) outLvl = 2;
+                case "delay_reset" -> {
+                    UnifiedSubtitleConfig.saveUnifiedAppearance(activity, UnifiedSubtitleConfig.appearance(activity), 0L);
+                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(activity);
                 }
-                case "delay" -> del = Math.max(-30000L, Math.min(30000L, del + value));
-                case "delay_reset" -> del = 0L;
                 case "reset" -> {
-                    sz = 36;
-                    vp = 64;
-                    col = UnifiedSubtitleConfig.DEFAULT_TEXT_COLOR;
-                    bg = false;
-                    bgOp = 70;
-                    outLvl = 0;
-                    outCol = Color.BLACK;
-                    del = 0L;
+                    UnifiedSubtitleConfig.resetAppearanceDefaults(activity);
+                    UnifiedSubtitleConfig.saveUnifiedAppearance(activity, UnifiedSubtitleConfig.appearance(activity), 0L);
+                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(activity);
                 }
-                default -> { return; }
+                default -> {
+                    UnifiedSubtitleConfig.changeAppearance(activity, false, action, value);
+                    CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(activity);
+                }
             }
-            UnifiedSubtitleConfig.saveAppearance(activity, sz, vp, col, bg, bgOp, outLvl, outCol, del);
-            CinemaSubtitleSyncBridge.onTvSubtitleConfigChanged(activity);
         };
     }
 
@@ -264,7 +242,7 @@ public final class CinemaSubtitleAppearancePanel {
 
         final int[] sizeState = {cfg.hasExplicitState && cfg.initialSize > 0
                 ? cfg.initialSize : UnifiedSubtitleConfig.textSize(a)};
-        final int[] vposState = {cfg.hasExplicitState && cfg.initialVpos > 0
+        final int[] vposState = {cfg.hasExplicitState && cfg.initialVpos >= 0
                 ? cfg.initialVpos : UnifiedSubtitleConfig.vpos(a)};
         final int[] colorState = {cfg.hasExplicitState
                 ? cfg.initialColor : UnifiedSubtitleConfig.textColor(a)};
@@ -420,7 +398,7 @@ public final class CinemaSubtitleAppearancePanel {
         }, exitTranslucentIfActive);
         TextView moveDown = addActionChip(a, row1, "↓", 0.65f, () -> {
             exitTranslucentIfActive.run();
-            vposState[0] = Math.max(16, vposState[0] - 5);
+            vposState[0] = Math.max(UnifiedSubtitleConfig.MIN_VPOS, vposState[0] - 5);
             cb.onAction("position", -5);
             if (refreshUi[0] != null) refreshUi[0].run();
         }, exitTranslucentIfActive);

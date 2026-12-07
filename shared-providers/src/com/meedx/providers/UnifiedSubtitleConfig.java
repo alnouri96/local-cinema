@@ -345,7 +345,22 @@ public final class UnifiedSubtitleConfig {
         } catch (IOException | org.json.JSONException error) {
             Log.w(PREFS, "Could not read subtitle settings backup", error);
         }
+        migrateBottomEdgeDefaultIfNeeded(prefs);
         return prefs;
+    }
+
+    private static void migrateBottomEdgeDefaultIfNeeded(SharedPreferences prefs) {
+        if (prefs.getBoolean("vpos_edge_default_v25", false)) return;
+        SharedPreferences.Editor ed = prefs.edit().putBoolean("vpos_edge_default_v25", true);
+        int curVpos = prefs.getInt("vpos", DEFAULT_VPOS);
+        if (!prefs.contains("vpos") || curVpos == 64 || curVpos <= 16) {
+            ed.putInt("vpos", DEFAULT_VPOS);
+        }
+        int secVpos = prefs.getInt("secondary_vpos", DEFAULT_VPOS);
+        if (!prefs.contains("secondary_vpos") || secVpos == 64 || secVpos <= 16) {
+            ed.putInt("secondary_vpos", prefs.contains("vpos") && curVpos > 16 && curVpos != 64 ? curVpos : DEFAULT_VPOS);
+        }
+        ed.commit();
     }
 
     private static AtomicFile backupFile(Context context) {
@@ -949,65 +964,125 @@ public final class UnifiedSubtitleConfig {
                 .putLong("updated_at", System.currentTimeMillis()));
     }
 
+    public static final int MIN_TEXT_SIZE = 18;
+    public static final int MAX_TEXT_SIZE = 80;
+    public static final int DEFAULT_TEXT_SIZE = 36;
+
+    /** Physical bottom-edge vertical position range (0 = protected bottom screen edge). */
+    public static final int MIN_VPOS = 0;
+    public static final int MAX_VPOS = 200;
+    public static final int DEFAULT_VPOS = 0;
+
     /** Subtitle text size in scaled pixels (sp), also used by the phone sync payload. */
     public static int textSize(Context context) {
-        return Math.max(18, Math.min(80, sp(context).getInt("text_size", 36)));
+        return Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, sp(context).getInt("text_size", DEFAULT_TEXT_SIZE)));
     }
 
     public static int vpos(Context context) {
-        return Math.max(16, Math.min(200, sp(context).getInt("vpos", 64)));
+        return clampVpos(sp(context).getInt("vpos", DEFAULT_VPOS));
+    }
+
+    public static int clampVpos(int vpos) {
+        return Math.max(MIN_VPOS, Math.min(MAX_VPOS, vpos));
     }
 
     public static final int PRIMARY_ACCENT = 0xFFE5A93B;
+    public static final int GOLD_SWATCH = 0xFFFBBF24;
     public static final int SECONDARY_ACCENT = 0xFF38BDF8;
     public static final int SECONDARY_BADGE_BACKGROUND = 0xFF16324F;
     public static final int SECONDARY_BORDER = 0x4D38BDF8;
-    public static final int DEFAULT_TEXT_COLOR = PRIMARY_ACCENT;
+    public static final int DEFAULT_TEXT_COLOR = GOLD_SWATCH;
+    public static final int DEFAULT_TEXT_OPACITY = 100;
+    public static final int DEFAULT_BG_COLOR = 0xFF0E0E12;
+    public static final int DEFAULT_BG_OPACITY = 70;
+    public static final int DEFAULT_OUTLINE_OPACITY = 100;
 
     public static int textColor(Context context) {
-        return sp(context).getInt("text_color", DEFAULT_TEXT_COLOR);
+        return sp(context).getInt("text_color", DEFAULT_TEXT_COLOR) | 0xFF000000;
+    }
+
+    public static int textOpacity(Context context) {
+        return normalizeOpacity(sp(context).getInt("text_opacity", 100));
     }
 
     public static final int[] TEXT_COLORS = {
-            Color.WHITE,
-            0xffffd54f, // Yellow
-            0xffe5a93b, // Gold
-            0xff4dd0e1, // Cyan
-            0xff81c784, // Green
-            0xffff9800, // Orange
-            0xffff8a80, // Coral
-            SECONDARY_ACCENT, // Sky Blue
-            0xffcfd8dc  // Silver
+            Color.WHITE, // White
+            GOLD_SWATCH, // Gold #FBBF24
+            0xFFFDE68A,  // Soft Yellow
+            0xFF4DD0E1,  // Cyan
+            0xFF34D399,  // Emerald
+            0xFFA7F3D0,  // Mint
+            0xFFF472B6,  // Pink
+            0xFFFF9800,  // Orange
+            0xFFF87171,  // Coral
+            0xFFD4D4D8   // Silver
+    };
+
+    public static final int[] BG_COLORS = {
+            0xFF0E0E12,  // Obsidian #0E0E12 (Default)
+            0xFF1F2026,  // Charcoal
+            0xFF0D1B2A,  // Midnight Navy
+            0xFF231912,  // Dark Umber
+            Color.BLACK  // Pure Black
     };
 
     public static final int[] OUTLINE_COLORS = {
             Color.BLACK, // Black (Default)
-            0xff374151,  // Dark Gray
-            0xffe5a93b,  // Gold
             Color.WHITE, // White
-            0xff1e3a8a   // Dark Blue
+            0xFF374151,  // Dark Grey
+            GOLD_SWATCH, // Gold #FBBF24
+            0xFFF87171   // Coral
     };
 
     public static boolean isSameSubtitleColor(int actual, int swatch) {
-        if (actual == swatch || (actual == 0xFFE6E6E6 && swatch == Color.WHITE)) return true;
-        if (swatch == 0xffffd54f && actual == Color.YELLOW) return true;
-        if (swatch == 0xffe5a93b && (actual == 0xffe5b94c || actual == 0xffd4af37)) return true;
-        if (swatch == 0xff4dd0e1 && (actual == Color.CYAN || actual == 0xff00e5ff)) return true;
-        if (swatch == 0xff81c784 && actual == Color.GREEN) return true;
-        if (swatch == SECONDARY_ACCENT && actual == 0xff64b5f6) return true;
+        int a = actual | 0xFF000000;
+        int s = swatch | 0xFF000000;
+        if (a == s || (a == 0xFFE6E6E6 && s == Color.WHITE)) return true;
+        if (s == GOLD_SWATCH && (a == PRIMARY_ACCENT || a == 0xFFE5B94C || a == 0xFFD4AF37)) return true;
+        if (s == 0xFFFDE68A && (a == 0xFFFFD54F || a == Color.YELLOW || a == 0xFFFFE082)) return true;
+        if (s == 0xFF4DD0E1 && (a == Color.CYAN || a == 0xFF00E5FF || a == SECONDARY_ACCENT || a == 0xFF64B5F6)) return true;
+        if (s == 0xFF34D399 && (a == 0xFF81C784 || a == Color.GREEN)) return true;
+        if (s == 0xFFFF9800 && a == 0xFFFB923C) return true;
+        if (s == 0xFFF87171 && a == 0xFFFF8A80) return true;
+        if (s == 0xFFD4D4D8 && a == 0xFFCFD8DC) return true;
         return false;
     }
 
     public static String textColorLabel(int color, boolean arabic) {
-        if (isSameSubtitleColor(color, 0xffffd54f)) return arabic ? "أصفر" : "Yellow";
-        if (isSameSubtitleColor(color, 0xffe5a93b)) return arabic ? "ذهبي" : "Gold";
-        if (isSameSubtitleColor(color, 0xff4dd0e1)) return arabic ? "سماوي" : "Cyan";
-        if (isSameSubtitleColor(color, 0xff81c784)) return arabic ? "أخضر" : "Green";
-        if (isSameSubtitleColor(color, 0xffff9800)) return arabic ? "برتقالي" : "Orange";
-        if (isSameSubtitleColor(color, 0xffff8a80)) return arabic ? "مرجاني" : "Coral";
-        if (isSameSubtitleColor(color, SECONDARY_ACCENT)) return arabic ? "أزرق" : "Sky Blue";
-        if (isSameSubtitleColor(color, 0xffcfd8dc)) return arabic ? "فضي" : "Silver";
+        if (isSameSubtitleColor(color, GOLD_SWATCH)) return arabic ? "ذهبي" : "Gold";
+        if (isSameSubtitleColor(color, 0xFFFDE68A)) return arabic ? "أصفر ناعم" : "Soft Yellow";
+        if (isSameSubtitleColor(color, 0xFF4DD0E1)) return arabic ? "سماوي" : "Cyan";
+        if (isSameSubtitleColor(color, 0xFF34D399)) return arabic ? "زمردي" : "Emerald";
+        if (isSameSubtitleColor(color, 0xFFA7F3D0)) return arabic ? "نعناعي" : "Mint";
+        if (isSameSubtitleColor(color, 0xFFF472B6)) return arabic ? "وردي" : "Pink";
+        if (isSameSubtitleColor(color, 0xFFFF9800)) return arabic ? "برتقالي" : "Orange";
+        if (isSameSubtitleColor(color, 0xFFF87171)) return arabic ? "مرجاني" : "Coral";
+        if (isSameSubtitleColor(color, 0xFFD4D4D8)) return arabic ? "فضي" : "Silver";
         return arabic ? "أبيض" : "White";
+    }
+
+    public static int bgColor(Context context) {
+        return normalizeBgColor(sp(context).getInt("bg_color", DEFAULT_BG_COLOR));
+    }
+
+    public static int normalizeBgColor(int color) {
+        int opaque = color | 0xFF000000;
+        for (int swatch : BG_COLORS) {
+            if (isSameBgColor(opaque, swatch)) return swatch;
+        }
+        return DEFAULT_BG_COLOR;
+    }
+
+    public static boolean isSameBgColor(int actual, int swatch) {
+        return (actual | 0xFF000000) == (swatch | 0xFF000000);
+    }
+
+    public static String bgColorLabel(int color, boolean arabic) {
+        if (isSameBgColor(color, 0xFF1F2026)) return arabic ? "فحمي" : "Charcoal";
+        if (isSameBgColor(color, 0xFF0D1B2A)) return arabic ? "كحلي ليلي" : "Midnight Navy";
+        if (isSameBgColor(color, 0xFF231912)) return arabic ? "بني داكن" : "Dark Umber";
+        if (isSameBgColor(color, Color.BLACK)) return arabic ? "أسود خالص" : "Pure Black";
+        return arabic ? "أوبسيديان" : "Obsidian";
     }
 
     public static boolean opaqueBg(Context context) {
@@ -1018,10 +1093,19 @@ public final class UnifiedSubtitleConfig {
         return normalizeBgOpacity(sp(context).getInt("bg_opacity", 70));
     }
 
-    /** Clamps background opacity to 0..100 in clean 10% increments (0, 10, 20, ..., 100). */
-    public static int normalizeBgOpacity(int percent) {
+    public static int effectiveBgOpacity(Context context) {
+        return opaqueBg(context) ? bgOpacity(context) : 0;
+    }
+
+    /** Clamps opacity to 0..100 in clean 10% increments (0, 10, 20, ..., 100). */
+    public static int normalizeOpacity(int percent) {
         int clamped = Math.max(0, Math.min(100, percent));
         return Math.max(0, Math.min(100, Math.round(clamped / 10f) * 10));
+    }
+
+    /** Clamps background opacity to 0..100 in clean 10% increments (0, 10, 20, ..., 100). */
+    public static int normalizeBgOpacity(int percent) {
+        return normalizeOpacity(percent);
     }
 
     public static int stepBgOpacity(int currentPercent, int deltaPercent) {
@@ -1033,16 +1117,47 @@ public final class UnifiedSubtitleConfig {
         return next > 100 ? 0 : next;
     }
 
+    public static int applyColorOpacity(int rgbColor, int opacityPercent) {
+        int clamped = normalizeOpacity(opacityPercent);
+        if (clamped <= 0) return Color.TRANSPARENT;
+        int alpha = Math.round(255f * clamped / 100f);
+        return (rgbColor & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    /** Dims bright subtitle luminance during HDR10 / HLG / Dolby Vision playback to prevent dark-scene glare. */
+    public static int applyHdrDimmer(int argbColor, boolean active) {
+        if (!active) return argbColor;
+        int alpha = Color.alpha(argbColor);
+        if (alpha == 0) return argbColor;
+        int r = Color.red(argbColor);
+        int g = Color.green(argbColor);
+        int b = Color.blue(argbColor);
+        double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+        if (lum <= 0.22) return argbColor;
+        float factor = 0.68f;
+        return Color.argb(alpha,
+                Math.max(0, Math.min(255, Math.round(r * factor))),
+                Math.max(0, Math.min(255, Math.round(g * factor))),
+                Math.max(0, Math.min(255, Math.round(b * factor))));
+    }
+
     public static int bgColorWithOpacity(boolean enabled, int opacityPercent) {
+        return bgColorWithOpacity(enabled, DEFAULT_BG_COLOR, opacityPercent);
+    }
+
+    public static int bgColorWithOpacity(boolean enabled, int bgColor, int opacityPercent) {
         if (!enabled) return Color.TRANSPARENT;
         int clamped = normalizeBgOpacity(opacityPercent);
         if (clamped <= 0) return Color.TRANSPARENT;
-        int alpha = Math.round(255f * clamped / 100f);
-        return Color.argb(alpha, 0, 0, 0);
+        return applyColorOpacity(normalizeBgColor(bgColor), clamped);
     }
 
     public static int outlineLevel(Context context) {
         return Math.max(0, Math.min(3, sp(context).getInt("outline_level", 0)));
+    }
+
+    public static int outlineOpacity(Context context) {
+        return normalizeOpacity(sp(context).getInt("outline_opacity", 100));
     }
 
     public static int nextOutlineLevel(int currentLevel) {
@@ -1062,7 +1177,7 @@ public final class UnifiedSubtitleConfig {
         return switch (Math.max(0, Math.min(3, level))) {
             case 1 -> arabic ? "رفيع" : "Thin";
             case 2 -> arabic ? "متوسط" : "Medium";
-            case 3 -> arabic ? "سميك" : "Thick";
+            case 3 -> arabic ? "عريض" : "Bold";
             default -> arabic ? "بدون إطار" : "None";
         };
     }
@@ -1082,7 +1197,9 @@ public final class UnifiedSubtitleConfig {
         int a = actual | 0xff000000;
         int s = swatch | 0xff000000;
         if (a == s) return true;
-        if (s == 0xffe5a93b && (a == 0xffe5b94c || a == 0xffd4af37)) return true;
+        if (s == GOLD_SWATCH && (a == PRIMARY_ACCENT || a == 0xffe5b94c || a == 0xffd4af37)) return true;
+        if (s == 0xFFF87171 && a == 0xFFFF8A80) return true;
+        if (s == 0xFF374151 && a == 0xFF1E3A8A) return true;
         return false;
     }
 
@@ -1096,23 +1213,55 @@ public final class UnifiedSubtitleConfig {
     }
 
     public static String outlineColorLabel(int color, boolean arabic) {
-        if (isSameOutlineColor(color, 0xff374151)) return arabic ? "رمادي داكن" : "Dark Gray";
-        if (isSameOutlineColor(color, 0xffe5a93b)) return arabic ? "ذهبي" : "Gold";
         if (isSameOutlineColor(color, Color.WHITE)) return arabic ? "أبيض" : "White";
-        if (isSameOutlineColor(color, 0xff1e3a8a)) return arabic ? "أزرق داكن" : "Dark Blue";
+        if (isSameOutlineColor(color, 0xff374151)) return arabic ? "رمادي داكن" : "Dark Grey";
+        if (isSameOutlineColor(color, GOLD_SWATCH)) return arabic ? "ذهبي" : "Gold";
+        if (isSameOutlineColor(color, 0xfff87171)) return arabic ? "مرجاني" : "Coral";
         return arabic ? "أسود" : "Black";
+    }
+
+    public static boolean boldText(Context context) {
+        return sp(context).getBoolean("bold_text", false);
+    }
+
+    public static void setBoldText(Context context, boolean enabled) {
+        persist(context, sp(context).edit()
+                .putBoolean("bold_text", enabled)
+                .putLong("updated_at", System.currentTimeMillis()));
+    }
+
+    public static boolean removeSdh(Context context) {
+        return sp(context).getBoolean("remove_sdh", false);
+    }
+
+    public static void setRemoveSdh(Context context, boolean enabled) {
+        persist(context, sp(context).edit()
+                .putBoolean("remove_sdh", enabled)
+                .putLong("updated_at", System.currentTimeMillis()));
+    }
+
+    public static boolean hdrDimmer(Context context) {
+        return sp(context).getBoolean("hdr_dimmer", false);
+    }
+
+    public static void setHdrDimmer(Context context, boolean enabled) {
+        persist(context, sp(context).edit()
+                .putBoolean("hdr_dimmer", enabled)
+                .putLong("updated_at", System.currentTimeMillis()));
     }
 
     public static String appearanceSummary(Context context, boolean arabic) {
         int sz = textSize(context);
-        String col = textColorLabel(textColor(context), arabic);
-        boolean bg = opaqueBg(context);
-        int bgOp = bgOpacity(context);
+        String col = textColorLabel(textColor(context), arabic) + " " + textOpacity(context) + "%";
+        int bgOp = effectiveBgOpacity(context);
         int outLvl = outlineLevel(context);
         String outDesc = outLvl > 0
-                ? (outlineLevelLabel(outLvl, arabic) + " · " + outlineColorLabel(outlineColor(context), arabic))
+                ? (outlineLevelLabel(outLvl, arabic) + " · " + outlineColorLabel(outlineColor(context), arabic)
+                    + " " + outlineOpacity(context) + "%")
                 : outlineLevelLabel(0, arabic);
-        String bgDesc = bg ? ((arabic ? "داكنة " : "Dark ") + bgOp + "%") : (arabic ? "شفافة" : "Transparent");
+        String bgDesc = bgOp > 0
+                ? (bgColorLabel(bgColor(context), arabic) + " " + bgOp + "%")
+                : (arabic ? "شفافة 0%" : "Transparent 0%");
         return (arabic ? "اللون: " : "Color: ") + col
                 + " · " + (arabic ? "الحجم: " : "Size: ") + sz
                 + " · " + (arabic ? "الخلفية: " : "BG: ") + bgDesc
@@ -1134,86 +1283,174 @@ public final class UnifiedSubtitleConfig {
 
     public static synchronized void saveAppearance(Context context, int size, int vpos, int color, boolean opaqueBg,
                                       int bgOpacityPercent, int outlineLevel, int outlineColor, long delayMs) {
-        persist(context, sp(context).edit()
-                .putInt("text_size", Math.max(18, Math.min(80, size)))
-                .putInt("vpos", Math.max(16, Math.min(200, vpos)))
-                .putInt("text_color", color)
-                .putBoolean("opaque_bg", opaqueBg)
-                .putInt("bg_opacity", normalizeBgOpacity(bgOpacityPercent))
-                .putInt("outline_level", Math.max(0, Math.min(3, outlineLevel)))
-                .putInt("outline_color", normalizeOutlineColor(outlineColor))
-                .putLong("default_delay_ms", Math.max(-30000L, Math.min(30000L, delayMs)))
-                .putLong("updated_at", System.currentTimeMillis()));
+        Appearance current = appearance(context);
+        Appearance updated = new Appearance(
+                size, vpos, color, current.textOpacity(),
+                opaqueBg, current.bgColor(), bgOpacityPercent,
+                outlineLevel, outlineColor, current.outlineOpacity(),
+                current.boldText(), current.removeSdh(), current.hdrDimmer());
+        saveUnifiedAppearance(context, updated, delayMs);
     }
 
-    public record Appearance(int size, int vpos, int color, boolean opaqueBg,
-                             int bgOpacity, int outline, int outlineColor) {
+    public static synchronized void saveUnifiedAppearance(Context context, Appearance style, long delayMs) {
+        SharedPreferences.Editor ed = sp(context).edit();
+        writeUnifiedAppearance(ed, style)
+                .putLong("default_delay_ms", Math.max(-30000L, Math.min(30000L, delayMs)))
+                .putLong("updated_at", System.currentTimeMillis());
+        persist(context, ed);
+    }
+
+    public record Appearance(int size, int vpos, int color, int textOpacity,
+                             boolean opaqueBg, int bgColor, int bgOpacity,
+                             int outline, int outlineColor, int outlineOpacity,
+                             boolean boldText, boolean removeSdh, boolean hdrDimmer) {
+        public Appearance(int size, int vpos, int color, boolean opaqueBg,
+                          int bgOpacity, int outline, int outlineColor) {
+            this(size, vpos, color, 100, opaqueBg, DEFAULT_BG_COLOR, bgOpacity,
+                    outline, outlineColor, 100, false, false, false);
+        }
+
         public Appearance {
-            size = Math.max(18, Math.min(80, size));
-            vpos = Math.max(16, Math.min(200, vpos));
+            size = Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, size));
+            vpos = clampVpos(vpos);
+            color = color | 0xFF000000;
+            textOpacity = normalizeOpacity(textOpacity);
+            bgColor = normalizeBgColor(bgColor);
             bgOpacity = normalizeBgOpacity(bgOpacity);
             outline = Math.max(0, Math.min(3, outline));
             outlineColor = normalizeOutlineColor(outlineColor);
+            outlineOpacity = normalizeOpacity(outlineOpacity);
+        }
+
+        public int effectiveBgOpacity() {
+            return opaqueBg ? bgOpacity : 0;
+        }
+
+        public JSONObject toJson() {
+            JSONObject obj = new JSONObject();
+            try {
+                obj.put("text_size", size);
+                obj.put("vpos", vpos);
+                obj.put("text_color", color);
+                obj.put("text_opacity", textOpacity);
+                obj.put("opaque_bg", opaqueBg);
+                obj.put("bg_color", bgColor);
+                obj.put("bg_opacity", bgOpacity);
+                obj.put("outline_level", outline);
+                obj.put("outline_thickness", outline);
+                obj.put("outline_color", outlineColor);
+                obj.put("outline_opacity", outlineOpacity);
+                obj.put("bold_text", boldText);
+                obj.put("remove_sdh", removeSdh);
+                obj.put("hdr_dimmer", hdrDimmer);
+            } catch (Exception ignored) {}
+            return obj;
+        }
+
+        public static Appearance fromJson(JSONObject obj, Appearance fallback) {
+            Appearance base = fallback != null ? fallback : appearancePreset(-1, false);
+            if (obj == null) return base;
+            int sz = obj.optInt("text_size", base.size());
+            int vp = obj.optInt("vpos", base.vpos());
+            int col = obj.optInt("text_color", base.color());
+            int tOp = obj.optInt("text_opacity", base.textOpacity());
+            int bCol = obj.optInt("bg_color", base.bgColor());
+            int bOp = obj.optInt("bg_opacity", base.bgOpacity());
+            boolean oBg = obj.has("opaque_bg") ? obj.optBoolean("opaque_bg", base.opaqueBg())
+                    : (obj.has("bg_opacity") ? bOp > 0 : base.opaqueBg());
+            int outLvl = obj.has("outline_level") ? obj.optInt("outline_level", base.outline())
+                    : obj.optInt("outline_thickness", base.outline());
+            int outCol = obj.optInt("outline_color", base.outlineColor());
+            int outOp = obj.optInt("outline_opacity", base.outlineOpacity());
+            boolean bold = obj.optBoolean("bold_text", base.boldText());
+            boolean sdh = obj.optBoolean("remove_sdh", base.removeSdh());
+            boolean hdr = obj.optBoolean("hdr_dimmer", base.hdrDimmer());
+            return new Appearance(sz, vp, col, tOp, oBg, bCol, bOp, outLvl, outCol, outOp, bold, sdh, hdr);
         }
     }
 
+    public static Appearance appearance(Context context) {
+        return new Appearance(
+                textSize(context), vpos(context), textColor(context), textOpacity(context),
+                opaqueBg(context), bgColor(context), bgOpacity(context),
+                outlineLevel(context), outlineColor(context), outlineOpacity(context),
+                boldText(context), removeSdh(context), hdrDimmer(context));
+    }
+
+    /** Unified appearance applies identically to both Primary and Secondary subtitle tracks. */
     public static Appearance appearance(Context context, boolean secondary) {
-        if (!secondary) {
-            return new Appearance(textSize(context), vpos(context), textColor(context), opaqueBg(context),
-                    bgOpacity(context), outlineLevel(context), outlineColor(context));
-        }
-        SharedPreferences prefs = sp(context);
-        return new Appearance(prefs.getInt("secondary_size", 34),
-                prefs.getInt("secondary_vpos", 64), prefs.getInt("secondary_color", SECONDARY_ACCENT),
-                prefs.getBoolean("secondary_opaque_bg", false),
-                prefs.getInt("secondary_bg_opacity", 70),
-                prefs.getInt("secondary_outline", 0),
-                prefs.getInt("secondary_outline_color", Color.BLACK));
+        return appearance(context);
+    }
+
+    public static synchronized void saveAppearance(Context context, Appearance style) {
+        saveUnifiedAppearance(context, style, defaultDelayMs(context));
     }
 
     public static synchronized void saveAppearance(Context context, boolean secondary, Appearance style) {
-        if (!secondary) {
-            saveAppearance(context, style.size(), style.vpos(), style.color(), style.opaqueBg(),
-                    style.bgOpacity(), style.outline(), style.outlineColor(), defaultDelayMs(context));
-            return;
-        }
-        persist(context, writeSecondaryAppearance(sp(context).edit(), style)
-                .putLong("updated_at", System.currentTimeMillis()));
+        saveUnifiedAppearance(context, style, defaultDelayMs(context));
     }
 
     public static synchronized void migrateSecondarySize(Context context, int legacySize) {
         SharedPreferences prefs = sp(context);
         if (legacySize > 0 && !prefs.contains("secondary_size")) {
-            persist(context, prefs.edit().putInt("secondary_size", Math.max(18, Math.min(80, legacySize))));
+            persist(context, prefs.edit().putInt("secondary_size", Math.max(MIN_TEXT_SIZE, Math.min(MAX_TEXT_SIZE, legacySize))));
         }
     }
 
-    private static SharedPreferences.Editor writeSecondaryAppearance(SharedPreferences.Editor edit, Appearance style) {
-        return edit.putInt("secondary_size", style.size()).putInt("secondary_vpos", style.vpos())
-                .putInt("secondary_color", style.color()).putBoolean("secondary_opaque_bg", style.opaqueBg())
-                .putInt("secondary_bg_opacity", style.bgOpacity()).putInt("secondary_outline", style.outline())
-                .putInt("secondary_outline_color", style.outlineColor());
+    private static SharedPreferences.Editor writeUnifiedAppearance(SharedPreferences.Editor edit, Appearance style) {
+        return edit
+                .putInt("text_size", style.size())
+                .putInt("vpos", style.vpos())
+                .putInt("text_color", style.color())
+                .putInt("text_opacity", style.textOpacity())
+                .putBoolean("opaque_bg", style.opaqueBg())
+                .putInt("bg_color", style.bgColor())
+                .putInt("bg_opacity", style.bgOpacity())
+                .putInt("outline_level", style.outline())
+                .putInt("outline_color", style.outlineColor())
+                .putInt("outline_opacity", style.outlineOpacity())
+                .putBoolean("bold_text", style.boldText())
+                .putBoolean("remove_sdh", style.removeSdh())
+                .putBoolean("hdr_dimmer", style.hdrDimmer())
+                // Mirror secondary keys identically so any legacy reader sees the same unified source of truth
+                .putInt("secondary_size", style.size())
+                .putInt("secondary_vpos", style.vpos())
+                .putInt("secondary_color", style.color())
+                .putInt("secondary_text_opacity", style.textOpacity())
+                .putBoolean("secondary_opaque_bg", style.opaqueBg())
+                .putInt("secondary_bg_color", style.bgColor())
+                .putInt("secondary_bg_opacity", style.bgOpacity())
+                .putInt("secondary_outline", style.outline())
+                .putInt("secondary_outline_color", style.outlineColor())
+                .putInt("secondary_outline_opacity", style.outlineOpacity());
     }
 
     public static String[] appearancePresetLabels(boolean arabic) {
-        return arabic ? new String[]{"لون المسار الافتراضي", "أبيض سينمائي", "تباين عالٍ", "حدود نظيفة"}
-                : new String[]{"Default Track Color", "Cinema White", "High Contrast", "Clean Outline"};
+        return arabic ? new String[]{"ذهبي سينمائي (الافتراضي)", "أبيض سينمائي", "تباين عالٍ مع خلفية", "حدود واضحة"}
+                : new String[]{"Cinema Gold (Default)", "Cinema White", "High Contrast Pill", "Clean Outline"};
     }
 
     public static Appearance appearancePreset(int index, boolean secondary) {
-        int size = secondary ? 34 : 36;
+        return appearancePreset(index);
+    }
+
+    public static Appearance appearancePreset(int index) {
         return switch (index) {
-            case 0 -> new Appearance(size, 64, secondary ? SECONDARY_ACCENT : PRIMARY_ACCENT, false, 70, 0, Color.BLACK);
-            case 1 -> new Appearance(size, 64, Color.WHITE, false, 70, 1, Color.BLACK);
-            case 2 -> new Appearance(size + 4, 64, Color.WHITE, true, 100, 3, Color.BLACK);
-            case 3 -> new Appearance(size, 64, Color.WHITE, false, 70, 2, Color.BLACK);
-            default -> new Appearance(size, 64, secondary ? SECONDARY_ACCENT : DEFAULT_TEXT_COLOR,
-                    false, 70, 0, Color.BLACK);
+            case 0 -> new Appearance(DEFAULT_TEXT_SIZE, DEFAULT_VPOS, GOLD_SWATCH, 100,
+                    false, DEFAULT_BG_COLOR, 70, 0, Color.BLACK, 100, false, false, false);
+            case 1 -> new Appearance(DEFAULT_TEXT_SIZE, DEFAULT_VPOS, Color.WHITE, 100,
+                    false, DEFAULT_BG_COLOR, 70, 1, Color.BLACK, 100, false, false, false);
+            case 2 -> new Appearance(DEFAULT_TEXT_SIZE + 4, DEFAULT_VPOS, Color.WHITE, 100,
+                    true, DEFAULT_BG_COLOR, 80, 2, Color.BLACK, 100, true, false, false);
+            case 3 -> new Appearance(DEFAULT_TEXT_SIZE, DEFAULT_VPOS, Color.WHITE, 100,
+                    false, DEFAULT_BG_COLOR, 70, 2, Color.BLACK, 100, false, false, false);
+            default -> new Appearance(DEFAULT_TEXT_SIZE, DEFAULT_VPOS, DEFAULT_TEXT_COLOR, 100,
+                    false, DEFAULT_BG_COLOR, 70, 0, Color.BLACK, 100, false, false, false);
         };
     }
 
     public static void changeSecondaryAppearance(Context context, String action, int value) {
-        changeAppearance(context, true, action, value);
+        changeAppearance(context, false, action, value);
     }
 
     public record SubtitleFont(String id, String name) {}
@@ -1224,10 +1461,15 @@ public final class UnifiedSubtitleConfig {
         return secondary ? "secondary_subtitle_font" : "primary_subtitle_font";
     }
 
-    public static SubtitleFont subtitleFont(Context context, boolean secondary) {
+    /** Unified subtitle font applied uniformly across both Primary and Secondary tracks. */
+    public static SubtitleFont subtitleFont(Context context) {
         SharedPreferences prefs = sp(context);
-        String key = subtitleFontKey(secondary);
+        String key = subtitleFontKey(false);
         return normalizeSubtitleFont(prefs.getString(key, SYSTEM_SUBTITLE_FONT), prefs.getString(key + "_name", ""));
+    }
+
+    public static SubtitleFont subtitleFont(Context context, boolean secondary) {
+        return subtitleFont(context);
     }
 
     private static SubtitleFont normalizeSubtitleFont(String id, String name) {
@@ -1238,66 +1480,91 @@ public final class UnifiedSubtitleConfig {
         return new SubtitleFont(id, clean.length() <= 128 ? clean : clean.substring(0, 128));
     }
 
+    public static void setSubtitleFont(Context context, SubtitleFont font) {
+        setSubtitleFont(context, false, font);
+    }
+
     public static void setSubtitleFont(Context context, boolean secondary, SubtitleFont font) {
-        String key = subtitleFontKey(secondary);
         SubtitleFont value = normalizeSubtitleFont(font.id(), font.name());
-        persist(context, sp(context).edit().putString(key, value.id()).putString(key + "_name", value.name())
+        String pKey = subtitleFontKey(false);
+        String sKey = subtitleFontKey(true);
+        persist(context, sp(context).edit()
+                .putString(pKey, value.id()).putString(pKey + "_name", value.name())
+                .putString(sKey, value.id()).putString(sKey + "_name", value.name())
                 .putLong("updated_at", System.currentTimeMillis()));
+    }
+
+    public static void resetAppearanceDefaults(Context context) {
+        Appearance defaults = appearancePreset(-1);
+        String pKey = subtitleFontKey(false);
+        String sKey = subtitleFontKey(true);
+        SharedPreferences.Editor edit = writeUnifiedAppearance(sp(context).edit(), defaults)
+                .putString(pKey, SYSTEM_SUBTITLE_FONT).remove(pKey + "_name")
+                .putString(sKey, SYSTEM_SUBTITLE_FONT).remove(sKey + "_name")
+                .putLong("updated_at", System.currentTimeMillis());
+        persist(context, edit);
     }
 
     public static void resetPrimaryAppearanceDefaults(Context context) {
-        resetAppearanceDefaults(context, false);
+        resetAppearanceDefaults(context);
     }
 
     public static void resetSecondaryAppearanceDefaults(Context context) {
-        resetAppearanceDefaults(context, true);
-    }
-
-    private static void resetAppearanceDefaults(Context context, boolean secondary) {
-        Appearance defaults = appearancePreset(-1, secondary);
-        SharedPreferences.Editor edit = sp(context).edit();
-        if (secondary) {
-            writeSecondaryAppearance(edit, defaults);
-        } else {
-            edit.putInt("text_size", defaults.size())
-                    .putInt("vpos", defaults.vpos())
-                    .putInt("text_color", defaults.color())
-                    .putBoolean("opaque_bg", defaults.opaqueBg())
-                    .putInt("bg_opacity", defaults.bgOpacity())
-                    .putInt("outline_level", defaults.outline())
-                    .putInt("outline_color", defaults.outlineColor());
-        }
-        String fontKey = subtitleFontKey(secondary);
-        persist(context, edit.putString(fontKey, SYSTEM_SUBTITLE_FONT)
-                .remove(fontKey + "_name")
-                .putLong("updated_at", System.currentTimeMillis()));
+        resetAppearanceDefaults(context);
     }
 
     public static synchronized void changeAppearance(Context context, boolean secondary, String action, int value) {
-        Appearance old = appearance(context, secondary);
-        int size = old.size(), position = old.vpos(), color = old.color(), opacity = old.bgOpacity();
-        int outline = old.outline(), outlineColor = old.outlineColor();
+        Appearance old = appearance(context);
+        int size = old.size();
+        int position = old.vpos();
+        int color = old.color();
+        int textOpacity = old.textOpacity();
         boolean background = old.opaqueBg();
+        int bgColor = old.bgColor();
+        int opacity = old.bgOpacity();
+        int outline = old.outline();
+        int outlineColor = old.outlineColor();
+        int outlineOpacity = old.outlineOpacity();
+        boolean bold = old.boldText();
+        boolean sdh = old.removeSdh();
+        boolean hdr = old.hdrDimmer();
         switch (action) {
             case "size" -> size += value;
+            case "size_set" -> size = value;
             case "position" -> position += value;
+            case "position_set" -> position = value;
             case "color" -> color = value;
+            case "text_opacity" -> textOpacity = normalizeOpacity(value);
             case "background" -> {
                 background = !background;
                 if (background && opacity == 0) opacity = 70;
             }
+            case "bg_color" -> bgColor = normalizeBgColor(value);
             case "bg_opacity" -> {
-                opacity = normalizeBgOpacity(value);
+                opacity = value >= 0 ? normalizeBgOpacity(value) : nextBgOpacity(background ? opacity : 0);
                 background = opacity > 0;
             }
-            case "outline" -> outline = value;
+            case "outline", "outline_thickness" -> outline = value >= 0
+                    ? Math.max(0, Math.min(3, value)) : nextOutlineLevel(outline);
             case "outline_color" -> {
                 outlineColor = value;
                 if (outline == 0) outline = 2;
             }
+            case "outline_opacity" -> outlineOpacity = normalizeOpacity(value);
+            case "bold", "bold_text" -> bold = value < 0 ? !bold : (value != 0);
+            case "remove_sdh" -> sdh = value < 0 ? !sdh : (value != 0);
+            case "hdr_dimmer" -> hdr = value < 0 ? !hdr : (value != 0);
+            case "reset" -> {
+                resetAppearanceDefaults(context);
+                return;
+            }
             default -> { return; }
         }
-        saveAppearance(context, secondary, new Appearance(size, position, color, background, opacity, outline, outlineColor));
+        saveAppearance(context, new Appearance(
+                size, position, color, textOpacity,
+                background, bgColor, opacity,
+                outline, outlineColor, outlineOpacity,
+                bold, sdh, hdr));
     }
 
     private static JSONObject subtitleTrackChoices(Context context) {
@@ -1365,33 +1632,53 @@ public final class UnifiedSubtitleConfig {
             obj.put("dual_subtitles_enabled", dualSubtitlesEnabled(context));
             obj.put("dual_sub_position", dualSubPosition(context));
             obj.put("dual_sub_order", dualSubtitleOrder(context));
+            SubtitleFont unifiedFont = subtitleFont(context);
             for (boolean secondaryFont : new boolean[]{false, true}) {
                 String key = subtitleFontKey(secondaryFont);
-                SubtitleFont font = subtitleFont(context, secondaryFont);
-                obj.put(key, font.id());
-                obj.put(key + "_name", font.name());
+                obj.put(key, unifiedFont.id());
+                obj.put(key + "_name", unifiedFont.name());
             }
-            obj.put("text_size", textSize(context));
-            obj.put("vpos", vpos(context));
-            obj.put("text_color", textColor(context));
-            obj.put("opaque_bg", opaqueBg(context));
-            obj.put("bg_opacity", bgOpacity(context));
-            obj.put("outline_level", outlineLevel(context));
-            obj.put("outline_color", outlineColor(context));
-            Appearance secondary = appearance(context, true);
-            obj.put("secondarySize", secondary.size());
-            obj.put("secondaryVpos", secondary.vpos());
-            obj.put("secondaryColor", secondary.color());
-            obj.put("secondaryOpaqueBg", secondary.opaqueBg());
-            obj.put("secondaryBgOpacity", secondary.bgOpacity());
-            obj.put("secondaryOutline", secondary.outline());
-            obj.put("secondaryOutlineColor", secondary.outlineColor());
+            Appearance unified = appearance(context);
+            obj.put("text_size", unified.size());
+            obj.put("vpos", unified.vpos());
+            obj.put("text_color", unified.color());
+            obj.put("text_opacity", unified.textOpacity());
+            obj.put("opaque_bg", unified.opaqueBg());
+            obj.put("bg_color", unified.bgColor());
+            obj.put("bg_opacity", unified.bgOpacity());
+            obj.put("outline_level", unified.outline());
+            obj.put("outline_thickness", unified.outline());
+            obj.put("outline_color", unified.outlineColor());
+            obj.put("outline_opacity", unified.outlineOpacity());
+            obj.put("bold_text", unified.boldText());
+            obj.put("remove_sdh", unified.removeSdh());
+            obj.put("hdr_dimmer", unified.hdrDimmer());
+            obj.put("secondarySize", unified.size());
+            obj.put("secondaryVpos", unified.vpos());
+            obj.put("secondaryColor", unified.color());
+            obj.put("secondaryTextOpacity", unified.textOpacity());
+            obj.put("secondaryOpaqueBg", unified.opaqueBg());
+            obj.put("secondaryBgColor", unified.bgColor());
+            obj.put("secondaryBgOpacity", unified.bgOpacity());
+            obj.put("secondaryOutline", unified.outline());
+            obj.put("secondaryOutlineColor", unified.outlineColor());
+            obj.put("secondaryOutlineOpacity", unified.outlineOpacity());
             JSONObject tracks = subtitleTrackChoices(context);
             if (tracks.length() > 0) obj.put("subtitle_track_choices", tracks);
             obj.put("default_delay_ms", defaultDelayMs(context));
             obj.put("updated_at", updatedAt(context));
         } catch (Exception ignored) {}
         return obj;
+    }
+
+    /** Alias for {@link #exportSyncJson(Context)} used by unified backup & settings serialization. */
+    public static JSONObject toJson(Context context) {
+        return exportSyncJson(context);
+    }
+
+    /** Alias for {@link #importSyncJson(Context, JSONObject, boolean)} used by unified backup & settings deserialization. */
+    public static boolean fromJson(Context context, JSONObject obj, boolean force) {
+        return importSyncJson(context, obj, force);
     }
 
     /**
@@ -1499,30 +1786,17 @@ public final class UnifiedSubtitleConfig {
             else if (legacy != legacySubtitleOrder(order)) order = legacy;
             ed.putInt("dual_sub_order", order).putInt("dual_sub_position", legacySubtitleOrder(order));
         }
-        for (boolean secondaryFont : new boolean[]{false, true}) {
-            String key = subtitleFontKey(secondaryFont);
-            if (!obj.has(key)) continue;
-            SubtitleFont font = normalizeSubtitleFont(obj.optString(key), obj.optString(key + "_name"));
-            ed.putString(key, font.id()).putString(key + "_name", font.name());
+        if (obj.has("primary_subtitle_font") || obj.has("secondary_subtitle_font")) {
+            String fontKey = obj.has("primary_subtitle_font") ? "primary_subtitle_font" : "secondary_subtitle_font";
+            SubtitleFont font = normalizeSubtitleFont(obj.optString(fontKey), obj.optString(fontKey + "_name"));
+            for (boolean secondaryFont : new boolean[]{false, true}) {
+                String key = subtitleFontKey(secondaryFont);
+                ed.putString(key, font.id()).putString(key + "_name", font.name());
+            }
         }
-        if (obj.has("text_size")) ed.putInt("text_size", Math.max(18, Math.min(80, obj.optInt("text_size", 36))));
-        if (obj.has("vpos")) ed.putInt("vpos", Math.max(16, Math.min(200, obj.optInt("vpos", 64))));
-        if (obj.has("text_color")) ed.putInt("text_color", obj.optInt("text_color", DEFAULT_TEXT_COLOR));
-        if (obj.has("opaque_bg")) ed.putBoolean("opaque_bg", obj.optBoolean("opaque_bg", false));
-        if (obj.has("bg_opacity")) ed.putInt("bg_opacity", normalizeBgOpacity(obj.optInt("bg_opacity", 70)));
-        if (obj.has("outline_level")) ed.putInt("outline_level", Math.max(0, Math.min(3, obj.optInt("outline_level", 0))));
-        if (obj.has("outline_color")) ed.putInt("outline_color", normalizeOutlineColor(obj.optInt("outline_color", Color.BLACK)));
-        if (obj.has("secondarySize") || obj.has("secondaryVpos") || obj.has("secondaryColor")
-                || obj.has("secondaryOpaqueBg") || obj.has("secondaryBgOpacity")
-                || obj.has("secondaryOutline") || obj.has("secondaryOutlineColor")) {
-            Appearance old = appearance(context, true);
-            int opacity = obj.optInt("secondaryBgOpacity", old.bgOpacity());
-            writeSecondaryAppearance(ed, new Appearance(obj.optInt("secondarySize", old.size()),
-                    obj.optInt("secondaryVpos", old.vpos()), obj.optInt("secondaryColor", old.color()),
-                    obj.optBoolean("secondaryOpaqueBg", obj.has("secondaryBgOpacity") ? opacity > 0 : old.opaqueBg()),
-                    opacity, obj.optInt("secondaryOutline", old.outline()),
-                    obj.optInt("secondaryOutlineColor", old.outlineColor())));
-        }
+        Appearance importedAppearance = Appearance.fromJson(obj, appearance(context));
+        writeUnifiedAppearance(ed, importedAppearance);
+        ed.putBoolean("vpos_edge_default_v25", true);
         JSONObject choices = obj.optJSONObject("subtitle_track_choices");
         if (choices != null) {
             JSONObject merged = subtitleTrackChoices(context);

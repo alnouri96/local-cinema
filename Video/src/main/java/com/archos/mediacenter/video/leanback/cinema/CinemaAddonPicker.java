@@ -69,7 +69,12 @@ final class CinemaAddonPicker {
     }
 
     record Selection(String title, String id, String imdbHint, long tmdb, String type, int season, int episode,
-                     StremioAddons.Addon only, String poster, String heading) {
+                     StremioAddons.Addon only, String poster, String heading, String seriesId) {
+        Selection(String title, String id, String imdbHint, long tmdb, String type, int season, int episode,
+                  StremioAddons.Addon only, String poster, String heading) {
+            this(title, id, imdbHint, tmdb, type, season, episode, only, poster, heading, null);
+        }
+
         Selection(String title, String id, long tmdb, String type, int season, int episode,
                   StremioAddons.Addon only, String poster, String heading) {
             this(title, id, "", tmdb, type, season, episode, only, poster, heading);
@@ -116,6 +121,12 @@ final class CinemaAddonPicker {
 
     static java.util.concurrent.Future<?> request(Activity activity, ExecutorService io, Handler handler,
             java.util.concurrent.Callable<Selection> identify, java.util.function.BooleanSupplier active) {
+        return request(activity, io, handler, identify, active, null);
+    }
+
+    static java.util.concurrent.Future<?> request(Activity activity, ExecutorService io, Handler handler,
+            java.util.concurrent.Callable<Selection> identify, java.util.function.BooleanSupplier active,
+            Runnable onPlaybackLaunched) {
         var loading = loading(activity, R.string.addon_fetching_streams);
         loading.show();
         var app = activity.getApplicationContext();
@@ -137,7 +148,7 @@ final class CinemaAddonPicker {
             Selection chosen = selection == null ? null : new Selection(selection.title(),
                     canonId, selection.imdbHint(),
                     selection.tmdb(), selection.type(), selection.season(), selection.episode(),
-                    selection.only(), selection.poster(), selection.heading());
+                    selection.only(), selection.poster(), selection.heading(), selection.seriesId());
             if (Thread.currentThread().isInterrupted()) return;
             if (chosen == null || chosen.id() == null || chosen.id().isBlank()) {
                 handler.post(() -> {
@@ -249,7 +260,8 @@ final class CinemaAddonPicker {
                                             subLangs,
                                             source.userAgent,
                                             source.referer,
-                                            headersBundle(source)));
+                                            headersBundle(source)), chosen.type(), chosen.seriesId());
+                                    if (onPlaybackLaunched != null) onPlaybackLaunched.run();
                                 });
                             }, cancel));
                         } else {

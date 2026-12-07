@@ -349,7 +349,11 @@ final class TvHubSubtitlesController {
         return host.l("مصدر الثانوية · ", "Secondary source · ") + value;
     }
 
-    private void chooseSecondarySource() {
+    String secondarySourceSummaryText() {
+        return secondarySourceSummary();
+    }
+
+    void chooseSecondarySource(Runnable afterPicked) {
         var sources = UnifiedSubtitleConfig.SecondarySource.values();
         String[] labels = java.util.Arrays.stream(sources).map(this::secondarySourceLabel).toArray(String[]::new);
         new MaterialAlertDialogBuilder(host)
@@ -358,7 +362,11 @@ final class TvHubSubtitlesController {
                     dialog.dismiss();
                     var source = sources[index];
                     UnifiedSubtitleConfig.setSecondarySource(host, source);
-                    syncSubtitleAppearance(this::refreshSubtitleAppearance);
+                    LocalCinemaBackupManager.notifyPhoneSettingsMutated(host);
+                    syncSubtitleAppearance(() -> {
+                        if (afterPicked != null) afterPicked.run();
+                        refreshSubtitleAppearance();
+                    });
                     if (source == UnifiedSubtitleConfig.SecondarySource.AUTO) {
                         editSecondaryOrder(new java.util.ArrayList<>(UnifiedSubtitleConfig.secondaryAutoPriorityOrder(host)));
                     }
@@ -377,382 +385,30 @@ final class TvHubSubtitlesController {
                     editSecondaryOrder(order);
                 }).setPositiveButton(host.l("حفظ", "Save"), (d, which) -> {
                     UnifiedSubtitleConfig.setSecondaryAutoPriorityOrder(host, order);
+                    LocalCinemaBackupManager.notifyPhoneSettingsMutated(host);
                     syncSubtitleAppearance(this::refreshSubtitleAppearance);
                 }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
     }
 
-    private void showSecondaryStyleEditor(Runnable refresh) {
-        boolean ar = isArabicUi();
-        var style = UnifiedSubtitleConfig.appearance(host, true);
-        String[] controls = {
-                "A−", "A+ (" + style.size() + ")",
-                host.l("↑ رفع", "↑ Raise") + " (" + style.vpos() + ")", host.l("↓ خفض", "↓ Lower"),
-                host.l("لون النص", "Text Color"),
-                host.l("شفافية الخلفية", "Background Opacity") + " · " + (style.opaqueBg() ? style.bgOpacity() : 0) + "%",
-                host.l("الإطار", "Outline") + " · " + UnifiedSubtitleConfig.outlineLevelLabel(style.outline(), ar),
-                host.l("لون الإطار", "Outline Color"),
-                host.l("الأنماط", "Presets"), host.l("تصفير مظهر الثانوية", "Reset Secondary Appearance")
-        };
-        String[] actions = {"size", "size", "position", "position", "color", "bg_opacity", "outline", "outline_color"};
-        new MaterialAlertDialogBuilder(host)
-                .setTitle(host.l("مظهر الترجمة الثانوية", "Secondary Subtitle Appearance"))
-                .setItems(controls, (dialog, index) -> {
-                    if (index < 4) {
-                        int[] deltas = {-2, 2, 5, -5};
-                        UnifiedSubtitleConfig.changeSecondaryAppearance(host, actions[index], deltas[index]);
-                        syncSubtitleAppearance(refresh);
-                        showSecondaryStyleEditor(refresh);
-                    } else if (index < 8) {
-                        showSecondaryStyleValues(actions[index], controls[index], refresh);
-                    } else if (index == 8) {
-                        showSubtitlePresets(true, refresh);
-                    } else {
-                        UnifiedSubtitleConfig.saveAppearance(host, true, UnifiedSubtitleConfig.appearancePreset(-1, true));
-                        syncSubtitleAppearance(refresh);
-                    }
-                })
-                .setNegativeButton(host.l("تم", "Done"), null).show();
-    }
-
-    private void showSecondaryStyleValues(String action, String title, Runnable refresh) {
-        boolean ar = isArabicUi();
-        int[] values = switch (action) {
-            case "color" -> UnifiedSubtitleConfig.TEXT_COLORS;
-            case "outline_color" -> UnifiedSubtitleConfig.OUTLINE_COLORS;
-            case "outline" -> new int[]{0, 1, 2, 3};
-            default -> new int[]{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
-        };
-        String[] labels = new String[values.length];
-        for (int i = 0; i < values.length; i++) {
-            int value = values[i];
-            labels[i] = switch (action) {
-                case "color" -> UnifiedSubtitleConfig.textColorLabel(value, ar);
-                case "outline_color" -> UnifiedSubtitleConfig.outlineColorLabel(value, ar);
-                case "outline" -> UnifiedSubtitleConfig.outlineLevelLabel(value, ar);
-                default -> value + "%";
-            };
-        }
-        new MaterialAlertDialogBuilder(host).setTitle(title).setItems(labels, (dialog, index) -> {
-            UnifiedSubtitleConfig.changeSecondaryAppearance(host, action, values[index]);
-            syncSubtitleAppearance(refresh);
-            showSecondaryStyleEditor(refresh);
-        }).setNegativeButton(host.l("رجوع", "Back"), (d, w) -> showSecondaryStyleEditor(refresh)).show();
-    }
-
-    private void showSubtitlePresets(boolean secondary, Runnable refresh) {
-        new MaterialAlertDialogBuilder(host).setTitle(host.l("أنماط الترجمة", "Subtitle Presets"))
-                .setItems(UnifiedSubtitleConfig.appearancePresetLabels(isArabicUi()), (d, index) -> {
-                    UnifiedSubtitleConfig.saveAppearance(host, secondary, UnifiedSubtitleConfig.appearancePreset(index, secondary));
-                    syncSubtitleAppearance(refresh);
-                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
-    }
-
     private void syncSubtitleAppearance(Runnable refresh) {
+        LocalCinemaBackupManager.notifyPhoneSettingsMutated(host);
         if (host.connection != null) host.connection.sendSubtitleConfigToTv();
         if (refresh != null) refresh.run();
     }
 
-    /** Renders the organized Subtitle Appearance & Sync card on Phone matching TV's UnifiedSubtitleConfig. */
+    /** Renders the unified Subtitle Appearance & Sync card on Phone matching TV's UnifiedSubtitleConfig. */
     private void attachPhoneSubtitleAppearanceCard(LinearLayout parent, boolean includeLiveTimingAndVisibility) {
-        boolean ar = isArabicUi();
-        var style = host.card(parent, includeLiveTimingAndVisibility
-                ? host.l("مظهر وتزامن الترجمة", "Subtitle Appearance & Sync")
-                : host.l("مظهر وموضع وإطار الترجمة", "Subtitle Appearance, Position & Outline"));
-
-        var summaryLbl = host.label("", 12);
-        summaryLbl.setTextColor(TvHubActivity.GOLD);
-        style.addView(summaryLbl);
-
+        Runnable refresher = PhoneSubtitleAppearanceCard.attach(this, parent, includeLiveTimingAndVisibility);
         if (includeLiveTimingAndVisibility) {
-            styleControl(host.row(style), host.l("إظهار / إخفاء على الشاشة", "Show / Hide on TV"), "visible", 0);
+            refreshSubtitleAppearance = refresher;
         }
-
-        final Runnable[] refreshAppearanceUi = {null};
-
-        // 1. Compact Color Picker Button (9 curated colors) + Font Size + Vertical Position
-        var colorBtn = host.button("", () -> {
-            int curCol = com.meedx.providers.UnifiedSubtitleConfig.textColor(host);
-            int[] cols = com.meedx.providers.UnifiedSubtitleConfig.TEXT_COLORS;
-            String[] names = new String[cols.length];
-            int checkedIdx = 0;
-            for (int i = 0; i < cols.length; i++) {
-                names[i] = com.meedx.providers.UnifiedSubtitleConfig.textColorLabel(cols[i], ar);
-                if (com.meedx.providers.UnifiedSubtitleConfig.isSameSubtitleColor(curCol, cols[i])) checkedIdx = i;
-            }
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
-                    .setTitle(host.l("اختر لون نص الترجمة", "Choose Subtitle Text Color"))
-                    .setSingleChoiceItems(names, checkedIdx, (d, which) -> {
-                        d.dismiss();
-                        sendSubtitleStyle("color", cols[which]);
-                        if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-        }, false);
-        var colorLp = new LinearLayout.LayoutParams(-1, -2);
-        colorLp.topMargin = host.dp(6);
-        style.addView(colorBtn, colorLp);
-
-        var sizePosRow = host.row(style);
-        addRefreshingStyleBtn(sizePosRow, "A−", "size", -2, refreshAppearanceUi);
-        addRefreshingStyleBtn(sizePosRow, "A+", "size", 2, refreshAppearanceUi);
-        addRefreshingStyleBtn(sizePosRow, "↑", "position", 5, refreshAppearanceUi);
-        addRefreshingStyleBtn(sizePosRow, "↓", "position", -5, refreshAppearanceUi);
-
-        // 2. Dark Background Toggle + 0%..100% Opacity (10% steps)
-        var bgRow = host.row(style);
-        var bgToggleBtn = host.button("", () -> {
-            boolean curBg = com.meedx.providers.UnifiedSubtitleConfig.opaqueBg(host);
-            int curOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            if (!curBg && curOp == 0) {
-                sendSubtitleStyle("bg_opacity", 70);
-            } else {
-                sendSubtitleStyle("background", 0);
-            }
-            if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-        }, false);
-        bgToggleBtn.setSingleLine(true);
-        bgToggleBtn.setTextSize(12);
-        bgToggleBtn.setPadding(0, 0, 0, 0);
-        bgRow.addView(bgToggleBtn, new LinearLayout.LayoutParams(0, host.dp(46), 1.35f));
-
-        var opMinusBtn = host.button("−10%", () -> {
-            int curOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            int nextOp = com.meedx.providers.UnifiedSubtitleConfig.stepBgOpacity(curOp, -10);
-            sendSubtitleStyle("bg_opacity", nextOp);
-            if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-        }, false);
-        opMinusBtn.setSingleLine(true);
-        opMinusBtn.setTextSize(12);
-        opMinusBtn.setPadding(0, 0, 0, 0);
-        bgRow.addView(opMinusBtn, new LinearLayout.LayoutParams(0, host.dp(46), 0.7f));
-
-        var opValBtn = host.button("", () -> {
-            int curOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            String[] steps = new String[11];
-            int sel = curOp / 10;
-            for (int i = 0; i <= 10; i++) steps[i] = (i * 10) + "%";
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
-                    .setTitle(host.l("نسبة شفافية الخلفية الداكنة", "Dark Background Opacity"))
-                    .setSingleChoiceItems(steps, Math.max(0, Math.min(10, sel)), (d, which) -> {
-                        d.dismiss();
-                        sendSubtitleStyle("bg_opacity", which * 10);
-                        if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-        }, false);
-        opValBtn.setSingleLine(true);
-        opValBtn.setTextSize(12);
-        opValBtn.setPadding(0, 0, 0, 0);
-        bgRow.addView(opValBtn, new LinearLayout.LayoutParams(0, host.dp(46), 0.95f));
-
-        var opPlusBtn = host.button("+10%", () -> {
-            int curOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            int nextOp = com.meedx.providers.UnifiedSubtitleConfig.stepBgOpacity(curOp, 10);
-            if (nextOp == 0) nextOp = 10;
-            sendSubtitleStyle("bg_opacity", nextOp);
-            if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-        }, false);
-        opPlusBtn.setSingleLine(true);
-        opPlusBtn.setTextSize(12);
-        opPlusBtn.setPadding(0, 0, 0, 0);
-        bgRow.addView(opPlusBtn, new LinearLayout.LayoutParams(0, host.dp(46), 0.7f));
-
-        // 3. Unified Outline / Stroke Row (Size + Color together)
-        var outlineRow = host.row(style);
-        var outlineSizeBtn = host.button("", () -> {
-            int curLvl = com.meedx.providers.UnifiedSubtitleConfig.outlineLevel(host);
-            String[] lvlNames = new String[4];
-            for (int i = 0; i < 4; i++) {
-                lvlNames[i] = com.meedx.providers.UnifiedSubtitleConfig.outlineLevelLabel(i, ar);
-            }
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
-                    .setTitle(host.l("حجم إطار الترجمة", "Subtitle Outline Thickness"))
-                    .setSingleChoiceItems(lvlNames, curLvl, (d, which) -> {
-                        d.dismiss();
-                        sendSubtitleStyle("outline", which);
-                        if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-        }, false);
-        outlineSizeBtn.setSingleLine(true);
-        outlineSizeBtn.setTextSize(12);
-        outlineSizeBtn.setPadding(0, 0, 0, 0);
-        outlineRow.addView(outlineSizeBtn, new LinearLayout.LayoutParams(0, host.dp(48), 1f));
-
-        var outlineColorBtn = host.button("", () -> {
-            int curOutCol = com.meedx.providers.UnifiedSubtitleConfig.outlineColor(host);
-            int[] outCols = com.meedx.providers.UnifiedSubtitleConfig.OUTLINE_COLORS;
-            String[] outNames = new String[outCols.length];
-            int checked = 0;
-            for (int i = 0; i < outCols.length; i++) {
-                outNames[i] = com.meedx.providers.UnifiedSubtitleConfig.outlineColorLabel(outCols[i], ar);
-                if (com.meedx.providers.UnifiedSubtitleConfig.isSameOutlineColor(curOutCol, outCols[i])) checked = i;
-            }
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
-                    .setTitle(host.l("لون إطار الترجمة", "Subtitle Outline Color"))
-                    .setSingleChoiceItems(outNames, checked, (d, which) -> {
-                        d.dismiss();
-                        sendSubtitleStyle("outline_color", outCols[which]);
-                        if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-        }, false);
-        outlineColorBtn.setSingleLine(true);
-        outlineColorBtn.setTextSize(12);
-        outlineColorBtn.setPadding(0, 0, 0, 0);
-        outlineRow.addView(outlineColorBtn, new LinearLayout.LayoutParams(0, host.dp(48), 1f));
-
-        // 4. Dual Subtitles Toggle + Dual Position
-        var dualRow = host.row(style);
-        var dualToggleBtn = host.button("", () -> {
-            boolean next = !com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(host);
-            setDualEnabled(host, next);
-            if (!next && !includeLiveTimingAndVisibility) sendSubtitleStyle("sub_clear_secondary", 0);
-            refreshActiveStreamSubCard();
-            if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-        }, false);
-        dualToggleBtn.setSingleLine(true);
-        dualToggleBtn.setTextSize(12);
-        dualToggleBtn.setPadding(0, 0, 0, 0);
-        dualRow.addView(dualToggleBtn, new LinearLayout.LayoutParams(0, host.dp(46), 1f));
-
-        var dualPosBtn = host.button("", () -> {
-            int nextPos = (com.meedx.providers.UnifiedSubtitleConfig.dualSubPosition(host) + 1) % 3;
-            com.meedx.providers.UnifiedSubtitleConfig.setDualSubPosition(host, nextPos);
-            host.getSharedPreferences("cinema_subtitles", Context.MODE_PRIVATE)
-                    .edit().putInt("dual_sub_position", nextPos).apply();
-            if (host.connection != null) host.connection.sendSubtitleConfigToTv();
-            sendSubtitleStyle("dual_position", nextPos);
-            if (refreshAppearanceUi[0] != null) refreshAppearanceUi[0].run();
-        }, false);
-        dualPosBtn.setSingleLine(true);
-        dualPosBtn.setTextSize(12);
-        dualPosBtn.setPadding(0, 0, 0, 0);
-        dualRow.addView(dualPosBtn, new LinearLayout.LayoutParams(0, host.dp(46), 1f));
-
-        if (includeLiveTimingAndVisibility) {
-            var language = host.button("", () -> {
-                var languages = new java.util.ArrayList<>(UnifiedSubtitleConfig.SUPPORTED_LANGUAGES);
-                languages.add(0, "");
-                String[] names = languages.stream().map(lang -> lang.isEmpty()
-                        ? host.l("بلا لغة ثانوية", "No Secondary Language")
-                        : UnifiedSubtitleConfig.languageDisplay(lang, ar)).toArray(String[]::new);
-                new MaterialAlertDialogBuilder(host)
-                        .setTitle(host.l("اللغة الثانوية", "Secondary Language"))
-                        .setSingleChoiceItems(names, languages.indexOf(UnifiedSubtitleConfig.secondaryLanguage(host)),
-                                (dialog, index) -> {
-                                    dialog.dismiss();
-                                    UnifiedSubtitleConfig.setSecondaryLanguage(host, languages.get(index));
-                                    syncSubtitleAppearance(TvHubSubtitlesController.this::refreshSubtitleAppearance);
-                                }).setNegativeButton(host.l("إلغاء", "Cancel"), null).show();
-            }, false);
-            style.addView(language);
-            var secondarySource = host.button(secondarySourceSummary(), this::chooseSecondarySource, false);
-            secondarySource.setTextColor(UnifiedSubtitleConfig.SECONDARY_ACCENT);
-            secondarySource.setContentDescription(host.l("مصدر الترجمة الثانوية الافتراضي", "Default secondary subtitle source"));
-            style.addView(secondarySource);
-            var secondaryAppearance = host.button(host.l("مظهر الترجمة الثانوية", "Secondary Subtitle Appearance"),
-                    () -> showSecondaryStyleEditor(refreshAppearanceUi[0]), false);
-            secondaryAppearance.setTextColor(UnifiedSubtitleConfig.SECONDARY_ACCENT);
-            style.addView(secondaryAppearance);
-            style.addView(host.button(host.l("أنماط الترجمة الأساسية", "Primary Subtitle Presets"),
-                    () -> showSubtitlePresets(false, refreshAppearanceUi[0]), false));
-            refreshSubtitleAppearance = () -> {
-                if (!style.isAttachedToWindow()) return;
-                language.setText(host.l("اللغة الثانوية · ", "Secondary Language · ")
-                        + UnifiedSubtitleConfig.languageDisplay(UnifiedSubtitleConfig.secondaryLanguage(host), ar));
-                secondarySource.setText(secondarySourceSummary());
-                refreshAppearanceUi[0].run();
-            };
-            language.setText(host.l("اللغة الثانوية · ", "Secondary Language · ")
-                    + UnifiedSubtitleConfig.languageDisplay(UnifiedSubtitleConfig.secondaryLanguage(host), ar));
-        }
-
-        // 5. Timing & Reset
-        if (includeLiveTimingAndVisibility) {
-            var sync = host.row(style);
-            styleControl(sync, "−0.5s", "delay", -500);
-            styleControl(sync, "−0.1s", "delay", -100);
-            styleControl(sync, "+0.1s", "delay", 100);
-            styleControl(sync, "+0.5s", "delay", 500);
-        }
-        var resetRow = host.row(style);
-        if (includeLiveTimingAndVisibility) {
-            addRefreshingStyleBtn(resetRow, host.l("تصفير التوقيت", "Reset Sync"), "delay_reset", 0, refreshAppearanceUi);
-        }
-        addRefreshingStyleBtn(resetRow, host.l("تصفير المظهر والتوقيت", "Reset All"), "reset", 0, refreshAppearanceUi);
-
-        refreshAppearanceUi[0] = () -> {
-            int col = com.meedx.providers.UnifiedSubtitleConfig.textColor(host);
-            boolean bg = com.meedx.providers.UnifiedSubtitleConfig.opaqueBg(host);
-            int bgOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            int outLvl = com.meedx.providers.UnifiedSubtitleConfig.outlineLevel(host);
-            int outCol = com.meedx.providers.UnifiedSubtitleConfig.outlineColor(host);
-            boolean dualOn = com.meedx.providers.UnifiedSubtitleConfig.dualSubtitlesEnabled(host);
-            int dualPos = com.meedx.providers.UnifiedSubtitleConfig.dualSubPosition(host);
-
-            summaryLbl.setText(com.meedx.providers.UnifiedSubtitleConfig.appearanceSummary(host, ar));
-
-            var textDot = new GradientDrawable();
-            textDot.setShape(GradientDrawable.OVAL);
-            textDot.setColor(col);
-            textDot.setStroke(host.dp(1), 0x88000000);
-            textDot.setSize(host.dp(14), host.dp(14));
-            colorBtn.setIcon(textDot);
-            colorBtn.setIconTint(null);
-            colorBtn.setText(host.l("لون النص: ", "Text Color: ")
-                    + com.meedx.providers.UnifiedSubtitleConfig.textColorLabel(col, ar) + " ▾");
-
-            bgToggleBtn.setText(bg ? host.l("خلفية داكنة ✓", "Dark BG ✓") : host.l("خلفية شفافة", "Trans BG"));
-            styleSubtitleActionButton(bgToggleBtn, bg, false);
-
-            opValBtn.setText((bg ? bgOp : 0) + "%");
-            styleSubtitleActionButton(opValBtn, bg && bgOp > 0, false);
-
-            outlineSizeBtn.setText(host.l("الإطار: ", "Outline: ")
-                    + com.meedx.providers.UnifiedSubtitleConfig.outlineLevelLabel(outLvl, ar));
-            styleSubtitleActionButton(outlineSizeBtn, outLvl > 0, false);
-
-            var outDot = new GradientDrawable();
-            outDot.setShape(GradientDrawable.OVAL);
-            outDot.setColor(outCol);
-            outDot.setStroke(host.dp(1), (outCol | 0xff000000) == android.graphics.Color.BLACK ? 0xbbffffff : 0x88000000);
-            outDot.setSize(host.dp(13), host.dp(13));
-            outlineColorBtn.setIcon(outDot);
-            outlineColorBtn.setIconTint(null);
-            outlineColorBtn.setText(host.l("لون الإطار: ", "Stroke: ")
-                    + com.meedx.providers.UnifiedSubtitleConfig.outlineColorLabel(outCol, ar));
-
-            dualToggleBtn.setText(dualOn ? host.l("المزدوجة: ✓ مفعّلة", "Dual: ✓ ON")
-                    : host.l("المزدوجة: ✕ متوقفة", "Dual: ✕ OFF"));
-            styleSubtitleActionButton(dualToggleBtn, dualOn, false);
-
-            String posShort = switch (dualPos) {
-                case 0 -> host.l("الموضع: أسفل معاً", "Pos: Both Bottom");
-                case 2 -> host.l("الموضع: أساسية أعلى", "Pos: Primary Top");
-                default -> host.l("الموضع: أساسية أسفل", "Pos: Split Default");
-            };
-            dualPosBtn.setText(posShort);
-        };
-        refreshAppearanceUi[0].run();
     }
 
-    private void addRefreshingStyleBtn(LinearLayout row, String label, String action, int value, Runnable[] refreshRef) {
-        var control = host.button(label, () -> {
-            sendSubtitleStyle(action, value);
-            if (refreshRef != null && refreshRef[0] != null) refreshRef[0].run();
-        }, false);
-        control.setSingleLine(true);
-        control.setTextSize(13);
-        control.setPadding(0, 0, 0, 0);
-        row.addView(control, new LinearLayout.LayoutParams(0, host.dp(46), 1));
+    void styleActionBtn(MaterialButton btn, boolean activeGold) {
+        styleSubtitleActionButton(btn, activeGold, false);
     }
 
-    private boolean isArabicUi() {
+    boolean isArabicUi() {
         var loc = androidx.core.os.ConfigurationCompat.getLocales(host.getResources().getConfiguration()).get(0);
         return loc != null && "ar".equals(loc.getLanguage());
     }
@@ -1640,49 +1296,30 @@ final class TvHubSubtitlesController {
     }
 
     void sendSubtitleStyle(String action, int value) {
-        boolean isPersistedAppearance = "color".equals(action) || "size".equals(action)
-                || "position".equals(action) || "background".equals(action)
-                || "bg_opacity".equals(action) || "outline".equals(action)
-                || "outline_color".equals(action) || "delay_reset".equals(action)
-                || "reset".equals(action);
+        boolean isPersistedAppearance = switch (action == null ? "" : action) {
+            case "color", "text_opacity", "size", "size_set", "position", "position_set",
+                    "background", "bg_color", "bg_opacity", "outline", "outline_thickness",
+                    "outline_color", "outline_opacity", "bold", "bold_text",
+                    "remove_sdh", "hdr_dimmer", "delay_reset", "reset" -> true;
+            default -> false;
+        };
         if (isPersistedAppearance) {
-            int sz = com.meedx.providers.UnifiedSubtitleConfig.textSize(host);
-            int vp = com.meedx.providers.UnifiedSubtitleConfig.vpos(host);
-            int col = com.meedx.providers.UnifiedSubtitleConfig.textColor(host);
-            boolean bg = com.meedx.providers.UnifiedSubtitleConfig.opaqueBg(host);
-            int bgOp = com.meedx.providers.UnifiedSubtitleConfig.bgOpacity(host);
-            int outline = com.meedx.providers.UnifiedSubtitleConfig.outlineLevel(host);
-            int outlineCol = com.meedx.providers.UnifiedSubtitleConfig.outlineColor(host);
-            long del = com.meedx.providers.UnifiedSubtitleConfig.defaultDelayMs(host);
             switch (action) {
-                case "color" -> col = value;
-                case "size" -> sz = Math.max(18, Math.min(80, sz + value));
-                case "position" -> vp = Math.max(16, Math.min(200, vp + value));
-                case "background" -> bg = !bg;
-                case "bg_opacity" -> {
-                    bgOp = value >= 0
-                            ? com.meedx.providers.UnifiedSubtitleConfig.normalizeBgOpacity(value)
-                            : com.meedx.providers.UnifiedSubtitleConfig.nextBgOpacity(bgOp);
-                    bg = bgOp > 0;
-                }
-                case "outline" -> outline = value >= 0
-                        ? Math.max(0, Math.min(3, value))
-                        : com.meedx.providers.UnifiedSubtitleConfig.nextOutlineLevel(outline);
-                case "outline_color" -> {
-                    outlineCol = com.meedx.providers.UnifiedSubtitleConfig.normalizeOutlineColor(value);
-                    if (outline == 0) outline = 2;
-                }
-                case "delay_reset" -> del = 0L;
+                case "delay_reset" -> UnifiedSubtitleConfig.saveUnifiedAppearance(
+                        host, UnifiedSubtitleConfig.appearance(host), 0L);
                 case "reset" -> {
-                    sz = 36; vp = 64; col = android.graphics.Color.WHITE;
-                    bg = false; bgOp = 70; outline = 0; outlineCol = android.graphics.Color.BLACK; del = 0L;
+                    UnifiedSubtitleConfig.resetAppearanceDefaults(host);
+                    UnifiedSubtitleConfig.saveUnifiedAppearance(
+                            host, UnifiedSubtitleConfig.appearance(host), 0L);
                 }
+                default -> UnifiedSubtitleConfig.changeAppearance(host, false, action, value);
             }
-            com.meedx.providers.UnifiedSubtitleConfig.saveAppearance(host, sz, vp, col, bg, bgOp, outline, outlineCol, del);
+            LocalCinemaBackupManager.notifyPhoneSettingsMutated(host);
             if (host.connection != null) host.connection.sendSubtitleConfigToTv();
         }
         if (!host.connected || host.socket == null || !host.socket.isOpen()) {
-            if (!isPersistedAppearance && !"dual_position".equals(action) && !"sub_clear_secondary".equals(action)) {
+            if (!isPersistedAppearance && !"appearance_refresh".equals(action)
+                    && !"dual_position".equals(action) && !"sub_clear_secondary".equals(action)) {
                 host.notifyStatus("Connect to the TV first");
             }
             return;

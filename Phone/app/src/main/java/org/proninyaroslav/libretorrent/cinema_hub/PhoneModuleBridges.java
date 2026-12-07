@@ -87,6 +87,7 @@ public final class PhoneModuleBridges {
 
     public record BrowserCastPayload(
             BrowserStream stream,
+            boolean isLive,
             BrowserStream fallback,
             String title,
             String subtitleUrl,

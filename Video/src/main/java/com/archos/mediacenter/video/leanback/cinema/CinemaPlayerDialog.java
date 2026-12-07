@@ -14,8 +14,13 @@ import android.widget.Toast;
 
 import com.archos.mediacenter.video.R;
 
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+
 public final class CinemaPlayerDialog extends Dialog {
     private final Activity activity;
+    private final boolean media3;
     private final LinearLayout panel;
     private final LinearLayout rows;
     private final LinearLayout hud;
@@ -24,6 +29,9 @@ public final class CinemaPlayerDialog extends Dialog {
     private final TextView position;
     private final TextView smbMode;
     private TextView audioPriorityDetail;
+    private TextView rotationDetail, speedDetail;
+    private IntSupplier rotation;
+    private Supplier<String> speed;
     private final java.util.EnumMap<CinemaPlaybackOption, LinearLayout> filters =
             new java.util.EnumMap<>(CinemaPlaybackOption.class);
     private boolean exiting;
@@ -32,6 +40,7 @@ public final class CinemaPlayerDialog extends Dialog {
     public CinemaPlayerDialog(Activity activity) {
         super(activity, R.style.CinemaSubtitleHubTheme);
         this.activity = activity;
+        media3 = activity instanceof CinemaHlsActivity;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTitle(R.string.preferences);
         panel = new LinearLayout(activity);
@@ -66,10 +75,22 @@ public final class CinemaPlayerDialog extends Dialog {
                 () -> PlayerPerformanceHudSettings.choosePosition(activity, this::refreshLabels));
         position = rowSummary(corner);
 
+        smbMode = media3 ? null : addSmbRows();
+
+        refreshLabels();
+        FocusGlowHelper.watch(panel);
+        setContentView(panel);
+        setCanceledOnTouchOutside(true);
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setWindowAnimations(0);
+        CinemaPlayerGlass.track(activity, window);
+    }
+
+    private TextView addSmbRows() {
         LinearLayout smb = TvSettingsRow.add(activity, rows, R.drawable.ic_ui_folder_lock,
                 activity.getString(R.string.cinema_smb_access), SmbSubtitleAccess.label(activity), null, null,
                 () -> SmbSubtitleAccess.choose(activity, this::refreshLabels));
-        smbMode = rowSummary(smb);
 
         TvSettingsRow.add(activity, rows, R.drawable.ic_ui_refresh_cw,
                 activity.getString(R.string.cinema_smb_reset),
@@ -81,14 +102,7 @@ public final class CinemaPlayerDialog extends Dialog {
                             "SMB write access will be checked on the next save."), Toast.LENGTH_SHORT).show();
                 });
 
-        refreshLabels();
-        FocusGlowHelper.watch(panel);
-        setContentView(panel);
-        setCanceledOnTouchOutside(true);
-        Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setWindowAnimations(0);
-        CinemaPlayerGlass.track(activity, window);
+        return rowSummary(smb);
     }
 
     private static TextView rowSummary(LinearLayout row) {
@@ -124,7 +138,7 @@ public final class CinemaPlayerDialog extends Dialog {
         hudDetail.setText(CinemaSettingsStyle.summary(hudSummary(hudOn)));
         hudDetail.setVisibility(View.VISIBLE);
         position.setText(CinemaSettingsStyle.summary(PlayerPerformanceHudSettings.positionLabel(activity)));
-        smbMode.setText(CinemaSettingsStyle.summary(SmbSubtitleAccess.label(activity)));
+        if (smbMode != null) smbMode.setText(CinemaSettingsStyle.summary(SmbSubtitleAccess.label(activity)));
         if (audioPriorityDetail != null) {
             audioPriorityDetail.setText(CinemaSettingsStyle.summary(CinemaPreferredAudio.label(activity)));
         }
@@ -142,7 +156,27 @@ public final class CinemaPlayerDialog extends Dialog {
     }
 
     public void timers(java.util.function.Consumer<CinemaHudTimeout> changed) {
-        for (CinemaHudTimeout timeout : CinemaHudTimeout.values()) timeout.addRow(activity, rows, changed);
+        for (CinemaHudTimeout timeout : CinemaHudTimeout.values()) timeout.addRow(activity, rows, media3, changed);
+    }
+
+    void rotation(IntSupplier angle, IntConsumer changed) {
+        rotation = angle;
+        var row = TvSettingsRow.add(activity, rows, R.drawable.ic_ui_rotate_cw,
+                activity.getString(R.string.cinema_rotate_screen), angle.getAsInt() + "°", null, null,
+                () -> changed.accept((angle.getAsInt() + 90) % 360));
+        rotationDetail = rowSummary(row);
+    }
+
+    void playbackSpeed(Supplier<String> value, Runnable choose) {
+        speed = value;
+        var row = TvSettingsRow.add(activity, rows, R.drawable.ic_ui_gauge,
+                activity.getString(R.string.cinema_playback_speed), value.get(), null, null, choose);
+        speedDetail = rowSummary(row);
+    }
+
+    void refreshPlaybackValues() {
+        if (rotationDetail != null) rotationDetail.setText(CinemaSettingsStyle.summary(rotation.getAsInt() + "°"));
+        if (speedDetail != null) speedDetail.setText(CinemaSettingsStyle.summary(speed.get()));
     }
 
     public void refreshFilters() {
@@ -157,7 +191,11 @@ public final class CinemaPlayerDialog extends Dialog {
         for (CinemaPlaybackOption option : CinemaPlaybackOption.values()) {
             if (!option.available()) continue;
             boolean initial = option.enabled(activity);
-            LinearLayout row = TvSettingsRow.add(activity, rows, option.icon, activity.getString(option.title),
+            int title = media3 ? switch (option) {
+                case FAMILY_WATCH -> R.string.cinema_family_viewing_experimental;
+                case SKIP_ADS -> R.string.cinema_skip_ads_experimental;
+            } : option.title;
+            LinearLayout row = TvSettingsRow.add(activity, rows, option.icon, activity.getString(title),
                     filterSummary(option, initial), initial, null, () -> {
                         option.toggle(activity);
                         refreshFilters();

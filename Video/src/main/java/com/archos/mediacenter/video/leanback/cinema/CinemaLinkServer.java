@@ -285,7 +285,9 @@ public final class CinemaLinkServer extends WebSocketServer {
             if (smb.optJSONArray("indexed_shortcuts") != null && smb.optJSONArray("indexed_shortcuts").length() > 0) return true;
             if (smb.optJSONArray("saved_servers") != null && smb.optJSONArray("saved_servers").length() > 0) return true;
             var defSp = androidx.preference.PreferenceManager.getDefaultSharedPreferences(app);
-            return defSp.contains("cinema_home_section_order") || defSp.contains(MetadataLanguage.PREF);
+            return com.meedx.providers.UnifiedSubtitleConfig.updatedAt(app) > 0L
+                    || defSp.contains("cinema_home_section_order")
+                    || defSp.contains(MetadataLanguage.PREF);
         } catch (Exception ignored) {
             return false;
         }
@@ -1615,6 +1617,7 @@ public final class CinemaLinkServer extends WebSocketServer {
                             app.loadLocale();
                         }
                         if (foreground instanceof CinemaHlsActivity hls) {
+                            hls.reloadUnifiedSubtitleAppearance();
                             hls.refreshOsdLabels();
                         } else if (foreground instanceof com.archos.mediacenter.video.player.PlayerActivity player) {
                             player.refreshCinemaPlaybackOptions();
@@ -2311,8 +2314,6 @@ public final class CinemaLinkServer extends WebSocketServer {
                             || java.util.Set.of("dash", "hls", "audio", "split", "addon", "portrait_cast", "phone_local_media", "adaptive_file").contains(format)
                             || lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".mpd")
                             || vidRot != 0 || (vidW > 0 && vidH > 0 && vidW < vidH);
-                    Class<?> playerType = needsAdaptiveFit
-                            ? CinemaHlsActivity.class : com.archos.mediacenter.video.player.PlayerActivity.class;
                     String resolvedFormat = (format == null || format.isEmpty()) && (vidRot != 0 || (vidW > 0 && vidH > 0 && vidW < vidH))
                             ? "portrait_cast" : format;
                     long resumeMs = command.optLong("resume_ms", 0L);
@@ -2328,7 +2329,8 @@ public final class CinemaLinkServer extends WebSocketServer {
                     String secondarySubtitleMime = command.optString("secondary_subtitle_mime", "");
                     String secondarySubtitleLanguage = command.optString("secondary_subtitle_language", "");
                     String castId = command.optString("cast_id", "");
-                    boolean liveCast = command.optBoolean("is_live", false);
+                    boolean liveCast = command.optBoolean("is_live", false)
+                            || com.meedx.providers.StremioAddons.isLiveChannelType(mediaType);
                     String sourceType = command.optString("source_type", "");
                     boolean excludeHistory = command.optBoolean("exclude_from_history", false)
                             || "phone_local_media".equals(sourceType)
@@ -2340,11 +2342,10 @@ public final class CinemaLinkServer extends WebSocketServer {
                                 libraryContext, streamKey.isBlank() ? url.toString() : streamKey,
                                 mediaType, imdbId, tmdbId, season, episode, title);
                     }
-                    var launchIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                            url, libraryContext, playerType).putExtra("audio_url", audio).putExtra("format", resolvedFormat)
+                    var launchIntent = CinemaPlaybackRouter.castIntent(libraryContext, url, needsAdaptiveFit, liveCast)
+                            .putExtra("audio_url", audio).putExtra("format", resolvedFormat)
                             .putExtra("fallback_url", fallbackUrl)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                            .putExtra("is_live_cast", liveCast)
                             .putExtra("exclude_from_history", excludeHistory)
                             .putExtra("source_type", sourceType)
                             .putExtra("video_width", vidW)
@@ -2364,11 +2365,12 @@ public final class CinemaLinkServer extends WebSocketServer {
                             .putExtra("media_type", mediaType)
                             .putExtra("imdb_id", imdbId)
                             .putExtra("tmdb_id", tmdbId)
+                            .putExtra("show_id", command.optLong("show_id", 0L))
                             .putExtra("season", season)
                             .putExtra("episode", episode)
                             .putExtra("resume_ms", resumeMs)
                             .putExtra("height", Math.max(0, Math.min(4320, command.optInt("height"))));
-                    if (playerType == com.archos.mediacenter.video.player.PlayerActivity.class) {
+                    if (launchIntent.getComponent().getClassName().equals(com.archos.mediacenter.video.player.PlayerActivity.class.getName())) {
                         if (excludeHistory || liveCast) {
                             launchIntent.putExtra(com.archos.mediacenter.video.player.PlayerActivity.RESUME,
                                     com.archos.mediacenter.video.player.PlayerService.RESUME_NO);
@@ -2467,17 +2469,17 @@ public final class CinemaLinkServer extends WebSocketServer {
                 boolean hasRotation = vidRot != 0;
                 boolean isPortrait = !torrent && (hasRotation || (vidW > 0 && vidH > 0 && vidW < vidH));
                 boolean is4k = !torrent && (vidW >= 2560 || vidH >= 1440);
-                boolean useHlsPlayer = torrent || isPortrait || is4k || castExcludeHistory;
+                boolean requiresMedia3 = torrent || isPortrait || is4k || castExcludeHistory;
                 if (path.matches("/video/[a-f0-9]{32}")) {
                     String peer = socket.getRemoteSocketAddress().getAddress().getHostAddress();
                     main.post(() -> {
                         if (!canLaunch(socket)) return;
                         stopActivePlayerForNewCast();
-                        var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("http://" + peer + ":8766" + path),
-                                libraryContext, useHlsPlayer ? CinemaHlsActivity.class
-                                        : com.archos.mediacenter.video.player.PlayerActivity.class)
+                        var intent = CinemaPlaybackRouter.castIntent(libraryContext,
+                                android.net.Uri.parse("http://" + peer + ":8766" + path), requiresMedia3,
+                                command.optBoolean("is_live", false))
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        boolean media3 = intent.getComponent().getClassName().equals(CinemaHlsActivity.class.getName());
                         long resumeMs = command.optLong("resume_ms", 0L);
                         String streamKey = command.optString("stream_key", "");
                         String sourceType = command.optString("source_type", "");
@@ -2491,23 +2493,21 @@ public final class CinemaLinkServer extends WebSocketServer {
                         if (excludeHistory) {
                             resumeMs = 0L;
                             streamKey = "";
-                        } else if (resumeMs <= 0 && useHlsPlayer) {
+                        } else if (resumeMs <= 0 && media3) {
                             resumeMs = CinemaWatchStore.findBestStreamResumeMs(
                                     libraryContext, streamKey, mediaType, imdbId, tmdbId, season, episode, title);
                         }
                         intent.putExtra("exclude_from_history", excludeHistory)
                                 .putExtra("source_type", sourceType)
-                                .putExtra("is_live_cast", excludeHistory
-                                        || (!"phone_library".equals(sourceType) && !"library".equals(sourceType)
-                                                && imdbId.isEmpty() && tmdbId <= 0))
                                 .putExtra("title", title)
                                 .putExtra("stream_key", streamKey)
                                 .putExtra("media_type", mediaType)
                                 .putExtra("imdb_id", imdbId)
                                 .putExtra("tmdb_id", tmdbId)
+                                .putExtra("show_id", command.optLong("show_id", 0L))
                                 .putExtra("season", season)
                                 .putExtra("episode", episode);
-                        if (useHlsPlayer) {
+                        if (media3) {
                             String fmt = excludeHistory ? "phone_local_media"
                                     : (torrent ? "torrent" : (isPortrait ? "portrait_cast" : "adaptive_file"));
                             intent.putExtra("subtitle_language", command.optString("subtitle_language"))

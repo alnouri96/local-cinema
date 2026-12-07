@@ -2829,6 +2829,7 @@ final class CinemaBrowserMediaBridge {
         }
         PhoneModuleBridges.tvHub().castBrowserMedia(host.context, new PhoneModuleBridges.BrowserCastPayload(
                 option.stream(),
+                option.live(),
                 fallbackStream(source, option),
                 title,
                 pSub != null ? pSub.url() : "",

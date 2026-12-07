@@ -911,7 +911,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
                 var episode = rows.get(index);
                 dialog.dismiss();
                 String streamId = !episode.streamId().isBlank() ? episode.streamId() : id;
-                resolveEpisode(addon, poster, streamId, episode.season(), episode.episode(), episode.title());
+                resolveEpisode(addon, poster, id, streamId, episode.season(), episode.episode(), episode.title());
             });
             if (tabs.containsKey(season)) {
                 int tabId = tabs.get(season).getId();
@@ -1061,7 +1061,7 @@ public final class CinemaAddonsActivity extends FragmentActivity {
                     try {
                         int s = Integer.parseInt(season.getText().toString());
                         int e = Integer.parseInt(episode.getText().toString());
-                        if (s >= 1 && e >= 1) resolveEpisode(addon, poster, id, s, e, "");
+                        if (s >= 1 && e >= 1) resolveEpisode(addon, poster, id, id, s, e, "");
                     } catch (NumberFormatException ignored) {}
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
@@ -1074,12 +1074,14 @@ public final class CinemaAddonsActivity extends FragmentActivity {
         return field;
     }
 
-    private void resolveEpisode(StremioAddons.Addon addon, StremioAddons.Poster poster, String id, int season, int episode, String episodeTitle) {
+    private void resolveEpisode(StremioAddons.Addon addon, StremioAddons.Poster poster, String seriesId,
+                                String streamId, int season, int episode, String episodeTitle) {
         String cleanTitle = CinemaHomeFragment.stripGenericEpisodeTokens(episodeTitle);
         int request = selectionGeneration;
         selectionWork = CinemaAddonPicker.request(this, io, handler,
                 () -> new CinemaAddonPicker.Selection(cleanTitle.isBlank() ? getString(R.string.addon_episode_numbered, season, episode) : cleanTitle,
-                        id, poster.imdb(), tmdbId(poster), poster.type(), season, episode, addon, poster.image(), poster.title()), () -> selectionActive(request));
+                        streamId, poster.imdb(), tmdbId(poster), poster.type(), season, episode, addon, poster.image(),
+                        poster.title(), seriesId), () -> selectionActive(request));
     }
 
     private static long tmdbId(StremioAddons.Poster poster) {

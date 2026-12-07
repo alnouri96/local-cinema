@@ -17,6 +17,10 @@ public final class CinemaToolbarPlacement {
     }
 
     public int bottomInset(View toolbar, View timeline) {
+        return bottomInset(toolbar, timeline, false);
+    }
+
+    public int bottomInset(View toolbar, View timeline, boolean snapImmediate) {
         root.getLocationInWindow(location);
         int bottom = location[1] + root.getHeight();
         int next = Math.max(clearance(toolbar, bottom), clearance(timeline, bottom));
@@ -25,7 +29,9 @@ public final class CinemaToolbarPlacement {
             from = current;
             target = next;
             started = now;
-            if (!PlayerActionButton.motion(root.getContext())) current = target;
+            if (snapImmediate || !PlayerActionButton.motion(root.getContext())) current = target;
+        } else if (snapImmediate && current != target) {
+            current = target;
         }
         if (current != target) {
             float t = Math.min(1f, (now - started) / 150f);

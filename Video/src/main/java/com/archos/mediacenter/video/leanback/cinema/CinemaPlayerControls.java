@@ -28,10 +28,41 @@ public class CinemaPlayerControls extends ViewGroup {
                 CinemaUi.dp(context, 16), CinemaSettingsStyle.EDGE));
         setClipChildren(false);
         setClipToPadding(false);
-        setLayoutDirection(CinemaUi.arabic(context) ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
+        syncLocaleDirection();
+    }
+
+    public void syncLocaleDirection() {
+        Context context = getContext();
+        int dir = context != null && CinemaUi.arabic(context) ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR;
+        if (getLayoutDirection() != dir) setLayoutDirection(dir);
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child instanceof PlayerActionButton action) {
+                action.syncLocaleDirection();
+            } else if (child != null && child.getLayoutDirection() != dir) {
+                child.setLayoutDirection(dir);
+            }
+        }
+    }
+
+    @Override public void onViewAdded(View child) {
+        super.onViewAdded(child);
+        if (child instanceof PlayerActionButton action) {
+            action.syncLocaleDirection();
+        } else if (child != null) {
+            Context context = getContext();
+            int dir = context != null && CinemaUi.arabic(context) ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR;
+            if (child.getLayoutDirection() != dir) child.setLayoutDirection(dir);
+        }
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        syncLocaleDirection();
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        syncLocaleDirection();
         rows.clear();
         int width = MeasureSpec.getSize(widthSpec);
         int room = Math.max(1, width - getPaddingLeft() - getPaddingRight());

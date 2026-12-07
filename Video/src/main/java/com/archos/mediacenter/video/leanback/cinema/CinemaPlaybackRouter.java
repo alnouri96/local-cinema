@@ -25,6 +25,9 @@ import java.util.Map;
  * from this single point in {@code engine-v2}.
  */
 public final class CinemaPlaybackRouter {
+    static final String EXTRA_IS_LIVE = "is_live_cast";
+    static final String EXTRA_ADDON_SERIES_ID = "addon_series_id";
+    static final String EXTRA_ADDON_TYPE = "addon_type";
     /** Canonical MediaDB bookmark value representing a completed (100% watched) item. */
     public static final int BOOKMARK_COMPLETED = PlayerActivity.LAST_POSITION_END;
 
@@ -156,15 +159,22 @@ public final class CinemaPlaybackRouter {
 
     /** Launches an adaptive HLS/DASH, HTTP progressive, or torrent VOD stream. */
     public static void playStream(Context context, StreamRequest req) {
+        playStream(context, req, null, null);
+    }
+
+    static void playStream(Context context, StreamRequest req, String addonType, String addonSeriesId) {
         if (context == null || req == null || req.uri() == null) return;
-        Intent play = new Intent(Intent.ACTION_VIEW, req.uri(), context, CinemaHlsActivity.class);
+        Intent play = new Intent(Intent.ACTION_VIEW, req.uri(), context, CinemaHlsActivity.class)
+                .putExtra(EXTRA_IS_LIVE, com.meedx.providers.StremioAddons.isLiveChannelType(req.mediaType()));
+        if (addonType != null) play.putExtra(EXTRA_ADDON_TYPE, addonType);
+        if (addonSeriesId != null) play.putExtra(EXTRA_ADDON_SERIES_ID, addonSeriesId);
         if (req.format() != null) play.putExtra("format", req.format());
         if (req.title() != null) play.putExtra("title", req.title());
         if (req.streamKey() != null) play.putExtra("stream_key", req.streamKey());
         if (req.mediaType() != null) play.putExtra("media_type", req.mediaType());
         if (req.imdbId() != null) play.putExtra("imdb_id", req.imdbId());
         if (req.tmdbId() > 0L) play.putExtra("tmdb_id", req.tmdbId());
-        if (req.season() > 0) play.putExtra("season", req.season());
+        if (req.season() >= 0 && req.episode() > 0) play.putExtra("season", req.season());
         if (req.episode() > 0) play.putExtra("episode", req.episode());
         play.putExtra("resume_ms", isResumePlaybackEnabled(context) ? Math.max(0L, req.resumeMs()) : 0L);
         if (req.torrentFileIndex() >= 0) play.putExtra("torrent_file_index", req.torrentFileIndex());
@@ -222,7 +232,7 @@ public final class CinemaPlaybackRouter {
         Intent play = new Intent(Intent.ACTION_VIEW, req.uri(), context, CinemaHlsActivity.class)
                 .putExtra("format", req.format() == null ? "hls" : req.format())
                 .putExtra("addon_subtitles", false)
-                .putExtra("is_live_cast", true)
+                .putExtra(EXTRA_IS_LIVE, true)
                 .putExtra(CinemaHlsActivity.LIVE_CHANNEL, true);
         if (req.title() != null) play.putExtra("title", req.title());
         if (req.streamKey() != null) play.putExtra("stream_key", req.streamKey());
@@ -246,6 +256,12 @@ public final class CinemaPlaybackRouter {
             play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
         context.startActivity(play);
+    }
+
+    static Intent castIntent(Context context, Uri uri, boolean requiresMedia3, boolean isLive) {
+        Class<?> player = requiresMedia3 || isLive || CinemaEngineBoundary.usesMedia3(context)
+                ? CinemaHlsActivity.class : PlayerActivity.class;
+        return new Intent(Intent.ACTION_VIEW, uri, context, player).putExtra(EXTRA_IS_LIVE, isLive);
     }
 
     public static Bundle mapToHeadersBundle(Map<String, String> headers) {

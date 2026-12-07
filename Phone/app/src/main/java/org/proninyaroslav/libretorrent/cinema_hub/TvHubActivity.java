@@ -139,7 +139,7 @@ public final class TvHubActivity extends AppCompatActivity {
                 var video = stream.videoHeaders();
                 castFromBrowser(context, new BrowserCastRequest(
                         stream.url(), stream.audioUrl(), stream.kind(), p.title(),
-                        "hls".equals(stream.kind()) ? stream.height() : 0, stream.live(),
+                        "hls".equals(stream.kind()) ? stream.height() : 0, p.isLive(),
                         video.referer(), video.origin(), video.userAgent(), video.cookie(), video.authorization(),
                         p.subtitleUrl(), p.subtitleMime(), p.subtitleLanguage(), p.subtitleContent(),
                         p.subtitleReferer(), p.subtitleOrigin(), p.subtitleUserAgent(),
@@ -2151,8 +2151,9 @@ public final class TvHubActivity extends AppCompatActivity {
         var enabled = new MaterialSwitch(this);
         enabled.setContentDescription(getString(org.proninyaroslav.libretorrent.R.string.cinema_phone_usb_storage));
         enabled.setMinHeight(dp(48));
-        localMedia = new LocalMediaPanel(this, card(page, getString(org.proninyaroslav.libretorrent.R.string.cinema_phone_usb_storage), enabled, CinemaGlassUi.Accent.MUSIC), enabled, (uri, type) -> {
+        localMedia = new LocalMediaPanel(this, card(page, getString(org.proninyaroslav.libretorrent.R.string.cinema_phone_usb_storage), enabled, CinemaGlassUi.Accent.MUSIC), enabled, (uri, type, isLive) -> {
             if ("image".equals(type)) openPhotos(java.util.List.of(uri), 0);
+            else if ("video".equals(type)) castVideo(uri, -1, true, isLive);
             else music.castLocalMedia(uri, type);
         });
     }
@@ -3237,6 +3238,10 @@ public final class TvHubActivity extends AppCompatActivity {
     }
 
     void castVideo(android.net.Uri uri, int position, boolean fromLocalMedia) {
+        castVideo(uri, position, fromLocalMedia, false);
+    }
+
+    private void castVideo(android.net.Uri uri, int position, boolean fromLocalMedia, boolean isLive) {
         if (!connected || socket == null) {
             notifyStatus("Connect to the TV first");
             return;
@@ -3326,6 +3331,7 @@ public final class TvHubActivity extends AppCompatActivity {
                 } catch (Throwable ignored) {}
                 socket.send(new org.json.JSONObject().put("type", "CAST")
                         .put("path", videoServer.path)
+                        .put("is_live", isLive)
                         .put("title", activeWatchTitle)
                         .put("exclude_from_history", isExcluded)
                         .put("source_type", isExcluded ? "phone_local_media" : "phone_library")
@@ -3481,7 +3487,7 @@ public final class TvHubActivity extends AppCompatActivity {
             pendingCastTitle = title;
             playbackTitle.setText(title);
             socket.send(new org.json.JSONObject().put("type", "CAST").put("path", videoServer.path)
-                    .put("torrent", true).put("title", title)
+                    .put("is_live", false).put("torrent", true).put("title", title)
                     .put("stream_key", activeWatchKey)
                     .put("media_type", activeWatchSeason > 0 || activeWatchEpisode > 0 ? "episode" : "movie")
                     .put("imdb_id", activeWatchImdbId)
@@ -3549,6 +3555,7 @@ public final class TvHubActivity extends AppCompatActivity {
         if (!connected || current == null || !current.isOpen()) return false;
         try {
             var payload = new org.json.JSONObject().put("type", type).put(field, value);
+            if ("CAST".equals(type)) payload.put("is_live", false);
             if (held) payload.put("held", true);
             current.send(payload.toString());
             if ("KEY".equals(type)) android.util.Log.d("TV_REMOTE_TX", "KEY " + value + " held=" + held);

@@ -465,6 +465,13 @@
     <string name="preferences_force_passthrough">فرض تمرير الصوت</string>
     <string name="preferences_force_passthrough_summary">مرّر الصوت حتى إذا لم يعلن المستقبِل دعم ترميزه.</string>
     <string name="preferences_playback_speed">تفعيل تغيير سرعة التشغيل</string>
+    <string name="cinema_clock_ends">ينتهي %1$s</string>
+    <string name="cinema_rotate_screen">تدوير الشاشة</string>
+    <string name="cinema_playback_speed">سرعة التشغيل</string>
+    <string name="cinema_controls_timeout">مدة إخفاء شريط التحكّم</string>
+    <string name="cinema_pause_hud_timeout">مدة إخفاء شريط الإيقاف المؤقت</string>
+    <string name="cinema_family_viewing_experimental">المشاهدة العائلية (تجريبي)</string>
+    <string name="cinema_skip_ads_experimental">تخطّي الإعلانات (تجريبي)</string>
     <string name="preferences_playback_speed_summary">اسمح بتعديل سرعة التشغيل. قد تتقطع الصورة عند استخدام هذا الخيار التجريبي.</string>
     <string name="preferences_force_software_decoding">فرض فك الترميز برمجياً</string>
     <string name="preferences_force_software_decoding_summary">جرّب هذا الخيار إذا تعذّر تشغيل بعض الفيديوهات.</string>
