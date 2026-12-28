@@ -1,0 +1,6 @@
+# Local Cinema v2.0.0 (versionCode = 26, 2026-12-28)
+# Signing Certificate SHA-256: ea8ac52649340e79b6fcddf3a9e9942e56c4c5e16f2de1f63d7d70e99cf398ec
+# LocalCinema-TV-v2.0.0.apk (com.meedx.localcinema.tv, arm64-v8a + armeabi-v7a): 41409721 bytes
+# LocalCinema-Manager-Phone-v2.0.0.apk (com.meedx.localcinema.manager, arm64-v8a): 209520931 bytes
+7db1133dca764ad395cb1bd8816042f86aaf514a47e52b48b2762c6e8b77c838  LocalCinema-TV-v2.0.0.apk
+48d6503bcd7c60ba068c7cfe84e6f49a41a90dc10f9d9627987eb8fae175c0d6  LocalCinema-Manager-Phone-v2.0.0.apk
