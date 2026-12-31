@@ -1,5 +1,98 @@
 # Local Cinema Changelog · سجل تحديثات Local Cinema
 
+## [Unreleased]
+
+### TV
+
+### Phone
+
+### Shared
+
+---
+
+## [2.1.0] - 2026-12-31 (`versionCode = 27`)
+
+<div dir="rtl" align="right">
+
+> **ملاحظة الترقية:**
+> يمثّل **`v2.1.0`** ترقيةً مباشرةً فوق **`v2.0.0`** دون الحاجة لإزالة التطبيق، مع الحفاظ الكامل على الإعدادات والبيانات المحلية. إذا كنت ما تزال على **`v1.0.5`** القديمة، فاحذفها لمرة واحدة فقط قبل تثبيت **`v2.1.0`** من https://meedx.pages.dev/downloads (كود Downloader: `3213660`).
+
+### العربية
+
+#### التلفاز · <bdi>Local Cinema TV</bdi> (`com.meedx.localcinema.tv`)
+
+- **وضع «سينمانا شبكتي» الجديد بالكامل:** إضافة وضع «سينمانا شبكتي» الكامل داخل التطبيق مع زر تبديل سريع من القائمة الجانبية (شعارا CS/LC)، وتصفّح للأفلام والمسلسلات والمجموعات و«قائمتي» مع زر «تحديث» مدمج بجانب التبويبات، وتسجيل دخول مستقل على التلفاز، وبث حتى 4K، وتخطّي المقدمة التلقائي و«المشاهدة العائلية»، ومزامنة اختيارية باتجاه واحد مع Trakt.
+- **جودات ذكية وبحث متقدّم في سينمانا:** اختيار أعلى دقة متاحة تلقائياً مع تسميات نظيفة، وكشف وإخفاء الجودات الوهمية (4K) وتفادي أخطاء HTTP 403 بصمت، وإزالة خيار الصوت الأحادي، مع فلاتر بحث منسدلة (القسم، تصنيفات متعددة مع بحث داخلي، سنوات تنازلية 2026 → 1905 باختصارات سريعة، التقييم، و12 خيار ترتيب) وتحميل صفحات إضافية عبر «عرض المزيد ↓» عند التنقّل للأسفل.
+- **واجهة تفاصيل موحّدة وتبويبات مواسم بلا سقف:** توحيد شاشات تفاصيل الأفلام والمسلسلات بين المكتبة المحلية وسينمانا والإضافات مع Trakt، بما يشمل عرض بوستر الموسم والحلقات 16:9، ودوائر الممثلين وصفحة الممثل، وشارات التقييمات والمعلومات التقنية، ونافذة الوصف الكامل، ودعم المسلسلات ذات أكثر من 10 مواسم مع أسهم تمرير وتنقّل سلس، وإعدادات تشغيل موحّدة عبر المصادر.
+- **هوية بصرية دافئة وقائمة جانبية دائمة وخلفيات 16:9 سلسة:** تعميق لوحة الألوان الفحمية الدافئة وتحديث إطار التركيز الذهبي-الفضي المتحرّك، وتثبيت القائمة الجانبية العائمة وحجز عمودها بدقّة في العربية (RTL) والإنجليزية (LTR)، مع اختيار ذكي للخلفيات العريضة 16:9 وتلاشي حواف سلس وتلوين محيطي متناسق ورفع وضوح الشعارات الداكنة وجلب الخلفيات العريضة عند التوقف، وتحسين استقرار أداء الرسوميات.
+- **تفضيل صيغة ولغة الصوت والفحص المسبق:** ترتيب أولوية لغات الصوت حتى 3 مستويات مع تفضيل صيغة الصوت (مثل Dolby Atmos وTrueHD وDTS) باللغة أولاً ومزامنتها سحابياً، والفحص المسبق لمسارات صوت ملفات المكتبة قبل التشغيل وحفظ تفضيل الصوت لكل عمل، مع الحفاظ على خرج PCM 0 dB الآمن.
+- **وضع الفن بإطار اللوحة المتحفية:** تطوير وضع الفن بتصميم إطار لوحة متحفية أنيق وخيارات إطارات متعددة ومجموعات فنية منسّقة مع شاشات تحميل سلسة، مع تحسين جودة صور الأعمال الفنية والإعلانات بنسبة 16:9.
+- **لوحة مفاتيح تلفاز ذكية وإدخال حيّ محسّن:** ترقية لوحة المفاتيح المدمجة والإدخال الحيّ من الهاتف باختصارات سريعة، وحذف متسارع عند الضغط المطوّل، وضبط ذكي لاتجاه النص العربي والإنجليزي والروابط، ومؤشّر كتابة حيّ من الهاتف.
+- **المشغّل ومؤشّر التحميل ومركز الترجمة:** عزل شريطَي المشغّل ومؤقّتَيهما المستقلّين، وتحديث مؤشّر التحميل إلى نقاط متحرّكة نظيفة بلا صندوق أو نص، وتجميع خطوط الترجمة العربية أولاً في مركز الترجمة مع معاينة فورية وحفظ موضع التنقّل وعزل أسهم أشرطة الضبط.
+- **فحص تلقائي للمكتبة ومزامنة WebDAV واستعادة التركيز:** فحص خلفي غير معطّل للمكتبة ومزامنة تلقائية لمجلدات الهاتف المنشورة عبر WebDAV دون المساس بمشاركات SMB، واستعادة دقيقة لموضع التركيز في الرئيسية والتفاصيل والإعدادات، وتعميم حارس منع فتح القائمة الجانبية بالخطأ أثناء التمرير السريع، وإسكات الإشعارات العائمة الروتينية.
+- **الربط مع الهاتف والتعافي التلقائي وكفاءة التخزين:** شاشة ربط هادئة ومنظّمة مع تدوير آمن لرموز الاقتران ومنع تكرار الأجهزة المقترنة، وتشخيص محسّن لمسارات الريموت الهجين، والتعافي التلقائي لخدمة إمكانية الوصول مع حفظ خدمات النظام الأخرى، وتحديث بطاقة الساعة والطقس والتحية ونافذة إشعارات المكتبات المفتوحة، وتحسين كفاءة حفظ الإعدادات وتقليل استهلاك الذاكرة.
+
+#### الهاتف · <bdi>Local Cinema Manager</bdi> (`com.meedx.localcinema.manager`)
+
+- **إدخال نصّي حيّ محسّن للتلفاز:** ترقية حقل الكتابة المباشرة للتلفاز لدعم اقتراحات لوحة مفاتيح الهاتف والتصحيح التلقائي والكتابة العربية والإنجليزية التنبؤية والمزامنة العكسية مع التلفاز.
+- **بطاقة حساب سينمانا مستقلة وتحسينات العرض:** إضافة بطاقة حساب سينمانا مستقلة عن جلسة التلفاز لفتح سينمانا مباشرةً من المتصفح المدمج، مع إصلاح قصّ النص الإنجليزي على الشاشات القياسية.
+- **مزامنة فورية للمجلدات ومفاتيح المزوّدين:** مزامنة فورية لتبديل إظهار أو إخفاء مجلدات الهاتف المنشورة على التلفاز، ودفع قسري لمفاتيح المزوّدين الخمسة مع تأكيد الاستلام من التلفاز، وإصلاح موضع التمرير في قسم المكتبات لمنع قصّ المجلد الأول.
+- **ثبات زر الماوس الهوائي وتجربة الريموت:** تثبيت ظهور زر تبديل الماوس الهوائي على لوحة اللمس مع إخفاء المؤشر تلقائياً عند فتح لوحة المفاتيح وتحرير تركيز حقل النص فور إغلاقها.
+- **اتصال أذكى واستقرار إعادة الاتصال:** إيقاف حلقة إعادة الاتصال التلقائية عند انتهاء صلاحية المصادقة وتحديث مؤشرات حالة الاتصال بدقة، مع إصلاح اقتران رمز الدخول.
+- **الفقاعة العائمة وتشغيل الموسيقى:** ضبط موضع الفقاعة العائمة في العربية والإنجليزية وإخفاؤها تلقائياً أثناء النوافذ المفتوحة، ومنع إعادة تشغيل الأغنية النشطة عند النقر عليها في قسم الموسيقى مع الإبقاء على شريط تحكم مصغّر واحد.
+
+#### المشترك · التلفاز والهاتف
+
+- **النسخ الاحتياطي السحابي v3 والاستقرار العام:** توسيع النسخ الاحتياطي السحابي v3 ليشمل إعدادات الصوت المفضّل وفلاتر وتفضيلات سينمانا غير السرّية وإعدادات المشغّل الموحّدة، مع تحسينات شاملة للأداء والاستقرار في التطبيقين.
+- **ترقية مباشرة فوق v2.0.0 وأمان ومحاذاة كاملة:** الحفاظ الكامل على شهادة التوقيع للترقية المباشرة فوق v2.0.0 دون مسح البيانات، ومحاذاة 16 KB على arm64-v8a، وخلو تام من أي مفاتيح أو أسرار مضمّنة.
+
+</div>
+
+---
+
+> **Upgrade notice:**
+> **`v2.1.0`** installs directly in-place over **`v2.0.0`**, preserving all settings and local data. Users still on legacy **`v1.0.5`** should uninstall it once before installing **`v2.1.0`** from https://meedx.pages.dev/downloads (Downloader code `3213660`).
+
+### English
+
+#### TV · Local Cinema TV (`com.meedx.localcinema.tv`)
+
+- **All-New Cinemana Shabakaty Mode:** Added a full Cinemana Shabakaty mode with a quick sidebar mode switcher (CS/LC), browsing for movies, series, collections, and My Lists (with an inline Refresh button alongside the tabs), independent TV sign-in, streaming up to 4K, auto skip intro and Family Watch, and optional one-way Trakt sync.
+- **Smart Quality Selection & Advanced Search in Cinemana:** Automatic highest-quality selection with clean labels, silent detection and hiding of unavailable or fake 4K entries to prevent HTTP 403 errors, removal of the redundant single audio option, plus dropdown search filters (section, multi-select genres with inline search, descending years 2026 → 1905 with quick shortcuts, rating, and 12 sort modes) and paged "Load more ↓" loading on D-pad Down.
+- **Unified Details Experience & Unlimited Season Tabs:** Unified movie and series detail screens across Local Library, Cinemana, and Add-ons with Trakt, featuring 16:9 episode rows, circular cast profiles and actor pages, ratings and technical badges, full overview sheet, support for shows with more than 10 seasons with smooth scroll arrows, and shared playback settings across sources.
+- **Warm Obsidian-Gold Polish, Persistent Sidebar & Seamless 16:9 Backdrops:** Refined the deeper Warm Obsidian-Gold palette with an animated gold-silver focus border, persistent floating sidebar with a cleanly reserved column in Arabic (RTL) and English (LTR), smart 16:9 wide backdrop selection with seamless edge feathering, adaptive ambient tinting, dark logo legibility boost, on-demand wide backdrop fetching, and major GPU stability improvements.
+- **Audio Language & Format Priority with Pre-Playback Probe:** Added 3-level audio language priority alongside preferred audio format selection (such as Dolby Atmos, TrueHD, and DTS) ranked after language and synced via Cloud Backup, plus pre-playback audio track probing for library files and per-title audio preferences, while preserving safe PCM 0 dB output.
+- **Museum Matte Frame Art Mode:** Upgraded Art Mode with a museum-style matte frame canvas, selectable frame styles, curated fine-art collections, and smooth loading placeholders, alongside cleaner 16:9 artwork for trailers.
+- **Smart TV Keyboard & Live Typing Upgrades:** Upgraded the built-in TV keyboard and live phone typing with quick shortcuts, accelerating delete on long press, smart Arabic/English/URL text direction handling, and a live phone-typing indicator.
+- **Player Controls, Dots Loading Indicator & Subtitle Center:** Separated the two player bars with independent timers, replaced spinners with a clean dots-only loading animation, grouped Arabic fonts first in the Subtitle Center with live focus preview, and isolated D-pad slider navigation.
+- **Auto Library Scan, WebDAV Sync & Focus Reliability:** Added non-blocking background library scanning and automatic sync for published mobile WebDAV folders without touching SMB shares, accurate focus restoration across Home, Details, and Settings, a generalized sidebar edge guard preventing accidental opens during fast scrolling, and quieter routine toast notifications.
+- **Phone Link, Accessibility Auto-Heal & Storage Efficiency:** Added a calmer Phone Link screen with secure pairing code rotation and duplicate-device prevention, enhanced hybrid remote diagnostics, automatic Accessibility service self-healing that preserves other services, improved Weather & Clock greetings, an updated third-party notices modal, and batched preference writes for lower memory and I/O overhead.
+
+#### Phone · Local Cinema Manager (`com.meedx.localcinema.manager`)
+
+- **Upgraded Live TV Typing:** Upgraded the live TV text field to support phone keyboard suggestions, autocorrect, predictive Arabic/English typing, and reverse sync with the TV.
+- **Independent Cinemana Account Card:** Added an independent Cinemana account card decoupled from the TV session for direct access in the built-in browser, and fixed English text truncation on standard phone widths.
+- **Instant Folder Visibility & Provider Key Sync:** Added instant Phone-to-TV sync when toggling mobile library folder visibility, forced push of all five provider keys with TV confirmation, and fixed top scroll anchoring in Libraries so the first folder is never clipped.
+- **Persistent Air Mouse Toggle & Remote Polish:** Kept the Air Mouse toggle button always visible on the touchpad, automatically hiding the cursor while typing and clearing text field focus when the keyboard closes.
+- **Smarter Reconnection & Auth Handling:** Stopped automatic reconnect loops on expired authentication with accurate connection status badges, and fixed code-based pairing flow.
+- **Floating Bubble Placement & Music Tap Fix:** Improved floating bubble placement for RTL/LTR with automatic hiding while sheets are open, and prevented active music tracks from restarting on tap while keeping a single compact mini-player bar.
+
+#### Shared · TV & Phone
+
+- **Cloud Backup v3 & Overall Reliability:** Extended Cloud Backup v3 to include preferred audio format, non-secret Cinemana preferences/search filters, and unified player settings, alongside broad performance and stability improvements across both apps.
+- **Direct In-Place Upgrade from v2.0.0, Security & Alignment:** Preserved signing certificate continuity for direct in-place upgrades over v2.0.0 without data loss, 16 KB page alignment on arm64-v8a, and zero embedded provider keys or secrets.
+
+### Downloads & SHA-256
+
+| APK | Package ID | Version Code | Size (bytes) | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `LocalCinema-TV-v2.1.0.apk` | `com.meedx.localcinema.tv` | `27` | `41,934,041` | `50176ed5935ed78a27352652e0aa67f18e572c16c04a9c06dead504c1235eb48` |
+| `LocalCinema-Manager-Phone-v2.1.0.apk` | `com.meedx.localcinema.manager` | `27` | `209,577,079` | `fb1367cea4243fd1246989d2630ea4b4f4686314fd1a082500c145ebb7c70897` |
+
+Signing certificate SHA-256: `ea8ac52649340e79b6fcddf3a9e9942e56c4c5e16f2de1f63d7d70e99cf398ec`
+
+---
+
 ## v2.0.0 (`versionCode = 26`, 2026-12-28)
 
 > **Important one-time upgrade notice (from v1.0.5):**
